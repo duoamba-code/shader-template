@@ -12,10 +12,14 @@ void main() {
 in vec3 a_position;
 in vec2 a_texcoord0;
 
+#if DO_INDIRECT_SPECULAR_UPSCALE_PASS
 layout(location = 0) out vec2 v_texcoord0;
+#endif
 
 void main() {
+#if DO_INDIRECT_SPECULAR_UPSCALE_PASS
     v_texcoord0 = a_texcoord0;
+#endif
     gl_Position = vec4(a_position.xy * 2.0 - 1.0, a_position.z, 1.0);
 }
 #endif
@@ -34,7 +38,6 @@ void main() {
 
 // Indirect specular (reflections). Empty in the template.
 #if DO_INDIRECT_SPECULAR_SHADING_PASS
-layout(location = 0) in vec2 v_texcoord0;
 out vec4 fragColor;
 
 void main() {

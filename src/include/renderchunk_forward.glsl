@@ -40,7 +40,6 @@ layout(location = 5) out vec3 v_bitangent;
 layout(location = 6) out vec3 v_normal;
 layout(location = 7) out vec3 v_worldPos;
 layout(location = 8) out vec3 v_lightColor;
-layout(location = 9) out vec4 v_clipPos;
 layout(location = 10) out vec2 v_lightmapUV;
 layout(location = 11) out vec2 v_texcoord0;
 #endif
@@ -69,7 +68,6 @@ void main() {
     v_bitangent = (u_model[0] * vec4(cross(a_normal.xyz, a_tangent.xyz) * a_tangent.w, 0.0)).xyz;
     v_worldPos = worldPos;
     v_color0 = a_color0;
-    v_clipPos = u_viewProj * vec4(worldPos, 1.0);
 
     vec3 absorbColor, scatterColor;
     calcBaseLighting(SunDir.xyz, MoonDir.xyz, SunColor.r, absorbColor, scatterColor);
@@ -116,7 +114,6 @@ layout(location = 5) in vec3 v_bitangent;
 layout(location = 6) in vec3 v_normal;
 layout(location = 7) in vec3 v_worldPos;
 layout(location = 8) in vec3 v_lightColor;
-layout(location = 9) in vec4 v_clipPos;
 layout(location = 10) in vec2 v_lightmapUV;
 layout(location = 11) in vec2 v_texcoord0;
 

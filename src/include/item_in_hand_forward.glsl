@@ -37,7 +37,6 @@ in vec4 i_data3;
 #if !DEPTH_ONLY_ALPHA_TEST_PASS && !DEPTH_ONLY_OPAQUE_PASS
 layout(location = 0) flat out vec3 v_absorbColor;
 layout(location = 1) flat out vec3 v_scatterColor;
-layout(location = 2) out vec4 v_clipPos;
 layout(location = 3) out vec4 v_color0;
 layout(location = 4) out vec3 v_normal;
 layout(location = 5) out vec3 v_prevWorldPos;
@@ -76,7 +75,6 @@ void main() {
     v_worldPos = worldPos;
     v_normal = (u_model[0] * vec4(a_normal.xyz, 0.0)).xyz;
     v_prevWorldPos = (PrevWorld * vec4(a_position, 1.0)).xyz;
-    v_clipPos = clipPos;
 #ifdef MATERIAL_ITEM_IN_HAND_FORWARD_PBR_GLINT
     v_glintUV.xy = calculateLayerUV(a_texcoord0, UVAnimation.x, UVAnimation.z, UVScale.xy);
     v_glintUV.zw = calculateLayerUV(a_texcoord0, UVAnimation.y, UVAnimation.w, UVScale.xy);
@@ -135,7 +133,6 @@ SAMPLER2D(s_PreviousFrameAverageLuminance);
 
 layout(location = 0) flat in vec3 v_absorbColor;
 layout(location = 1) flat in vec3 v_scatterColor;
-layout(location = 2) in vec4 v_clipPos;
 layout(location = 3) in vec4 v_color0;
 layout(location = 4) in vec3 v_normal;
 layout(location = 5) in vec3 v_prevWorldPos;

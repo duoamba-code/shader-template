@@ -1,6 +1,8 @@
 #ifndef FOG_INCLUDED
 #define FOG_INCLUDED
 
+#include "common.glsl"
+
 // Needs these uniforms declared by the including shader:
 //   FogColor, FogAndDistanceControl, RenderChunkFogAlpha
 

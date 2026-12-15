@@ -27,7 +27,6 @@ layout(location = 0) flat out vec3 v_absorbColor;
 layout(location = 1) flat out vec3 v_scatterColor;
 layout(location = 2) out vec4 v_color0;
 layout(location = 3) out vec3 v_worldPos;
-layout(location = 4) out vec4 v_clipPos;
 #if USE_TEXTURES__ON
 layout(location = 5) out vec2 v_texcoord0;
 #endif
@@ -40,7 +39,6 @@ void main() {
 #endif
     vec4 clipPos = (u_viewProj * vec4(worldPos, 1.0));
 
-    v_clipPos = clipPos;
     v_worldPos = worldPos;
     v_color0 = a_color0;
     vec3 absorbColor, scatterColor;
@@ -83,7 +81,6 @@ layout(location = 0) flat in vec3 v_absorbColor;
 layout(location = 1) flat in vec3 v_scatterColor;
 layout(location = 2) in vec4 v_color0;
 layout(location = 3) in vec3 v_worldPos;
-layout(location = 4) in vec4 v_clipPos;
 #if USE_TEXTURES__ON
 layout(location = 5) in vec2 v_texcoord0;
 #endif

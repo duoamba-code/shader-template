@@ -27,7 +27,6 @@ layout(location = 1) out vec2 v_texcoord0;
 layout(location = 2) flat out vec3 v_absorbColor;
 layout(location = 3) flat out vec3 v_scatterColor;
 layout(location = 4) out vec3 v_worldPos;
-layout(location = 5) out vec4 v_clipPos;
 layout(location = 6) out vec3 v_lightColor;
 layout(location = 7) out vec2 v_lightmapUV;
 #endif
@@ -43,7 +42,6 @@ void main() {
     v_color0 = a_color0;
     v_texcoord0 = a_texcoord0;
 #if FORWARD_PBR_TRANSPARENT_PASS
-    v_clipPos = clipPos;
     v_worldPos = worldPos;
     uvec2 data16 = uvec2(roundEven(a_texcoord1 * 65535.0)) & 0xFFFFu;
     uint lo = data16.g & 0xFFu;
@@ -92,7 +90,6 @@ SAMPLER2D(s_PreviousFrameAverageLuminance);
 layout(location = 2) flat in vec3 v_absorbColor;
 layout(location = 3) flat in vec3 v_scatterColor;
 layout(location = 4) in vec3 v_worldPos;
-layout(location = 5) in vec4 v_clipPos;
 layout(location = 6) in vec3 v_lightColor;
 layout(location = 7) in vec2 v_lightmapUV;
 #endif

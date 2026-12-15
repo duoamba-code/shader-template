@@ -24,23 +24,29 @@ in vec3 a_position;
 in vec2 a_texcoord0;
 
 layout(location = 0) out vec2 v_texcoord0;
-#if !DIRECTIONAL_LIGHTING_PASS
+#if DISCRETE_INDIRECT_COMBINED_LIGHTING_PASS
 layout(location = 1) flat out vec3 v_scatterColor;
 #endif
-#if !DISCRETE_INDIRECT_COMBINED_LIGHTING_PASS
+#if DIRECTIONAL_LIGHTING_PASS
 layout(location = 2) flat out vec3 v_absorbColor;
+#endif
+#if DIRECTIONAL_LIGHTING_PASS || SURFACE_RADIANCE_UPSCALE_PASS
 layout(location = 3) out vec2 v_projPos;
 #endif
 
 void main() {
     v_texcoord0 = a_texcoord0;
+#if DIRECTIONAL_LIGHTING_PASS || DISCRETE_INDIRECT_COMBINED_LIGHTING_PASS
     vec3 absorbColor, scatterColor;
     calcBaseLighting(SunDir.xyz, MoonDir.xyz, SunColor.r, absorbColor, scatterColor);
-#if !DISCRETE_INDIRECT_COMBINED_LIGHTING_PASS
+#endif
+#if DIRECTIONAL_LIGHTING_PASS
     v_absorbColor = absorbColor;
+#endif
+#if DIRECTIONAL_LIGHTING_PASS || SURFACE_RADIANCE_UPSCALE_PASS
     v_projPos = a_position.xy * 2.0 - 1.0;
 #endif
-#if !DIRECTIONAL_LIGHTING_PASS
+#if DISCRETE_INDIRECT_COMBINED_LIGHTING_PASS
     v_scatterColor = scatterColor;
 #endif
     gl_Position = vec4(a_position.xy * 2.0 - 1.0, a_position.z, 1.0);
@@ -183,6 +189,7 @@ SAMPLER2D(s_SceneDepth);
 SAMPLER2D(s_DiffuseLighting);
 SAMPLER2D(s_PreviousFrameAverageLuminance);
 
+#include "lib/common.glsl"
 #include "lib/space_transf.glsl"
 #include "lib/fog.glsl"
 

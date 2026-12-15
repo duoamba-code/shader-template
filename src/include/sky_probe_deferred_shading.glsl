@@ -14,13 +14,10 @@ uniform vec4 SunColor;
 #include "lib/lighting.glsl"
 
 in vec3 a_position;
-in vec2 a_texcoord0;
 
 layout(location = 3) flat out vec3 v_scatterColor;
-layout(location = 1) out vec2 v_texcoord0;
 
 void main() {
-    v_texcoord0 = a_texcoord0;
     vec3 absorbColor, scatterColor;
     calcBaseLighting(SunDir.xyz, MoonDir.xyz, SunColor.r, absorbColor, scatterColor);
     v_scatterColor = scatterColor;
@@ -41,7 +38,6 @@ void main() {
 #else
 // Sky probe (cubemap used for reflections). Flat color in the template.
 layout(location = 3) flat in vec3 v_scatterColor;
-layout(location = 1) in vec2 v_texcoord0;
 
 out vec4 fragColor;
 

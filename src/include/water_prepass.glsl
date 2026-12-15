@@ -21,10 +21,7 @@ in vec4 i_data3;
 layout(location = 0) out vec3 v_normal;
 layout(location = 1) out vec3 v_worldPos;
 #if DEPTH_AND_NORMAL_PASS
-layout(location = 2) out vec4 v_clipPos;
 #else
-layout(location = 2) out vec3 v_tangent;
-layout(location = 3) out vec3 v_bitangent;
 layout(location = 4) out vec3 v_lightColor;
 layout(location = 5) out vec2 v_lightmapUV;
 #endif
@@ -42,13 +39,10 @@ void main() {
     v_worldPos = worldPos;
     v_normal = (u_model[0] * vec4(a_normal.xyz, 0.0)).xyz;
 #if DEPTH_AND_NORMAL_PASS
-    v_clipPos = clipPos;
 #else
     Texcoord1Data data = unpackTexcoord1(a_texcoord1);
     v_lightColor = data.lightData * (a_normal.w * 0.5 + 0.5);
     v_lightmapUV = data.lightmapUV;
-    v_tangent = (u_model[0] * vec4(a_tangent.xyz, 0.0)).xyz;
-    v_bitangent = (u_model[0] * vec4(cross(a_normal.xyz, a_tangent.xyz) * a_tangent.w, 0.0)).xyz;
 #endif
 #endif
 
@@ -70,7 +64,6 @@ void main() {
 #if DEPTH_AND_NORMAL_PASS
 layout(location = 0) in vec3 v_normal;
 layout(location = 1) in vec3 v_worldPos;
-layout(location = 2) in vec4 v_clipPos;
 
 out vec4 fragData0;
 
@@ -87,8 +80,6 @@ void main() {
 
 layout(location = 0) in vec3 v_normal;
 layout(location = 1) in vec3 v_worldPos;
-layout(location = 2) in vec3 v_tangent;
-layout(location = 3) in vec3 v_bitangent;
 layout(location = 4) in vec3 v_lightColor;
 layout(location = 5) in vec2 v_lightmapUV;
 

@@ -52,6 +52,7 @@ uniform vec4 RenderChunkFogAlpha;
 SAMPLER2D(s_SceneDepth);
 SAMPLER2D(s_PreviousFrameAverageLuminance);
 
+#include "lib/common.glsl"
 #include "lib/space_transf.glsl"
 #include "lib/fog.glsl"
 

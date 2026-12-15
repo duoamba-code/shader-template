@@ -76,7 +76,6 @@ in vec4 i_data3;
 #endif
 
 #if HAS_COMMON_IO
-layout(location = 0) out vec4 v_clipPos;
 layout(location = 2) out vec3 v_worldPos;
 layout(location = 3) out vec3 v_tangent;
 layout(location = 4) out vec3 v_bitangent;
@@ -113,7 +112,6 @@ void main() {
     v_color0 = a_color0;
 #endif
     v_worldPos = worldPos;
-    v_clipPos = u_viewProj * vec4(worldPos, 1.0);
     v_normal = (model * vec4(a_normal.xyz, 0.0)).xyz;
     v_tangent = (model * vec4(a_tangent.xyz, 0.0)).xyz;
     v_bitangent = (model * vec4(cross(a_normal.xyz, a_tangent.xyz) * a_tangent.w, 0.0)).xyz;
@@ -196,7 +194,6 @@ vec4 getPatternAlbedo(int layer, vec2 texcoord) {
 #endif
 
 #if HAS_COMMON_IO
-layout(location = 0) in vec4 v_clipPos;
 layout(location = 2) in vec3 v_worldPos;
 layout(location = 3) in vec3 v_tangent;
 layout(location = 4) in vec3 v_bitangent;

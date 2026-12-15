@@ -48,6 +48,8 @@ void main() {
 uniform vec4 FogColor;
 uniform vec4 FogAndDistanceControl;
 uniform vec4 RenderChunkFogAlpha;
+uniform vec4 SunDir;
+uniform vec4 SunColor;
 
 SAMPLER2D(s_SceneDepth);
 SAMPLER2D(s_PreviousFrameAverageLuminance);
@@ -72,7 +74,7 @@ void main() {
     vec3 worldPos = projToWorld(vec3(v_projPos, depth), u_invViewProj);
 
     vec3 outColor = WATER_TINT * luminance(v_absorbColor + v_scatterColor);
-    outColor = applyDistanceFog(outColor, length(worldPos));
+    outColor = applyAerialFog(outColor, worldPos);
 
     outColor = preExposeLighting(outColor,
         texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);

@@ -20,14 +20,27 @@ float calcDirectionalShadow(vec3 worldPos, vec3 normal, vec3 lightDir, float sky
     float skyGate = smoothstep(0.55, 0.95, skyLightmap);
     shadow = mix(min(skyGate, shadow), shadow, shadowDistFade);
 
-    // fade out right at the terminator, where shadow-map bias fights the surface and flickers
-    shadow *= smoothstep(0.0, 0.08, dot(normal, lightDir));
+    // Faces turned away from the light: the shadow map is unreliable at grazing angles (bias
+    // fights the surface and flickers), so they use the sky exposure instead, like Kirin does.
+    float skyExposure = smoothstep(0.30, 0.94, skyLightmap);
+    float facing = smoothstep(0.0, 0.25, dot(normal, lightDir));
+    shadow = mix(skyExposure, shadow, facing);
     // no sky exposure (Nether / End / deep caves far from the shadow map) -> no sun/moon light
     shadow *= smoothstep(0.02, 0.25, skyLightmap);
     return shadow;
 }
 
-// Lambert diffuse only (kept for callers that do not have PBR data).
+// Kirin's warm band where the light is neither fully lit nor fully in shadow (penumbra edges).
+// Only while the sun is the light: absorbColor is dim at night.
+#define PENUMBRA_BAND_COLOR vec3(0.10, 0.045, 0.02)
+
+vec3 calcPenumbraBand(float sunF, float shadow, vec3 absorbColor) {
+    float band = 4.0 * shadow * max(1.0 - shadow, sunF * (1.0 - sunF));
+    float sunUp = smoothstep(0.12, 0.30, luminance(absorbColor));
+    return PENUMBRA_BAND_COLOR * (band * sunUp);
+}
+
+// Soft diffuse only (kept for callers that do not have PBR data).
 vec3 calcDirectionalLight(
     vec3 albedo,
     vec3 worldPos,
@@ -37,10 +50,11 @@ vec3 calcDirectionalLight(
     float skyLightmap
 ) {
     float shadow = calcDirectionalShadow(worldPos, normal, lightDir, skyLightmap);
-    return absorbColor * albedo * diffuseLambert(normal, lightDir) * shadow;
+    float sunF = diffuseSoft(normal, lightDir);
+    return (absorbColor * sunF * shadow + calcPenumbraBand(sunF, shadow, absorbColor)) * albedo;
 }
 
-// Lambert diffuse + GGX specular.
+// Soft (wrapped) diffuse + GGX specular.
 //   diffuseColor : albedo * (1 - metalness)
 //   f0           : mix(0.04, albedo, metalness)
 //   viewDir      : normalize(-worldPos)  (positions are camera relative)
@@ -56,12 +70,13 @@ vec3 calcDirectionalLightPBR(
     float skyLightmap
 ) {
     float shadow = calcDirectionalShadow(worldPos, normal, lightDir, skyLightmap);
-    float nDotL = diffuseLambert(normal, lightDir);
+    float sunF = diffuseSoft(normal, lightDir);
 
-    vec3 diffuse = diffuseColor * nDotL;
+    vec3 diffuse = diffuseColor * sunF;
     vec3 spec = specularGGX(normal, viewDir, lightDir, pbrRoughness(roughness), f0);
 
-    return absorbColor * (diffuse + spec) * shadow;
+    return absorbColor * (diffuse + spec) * shadow
+        + diffuseColor * calcPenumbraBand(sunF, shadow, absorbColor);
 }
 
 #endif

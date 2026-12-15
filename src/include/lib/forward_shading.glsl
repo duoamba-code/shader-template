@@ -3,7 +3,7 @@
 
 // Needs these uniforms declared by the including shader:
 //   DirectionalLightSourceWorldSpaceDirection, FogSkyBlend, AmbientLightParams,
-//   FogColor, FogAndDistanceControl, RenderChunkFogAlpha
+//   FogColor, FogAndDistanceControl, RenderChunkFogAlpha, SunDir, SunColor
 
 #include "common.glsl"
 #include "ambient.glsl"
@@ -72,7 +72,7 @@ vec3 applyForwardShading(
     }
 
     outColor += alwaysLit;
-    return applyDistanceFog(outColor, length(worldPos));
+    return applyAerialFog(outColor, worldPos);
 }
 
 #endif

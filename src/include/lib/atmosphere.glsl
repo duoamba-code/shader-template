@@ -1,0 +1,147 @@
+#ifndef ATMOSPHERE_INCLUDED
+#define ATMOSPHERE_INCLUDED
+
+// Atmosphere ported from Kirin v18 (Langit Balance).
+// The sky math is copied unchanged. Only these things differ from the original:
+//   * the Mie glow around the sun ("sun bloom") is removed -> see lib/godrays.glsl
+//   * the legacy FogColor/FogAndDistanceControl heuristics (underwater, rain) are
+//     replaced by the globals gUw / gWet, filled in by setupAtmosphere()
+//   * smoothstep(0.9998, 0.9998, x) (undefined when both edges are equal) -> step()
+// Output of atmSkyColor() is display-referred like in the original (it was tonemapped with
+// atmAces() before being shown), so calcSkyColor() converts the result to linear.
+
+#include "common.glsl"
+
+const vec3 atmLum = vec3(0.2125, 0.7154, 0.0721);
+const float atmRPi = 1.0 / 3.14159265;
+const vec3 atmK930 = vec3(0.4, 0.4, 0.4) * (1.0 / 3.14159265);
+const vec3 atmK935 = vec3(0.4, 0.5, 0.7) * 0.02;
+
+// signed sun direction (y < 0 at night), the sun/moon direction that is above the horizon,
+// rain amount (0..1) and underwater flag (0/1)
+vec3 gLig;
+vec3 gLightCycle;
+float gWet;
+float gUw;
+
+void setupAtmosphere(vec3 sunDir, float wet, float underwater) {
+    gLig = normalize(sunDir);
+    gLightCycle = gLig.y < 0.0 ? -gLig : gLig;
+    gWet = clamp(wet, 0.0, 1.0);
+    gUw = underwater;
+}
+
+float atmRand(float k_564) { return fract(sin(k_564 * (91.3458)) * 47453.5453); }
+float atmRand(vec2 k_565) { return fract(sin(dot(k_565.xy, vec2(12.9898, 78.233))) * 43758.5453); }
+float atmRand(vec3 k_566) { return atmRand(k_566.xy + atmRand(k_566.z)); }
+float atmSmoothMin(float k_597, float k_598, float k_599){
+    float k_600 = clamp(0.5 + 0.5 * (k_598 - k_597) / k_599, 0.0, 1.0);
+    return mix(k_598, k_597, k_600) - k_599 * k_600 * (1.0 - k_600);}
+float atmSmoothMax(float k_601, float k_602, float k_603){
+    return -atmSmoothMin(-k_601, -k_602, k_603);}
+vec3 atmAces(vec3 x) {
+    const float k_1001 = 2.51;
+    const float k_1002 = 0.09;
+    const float k_1003 = 2.43;
+    const float k_1004 = 0.59;
+    const float k_1005 = 0.14;
+    return clamp((x * (k_1001 * x + k_1002)) / (x * (k_1003 * x + k_1004) + k_1005), 0.0, 1.0);}
+vec3 atmDesaturate(vec3 color, float factor) {
+    vec3 k_1010 = atmLum;
+    vec3 k_1011 = vec3(dot(k_1010, color));
+    return mix(color, k_1011, factor); }
+float atmPhaseHG(float k_615,const float k_620){
+    float k_625=k_620*k_620;
+    return 0.25*atmRPi*(1.0-k_625)*pow(1.0+k_625-2.0*k_620*k_615,-1.5);}
+vec3 atmSunTransmittance(vec3 k_880){
+if(k_880.y <= 0.0) return vec3(0.0);
+    float k_861 = 80.0;
+    float k_862 = k_861;
+    float k_863 = k_880.y;
+    vec3 k_864 = pow(vec3(0.15, 0.42, 0.99), vec3(1.0));;
+    float k_865 = 0.5 + gWet * 0.1;
+    float k_866 = 0.0257;
+    float k_867 = 0.3;
+    k_865 += gWet * 0.5;
+    float k_868 = k_867 * k_863;
+    vec3 k_869 = exp((-k_865 - k_864) * (k_866 / (k_868) - k_866 / (exp(k_868 * k_862) * (k_868))));
+    if (k_880.y < 0.0 && k_861 > 10.0) {
+        k_869 *= 0.0; }
+    vec3 k_881 = atmDesaturate(k_869, mix(0.0, 1.0, clamp(gWet, 0.0, 1.0)));
+    k_881 *= clamp(k_880.y * 40.0, 0.0, 1.0);
+    return k_881 * exp2(-pow(vec3(0.15, 0.42, 0.99), vec3(1.0)) * 0.2);}
+vec3 atmRadiance(vec3 k_913, vec3 k_920, float k_925){
+  const float k_887 = 0.1;
+  const float k_888 = 0.5;
+  const float k_907 = 0.0357;
+  const float k_900 = 80.0;
+   float k_893 = k_925;
+  vec3 k_891 = k_913;
+  vec3 k_892 = k_920;
+  float k_895 = dot(k_891, k_892);
+  vec3 k_896 = normalize(k_891 + k_892);
+  float k_897 = dot(k_891, k_896);
+  float k_886 = dot(k_891.yyy, vec3(0.20));
+  float k_889 = (k_886 + k_887) / (k_887 + 1.0);
+  vec3 k_899 = vec3(0.0, 0.0, 0.0);
+  float k_901 = k_891.y - 0.05;
+  float k_902 = k_892.y;
+   k_902 = atmSmoothMax(0.01, k_902, 0.07) * 0.2;
+   float f_982 = min(k_900, mix(3.5, 9.5, gUw) / (-k_913.y + 0.08));
+  float k_904 = exp(min(0.0, k_892.y) * 5.0);
+  vec3 k_905 = atmDesaturate(pow(mix(vec3(0.15, 0.42, 0.99), vec3(0.15, 0.42, 0.99), clamp(pow(exp(-gLig.y),5.0), 0.0, 1.0)), vec3(1.0)), mix(0.0, 0.48, clamp(gWet, 0.0, 1.0)));
+  float k_906 = 0.5 + gWet * 0.1;
+  float k_908 = 0.3 - (-k_895 * 0.5 + 0.5) * max(0.0, -k_892.y + 0.01) * 4.0;
+   float k_909 = (k_902 + (-1.0 + exp(-1000.0 * k_908 * k_902)) * k_901);
+   vec3 k_910 = (k_906 + k_905);
+   float k_911 = (k_908 * k_901);
+   float k_912 = 1.0 / k_911;
+  vec3 k_913a = (k_910 * k_909);
+   vec3 k_914 = vec3(mix(0.5, 0.25, gUw)) / k_913a;
+  vec3 k_915 = (k_910 * k_907);
+  vec3 k_916 = (exp((k_915 * (-1.0 + k_909 / k_902)) * k_912) * k_902) * k_914 - (exp((k_915 * (-1.0 + k_909 / (exp(k_911 * k_900) * k_902))) * k_912) * k_902 ) * k_914;
+  k_916 *= k_904;
+    k_916 *= pow(pow(vec3(0.15, 0.42, 0.99), vec3(1.0)), vec3(0.005 / (clamp(k_892.y, 0.0, 1.0) + 0.009)));
+  float k_917 = mix(1.0, 0.25, gWet * gWet);
+  vec3 ab_918 = k_916 * k_906, ab_919 = k_916 * k_905;
+  k_899 = max(vec3(0.0), 2.8 * ab_919 * 1.0 + (ab_918 * step(0.9998, k_897))*2e2);
+  float k_918 = k_900;
+  vec3 k_919 = 1.0 / k_910 - 1.0 / (exp(((-1.0 + exp(k_911 * k_918)) * k_910 * k_907) / (exp(k_911 * k_918) * (k_911))) * k_910);
+    k_910 *= k_917;
+    if ((gUw > 0.5)) {
+    k_899 = max(0.18, exp(k_901)) * k_899 * vec3(0.6, 0.8, 0.99) * 0.7 + k_915 * k_905 * smoothstep(0.0, k_888, k_889) * smoothstep(k_888 * 2.0, k_888, k_889); }
+    k_899 *= 3.0;
+    vec3 _Atmosphere_920 = k_899;
+    return _Atmosphere_920;}
+vec3 atmSkyColor(vec3 k_913, vec3 k_920, float k_925){
+   vec3 k_884 = vec3(dot(atmLum, atmSunTransmittance(-k_920)));
+    float k_885 = step(0.995, atmRand(floor(k_913*1e3)));
+    vec3 k_905 = atmDesaturate(pow(mix(vec3(0.15, 0.42, 0.99), vec3(0.15, 0.42, 0.99), clamp(pow(exp(-gLig.y),5.0), 0.0, 1.0)), vec3(1.0)), mix(0.0, 0.48, clamp(gWet, 0.0, 1.0)));
+  float k_906 = 0.05 + gWet * 0.1;
+  vec3 k_910 = (k_906 + k_905);
+    vec3 moonStarLig = mix(vec3(0), k_884, k_885);
+    vec3 atmo = atmRadiance(k_913, gLightCycle, k_925);
+   atmo = mix(atmo * atmK930, atmo * atmK935, clamp((-gLig.y * 5e1)+1.0, 0.0, 1.0));
+   atmo += k_910*0.035;
+    vec3 k_940 = ((clamp(-k_920.y * 10.0, 0.0, 1.0) * exp((k_913.y - 1.9) * 2.5)) * moonStarLig + atmo);
+     k_940 *= 5.5;
+    return k_940; }
+
+vec3 atmNoNaN(vec3 v) {
+    return (v.x == v.x && v.y == v.y && v.z == v.z) ? v : vec3(0.0);
+}
+
+// Linear sky radiance for a world space view direction.
+vec3 calcSkyColor(vec3 dir) {
+    dir = normalize(dir);
+    // atmRadiance() is 0/0 exactly at dir.y == 0.05; stay clear of it
+    if (abs(dir.y - 0.05) < 0.002) {
+        dir.y = dir.y < 0.05 ? 0.048 : 0.052;
+        dir = normalize(dir);
+    }
+    vec3 col = atmSkyColor(dir, gLig, 3.0);
+    col = atmAces(max(atmNoNaN(col), vec3(0.0)));
+    return toLinear(col);
+}
+
+#endif

@@ -222,6 +222,9 @@ void main() {
 uniform vec4 FogColor;
 uniform vec4 FogAndDistanceControl;
 uniform vec4 RenderChunkFogAlpha;
+uniform vec4 SunDir;
+uniform vec4 MoonDir;
+uniform vec4 SunColor;
 
 SAMPLER2D(s_SceneDepth);
 SAMPLER2D(s_DiffuseLighting);
@@ -229,21 +232,51 @@ SAMPLER2D(s_PreviousFrameAverageLuminance);
 
 #include "lib/common.glsl"
 #include "lib/space_transf.glsl"
+#include "lib/lighting.glsl"
 #include "lib/fog.glsl"
+#include "lib/godrays.glsl"
 
 layout(location = 3) in vec2 v_projPos;
 layout(location = 0) in vec2 v_texcoord0;
 
 out vec4 fragData0;
 
+// Final scene colour: lit surfaces with aerial fog, atmosphere sky, sun god rays.
 void main() {
     float depth = sampleDepth(s_SceneDepth, v_texcoord0);
     vec3 worldPos = projToWorld(vec3(v_projPos, depth), u_invViewProj);
+    float dist = length(worldPos);
+    vec3 viewDir = worldPos / max(dist, EPS_4);
 
-    // The sky is a flat fog color. Replace with your own sky.
-    vec3 outColor = calcFogColor();
+    initAtmosphere();
+
+    vec3 outColor;
+    float fogAmount = 1.0;
     if (depth < 1.0) {
-        outColor = applyDistanceFog(texture(s_DiffuseLighting, v_texcoord0).rgb, length(worldPos));
+        fogAmount = calcFogAmount(dist, viewDir);
+        outColor = mix(texture(s_DiffuseLighting, v_texcoord0).rgb, calcAerialColor(viewDir),
+            fogAmount);
+    } else {
+        outColor = calcSkyOrFogColor(viewDir);
+    }
+
+    // God rays from the sun. They are light scattered in the air, so they scale with the amount
+    // of air in between (fogAmount) and are off underwater and at night.
+    float sunAmount = smoothstep(-0.05, 0.12, SunDir.y);
+    if (sunAmount > 0.0 && !isUnderwaterFog()) {
+        vec3 absorbColor, scatterColor;
+        calcBaseLighting(SunDir.xyz, MoonDir.xyz, SunColor.r, absorbColor, scatterColor);
+        float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy,
+            vec2(0.06711056, 0.00583715))));
+        outColor += calcGodrays(
+            s_SceneDepth,
+            v_texcoord0,
+            viewDir,
+            normalize(SunDir.xyz),
+            absorbColor,
+            sunAmount * (1.0 - 0.7 * gWet) * fogAmount,
+            jitter
+        );
     }
 
     outColor = preExposeLighting(outColor,

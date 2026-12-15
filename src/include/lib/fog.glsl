@@ -2,22 +2,85 @@
 #define FOG_INCLUDED
 
 #include "common.glsl"
+#include "atmosphere.glsl"
 
+// Aerial perspective fog.
+//
 // Needs these uniforms declared by the including shader:
-//   FogColor, FogAndDistanceControl, RenderChunkFogAlpha
+//   SunDir, SunColor, FogColor, FogAndDistanceControl, RenderChunkFogAlpha
+//
+// Distant geometry is blended towards the colour of the atmosphere in the direction it is seen
+// in, so terrain melts into the sky instead of into one flat fog colour.
+
+// Extinction per block. The game's own fog (render distance edge) is always added on top, so
+// chunks still fade out completely at the end of the render distance.
+#define AERIAL_FOG_DENSITY 0.0022
+#define AERIAL_FOG_DENSITY_RAIN 0.0065
+
+bool isUnderwaterFog() {
+    return FogAndDistanceControl.r < EPS_4;
+}
+
+// Must run once before calcSkyColor() / applyAerialFog().
+void initAtmosphere() {
+    setupAtmosphere(SunDir.xyz, 1.0 - clamp01(SunColor.r), isUnderwaterFog() ? 1.0 : 0.0);
+}
 
 vec3 calcFogColor() {
     return toLinear(FogColor.rgb);
 }
 
-// Standard distance fog driven by the game's own fog parameters.
-vec3 applyDistanceFog(vec3 color, float worldDist) {
-    float fogFactor = clamp(
+// Game fog factor (0 near, 1 at the render distance edge).
+float calcVanillaFogFactor(float worldDist) {
+    return clamp(
         (worldDist / FogAndDistanceControl.z + RenderChunkFogAlpha.x - FogAndDistanceControl.x)
             * FogAndDistanceControl.y,
         0.0, 1.0
     );
-    return mix(color, calcFogColor(), fogFactor);
+}
+
+// Plain distance fog, no atmosphere (used underwater).
+vec3 applyDistanceFog(vec3 color, float worldDist) {
+    return mix(color, calcFogColor(), calcVanillaFogFactor(worldDist));
+}
+
+// 0 = no fog, 1 = fully fogged.
+float calcFogAmount(float worldDist, vec3 viewDir) {
+    float vanilla = calcVanillaFogFactor(worldDist);
+    if (isUnderwaterFog()) {
+        return vanilla;
+    }
+    // thicker haze along the ground than when looking up through the atmosphere
+    float density = mix(AERIAL_FOG_DENSITY, AERIAL_FOG_DENSITY_RAIN, gWet)
+        / (1.0 + max(viewDir.y, 0.0) * 3.0);
+    float aerial = 1.0 - exp(-worldDist * density);
+    return 1.0 - (1.0 - aerial) * (1.0 - vanilla);
+}
+
+// Colour of the haze: the sky seen along the (horizon clamped) view direction.
+vec3 calcAerialColor(vec3 viewDir) {
+    if (isUnderwaterFog()) {
+        return calcFogColor();
+    }
+    vec3 d = viewDir;
+    d.y = max(d.y, 0.0);
+    return calcSkyColor(d);
+}
+
+// Sky for pixels with no geometry.
+vec3 calcSkyOrFogColor(vec3 viewDir) {
+    if (isUnderwaterFog()) {
+        return calcFogColor();
+    }
+    return calcSkyColor(viewDir);
+}
+
+// worldPos is camera relative.
+vec3 applyAerialFog(vec3 color, vec3 worldPos) {
+    float dist = length(worldPos);
+    vec3 viewDir = worldPos / max(dist, EPS_4);
+    initAtmosphere();
+    return mix(color, calcAerialColor(viewDir), calcFogAmount(dist, viewDir));
 }
 
 #endif

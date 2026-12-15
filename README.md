@@ -42,3 +42,18 @@ Use another Lazurite release with `LAZURITE_SPEC="lazurite==X.Y.Z" python build.
 material format, re-export them with that Lazurite version.
 
 This template was edited without access to the compiler, so the first build may need small fixes.
+
+## Ported from Kirin v18 (Langit Balance)
+
+- `src/include/lib/atmosphere.glsl`: the atmosphere (sky radiance, sun transmittance, night sky). The
+  math is copied unchanged; only the sun bloom (Mie glow around the sun) was removed. The sun disc
+  term is still there, and the textured sun/moon quad still draws on top of it.
+- `src/include/lib/lighting.glsl`: direct light and sky ambient colours (day / dusk / night, rain
+  dimming) and the soft wrapped sun diffuse. Kirin works on gamma values, so everything is converted
+  with `toLinear()`.
+- `src/include/lib/direct_light.glsl`: soft diffuse, warm penumbra band, sky-exposure shadow for faces
+  turned away from the light (the shadow map is still used for faces that look at the light).
+- `src/include/lib/fog.glsl`: aerial perspective. Distant geometry fades into the sky colour seen in
+  that direction. `AERIAL_FOG_DENSITY` / `AERIAL_FOG_DENSITY_RAIN` control the thickness.
+- `src/include/lib/godrays.glsl`: screen space god rays from the sun, replacing the sun bloom. See the
+  `GODRAY_*` defines. They only run during the day and not underwater.

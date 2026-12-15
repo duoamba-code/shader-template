@@ -3,15 +3,18 @@
 
 #include "common.glsl"
 
-// absorbColor  : color/intensity of the direct light (sun or moon)
-// scatterColor : color/intensity of the sky ambient light
+// Direct light colours ported from Kirin v18 (kSkyLight).
 //
-// Stability notes (night flicker):
-//  * sun and moon are cross-faded from ONE elevation signal (sunDir.y). The old code used two
-//    independent smoothsteps, which both hit 0 around dusk/dawn and made the direct light drop
-//    out / pop while the engine switched its light source.
-//  * `norain` comes from SunColor.r, which is a color, not a 0..1 weather factor. It is clamped
-//    here, because mix() extrapolates for values > 1 and used to push the light far above 1.
+// absorbColor  : colour/intensity of the direct light (sun, dusk sun or moon)
+// scatterColor : colour/intensity of the sky ambient light
+//
+// Kirin works on gamma encoded values, this template works in linear light, so every colour is
+// converted with toLinear() before use.
+//
+// Stability (night flicker): day / dusk / night are all derived from ONE signal, the signed sun
+// elevation, and always add up to 1, so there is no frame where the light drops out while the
+// engine switches between sun and moon. `norain` comes from SunColor.r, which is a colour and
+// not a 0..1 weather factor, so it is clamped.
 void calcBaseLighting(
     vec3 sunDir,
     vec3 moonDir,
@@ -19,31 +22,36 @@ void calcBaseLighting(
     out vec3 absorbColor,
     out vec3 scatterColor
 ) {
-    norain = clamp01(norain);
+    float wet = 1.0 - clamp01(norain);
 
-    float sunH = sunDir.y;
-    float day = smoothstep(-0.06, 0.18, sunH);
-    float night = (1.0 - day) * smoothstep(-0.06, 0.12, moonDir.y);
-    // small floor so the moon never fully disappears while it is at the horizon
-    night = max(night, (1.0 - day) * 0.35);
+    float h = sunDir.y;
+    float day = smoothstep(0.02, 0.45, h);
+    float night = 1.0 - smoothstep(-0.22, 0.02, h);
+    float dusk = clamp01(1.0 - day - night);
 
-    vec3 sunColor = vec3(0.70, 0.68, 0.64);
-    vec3 moonColor = vec3(0.07, 0.09, 0.15);
+    vec3 sunC = vec3(0.66, 0.60, 0.49) * day
+        + vec3(0.78, 0.43, 0.22) * dusk
+        + vec3(0.12, 0.17, 0.28) * night;
+    vec3 ambC = vec3(0.52, 0.61, 0.77) * day
+        + vec3(0.54, 0.46, 0.60) * dusk
+        + vec3(0.34, 0.42, 0.64) * night;
 
-    // warm tint only near the horizon, and only while the sun is the dominant light
-    float dusk = clamp01(1.0 - abs(sunH) * 4.0) * day;
-    sunColor = mix(sunColor, vec3(0.80, 0.55, 0.38), dusk * 0.6);
+    sunC *= 1.0 - 0.8 * wet;
+    ambC = mix(ambC, vec3(dot(ambC, vec3(0.2125, 0.7154, 0.0721))), 0.7 * wet);
 
-    absorbColor = sunColor * day + moonColor * night;
-    absorbColor *= mix(0.4, 1.0, norain);
-
-    float daylight = smoothstep(-0.12, 0.25, sunH);
-    scatterColor = mix(vec3(0.06, 0.07, 0.12), vec3(0.5, 0.55, 0.65), daylight);
-    scatterColor *= mix(0.6, 1.0, norain);
+    absorbColor = toLinear(sunC);
+    scatterColor = toLinear(ambC);
 }
 
 float diffuseLambert(vec3 n, vec3 l) {
     return clamp(dot(n, l), 0.0, 1.0);
+}
+
+// Kirin's "softSun": wrapped diffuse that keeps faces at a grazing angle to the light softly lit.
+float diffuseSoft(vec3 n, vec3 l) {
+    float wrap = clamp(l.y * 0.5, 0.0, 1.0);
+    float x = clamp((mix(dot(n, l), 0.5, wrap) + 0.45) / 1.2, 0.0, 1.0);
+    return smoothstep(0.0, 1.0, x);
 }
 
 #endif

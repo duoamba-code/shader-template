@@ -22,6 +22,8 @@ float calcDirectionalShadow(vec3 worldPos, vec3 normal, vec3 lightDir, float sky
 
     // fade out right at the terminator, where shadow-map bias fights the surface and flickers
     shadow *= smoothstep(0.0, 0.08, dot(normal, lightDir));
+    // no sky exposure (Nether / End / deep caves far from the shadow map) -> no sun/moon light
+    shadow *= smoothstep(0.02, 0.25, skyLightmap);
     return shadow;
 }
 

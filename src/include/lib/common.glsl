@@ -84,10 +84,22 @@ float sampleDepth(sampler2D depthtex, vec2 uv) {
 #endif
 }
 
-// FogSkyBlend.g encodes the dimension as roughly 0.1 / 0.2 / 0.3.
-// Anything unrecognised is treated as the overworld so lighting never turns off.
+// Dimension detection.
+// FogSkyBlend.g is NOT a stable dimension id: at night it briefly lands in the Nether/End
+// bands for a few frames, which switches lighting to the Nether (flat, bright, no direct
+// light) or End (almost black) branch -> the flicker seen in-game.
+// FORCE_OVERWORLD = 1 disables the detection and always uses overworld lighting.
+// Set it to 0 only if you need real Nether/End lighting (expect flicker to come back).
+#define FORCE_OVERWORLD 1
+
+#if FORCE_OVERWORLD
+bool isNetherworld(float val) { return false; }
+bool isEndworld(float val) { return false; }
+bool isOverworld(float val) { return true; }
+#else
 bool isNetherworld(float val) { return val > 0.15 && val < 0.25; }
 bool isEndworld(float val) { return val > 0.25 && val < 0.35; }
 bool isOverworld(float val) { return !isNetherworld(val) && !isEndworld(val); }
+#endif
 
 #endif

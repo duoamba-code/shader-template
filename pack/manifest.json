@@ -1,0 +1,33 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Shader Template",
+    "description": "Vanilla-look template for Vibrant Visuals material shaders",
+    "uuid": "eca5d758-3518-47b9-bbfd-cdc2a297f988",
+    "version": [
+      1,
+      0,
+      0
+    ],
+    "min_engine_version": [
+      1,
+      26,
+      70
+    ]
+  },
+  "modules": [
+    {
+      "description": "Vanilla-look template for Vibrant Visuals material shaders",
+      "type": "resources",
+      "uuid": "89845e1e-16e2-4c95-805f-134d9e03cf12",
+      "version": [
+        1,
+        0,
+        0
+      ]
+    }
+  ],
+  "capabilities": [
+    "pbr"
+  ]
+}

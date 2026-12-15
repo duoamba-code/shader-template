@@ -1,0 +1,210 @@
+#include "lib/bgfx_uniforms.glsl"
+
+///////////////////////////////////////////////////////////
+// VERTEX SHADER
+///////////////////////////////////////////////////////////
+#if SHADER_STAGE__VERTEX
+#if FALLBACK_PASS
+void main() {
+    gl_Position = vec4(0.0);
+}
+#elif CAUSTICS_MULTIPLIER_PASS
+in vec3 a_position;
+void main() {
+    gl_Position = vec4(a_position.xy * 2.0 - 1.0, a_position.z, 1.0);
+}
+#else
+uniform vec4 SunDir;
+uniform vec4 MoonDir;
+uniform vec4 SunColor;
+
+#include "lib/lighting.glsl"
+
+in vec3 a_position;
+in vec2 a_texcoord0;
+
+layout(location = 0) out vec2 v_texcoord0;
+#if !DIRECTIONAL_LIGHTING_PASS
+layout(location = 1) flat out vec3 v_scatterColor;
+#endif
+#if !DISCRETE_INDIRECT_COMBINED_LIGHTING_PASS
+layout(location = 2) flat out vec3 v_absorbColor;
+layout(location = 3) out vec2 v_projPos;
+#endif
+
+void main() {
+    v_texcoord0 = a_texcoord0;
+    vec3 absorbColor, scatterColor;
+    calcBaseLighting(SunDir.xyz, MoonDir.xyz, SunColor.r, absorbColor, scatterColor);
+#if !DISCRETE_INDIRECT_COMBINED_LIGHTING_PASS
+    v_absorbColor = absorbColor;
+    v_projPos = a_position.xy * 2.0 - 1.0;
+#endif
+#if !DIRECTIONAL_LIGHTING_PASS
+    v_scatterColor = scatterColor;
+#endif
+    gl_Position = vec4(a_position.xy * 2.0 - 1.0, a_position.z, 1.0);
+}
+#endif
+#endif //SHADER_STAGE__VERTEX
+
+///////////////////////////////////////////////////////////
+// FRAGMENT SHADER
+///////////////////////////////////////////////////////////
+#if SHADER_STAGE__FRAGMENT
+#if FALLBACK_PASS
+out vec4 fragColor;
+void main() {
+    fragColor = vec4(0.0);
+}
+#endif //FALLBACK_PASS
+
+#if CAUSTICS_MULTIPLIER_PASS
+out vec4 fragData0;
+void main() {
+    fragData0 = vec4(1.0);
+}
+#endif //CAUSTICS_MULTIPLIER_PASS
+
+// Direct light (sun / moon + shadow map) and emissive.
+#if DIRECTIONAL_LIGHTING_PASS
+uniform vec4 DirectionalLightSourceWorldSpaceDirection;
+uniform vec4 FogSkyBlend;
+
+SAMPLER2D(s_ColorMetalnessSubsurface);
+SAMPLER2D(s_Normal);
+SAMPLER2D(s_SceneDepth);
+USAMPLER2D(s_EmissiveAmbientLinearRoughness);
+
+#include "lib/materials.glsl"
+#include "lib/space_transf.glsl"
+#include "lib/direct_light.glsl"
+
+layout(location = 2) flat in vec3 v_absorbColor;
+layout(location = 3) in vec2 v_projPos;
+layout(location = 0) in vec2 v_texcoord0;
+
+layout(location = 0) out vec4 fragData0;
+layout(location = 1) out vec4 fragData1;
+
+void main() {
+    float depth = sampleDepth(s_SceneDepth, v_texcoord0);
+    vec3 worldPos = projToWorld(vec3(v_projPos, depth), u_invViewProj);
+
+    uvec4 data16 = texelFetch(s_EmissiveAmbientLinearRoughness,
+        ivec2(gl_FragCoord.xy), 0) & 0xFFFFu;
+    float emissive = float(data16.r & 0xFFu) / 255.0;
+    float skyLightmap = float(data16.a & 0xFFu) / 255.0;
+
+    vec4 data = texture(s_ColorMetalnessSubsurface, v_texcoord0);
+    vec3 albedo = toLinear(data.rgb);
+    float metalness = unpackMetalness(data.a);
+
+    vec3 normal = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
+
+    vec3 alwaysLit = albedo * emissive * EMISSIVE_MATERIAL_INTENSITY;
+
+    fragData0 = vec4(0.0);
+    fragData1 = vec4(0.0, 0.0, 0.0, 1.0);
+
+    if (depth < 1.0) {
+        fragData0 = vec4(alwaysLit, 1.0);
+
+        if (isOverworld(FogSkyBlend.g)) {
+            fragData0.rgb += calcDirectionalLight(
+                albedo * (1.0 - metalness),
+                worldPos,
+                normal,
+                DirectionalLightSourceWorldSpaceDirection.xyz,
+                v_absorbColor,
+                skyLightmap
+            );
+        }
+    }
+}
+#endif //DIRECTIONAL_LIGHTING_PASS
+
+// Sky ambient + block light.
+#if DISCRETE_INDIRECT_COMBINED_LIGHTING_PASS
+uniform vec4 AmbientLightParams;
+uniform vec4 FogSkyBlend;
+
+SAMPLER2D(s_ColorMetalnessSubsurface);
+USAMPLER2D(s_EmissiveAmbientLinearRoughness);
+
+#include "lib/materials.glsl"
+#include "lib/ambient.glsl"
+
+layout(location = 1) flat in vec3 v_scatterColor;
+layout(location = 0) in vec2 v_texcoord0;
+
+layout(location = 0) out vec4 fragData0;
+layout(location = 1) out vec4 fragData1;
+layout(location = 2) out vec4 fragData2;
+
+void main() {
+    uvec4 data16 = texelFetch(s_EmissiveAmbientLinearRoughness,
+        ivec2(gl_FragCoord.xy), 0) & 0xFFFFu;
+    float skyLightmap = float(data16.a & 0xFFu) / 255.0;
+    float vanillaAO = float(data16.a >> 8) / 255.0;
+    vec4 rawBLightCol = vec4(data16.g >> 8, data16.g & 0xFFu,
+        data16.b >> 8, data16.b & 0xFFu) / 255.0;
+
+    vec3 blockAmbient = rawBLightCol.rgb * rawBLightCol.a * BLOCK_AMBIENT_MULTIPLIER;
+
+    vec4 data = texture(s_ColorMetalnessSubsurface, v_texcoord0);
+    float metalness = unpackMetalness(data.a);
+    vec4 albedo = vec4(toLinear(data.rgb) * (1.0 - metalness), vanillaAO);
+
+    vec3 ambientLight = vec3(0.0);
+
+    if (isOverworld(FogSkyBlend.g)) {
+        ambientLight = calcAmbientLightOverworld(albedo, blockAmbient, v_scatterColor,
+            skyLightmap);
+    } else if (isNetherworld(FogSkyBlend.g)) {
+        ambientLight = calcAmbientLightNether(albedo, blockAmbient);
+    } else if (isEndworld(FogSkyBlend.g)) {
+        ambientLight = calcAmbientLightEnd(albedo, blockAmbient);
+    }
+
+    fragData0 = vec4(0.0);
+    fragData1 = vec4(ambientLight, 1.0);
+    fragData2 = vec4(0.0);
+}
+#endif //DISCRETE_INDIRECT_COMBINED_LIGHTING_PASS
+
+// Final scene color: lit surfaces + sky, with distance fog.
+#if SURFACE_RADIANCE_UPSCALE_PASS
+uniform vec4 FogColor;
+uniform vec4 FogAndDistanceControl;
+uniform vec4 RenderChunkFogAlpha;
+
+SAMPLER2D(s_SceneDepth);
+SAMPLER2D(s_DiffuseLighting);
+SAMPLER2D(s_PreviousFrameAverageLuminance);
+
+#include "lib/space_transf.glsl"
+#include "lib/fog.glsl"
+
+layout(location = 3) in vec2 v_projPos;
+layout(location = 0) in vec2 v_texcoord0;
+
+out vec4 fragData0;
+
+void main() {
+    float depth = sampleDepth(s_SceneDepth, v_texcoord0);
+    vec3 worldPos = projToWorld(vec3(v_projPos, depth), u_invViewProj);
+
+    // The sky is a flat fog color. Replace with your own sky.
+    vec3 outColor = calcFogColor();
+    if (depth < 1.0) {
+        outColor = applyDistanceFog(texture(s_DiffuseLighting, v_texcoord0).rgb, length(worldPos));
+    }
+
+    outColor = preExposeLighting(outColor,
+        texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
+
+    fragData0 = vec4(outColor, 1.0);
+}
+#endif //SURFACE_RADIANCE_UPSCALE_PASS
+#endif //SHADER_STAGE__FRAGMENT

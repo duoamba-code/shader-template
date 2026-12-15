@@ -6,7 +6,30 @@
 #include "lighting.glsl"
 #include "pbr.glsl"
 
-// Shadow term shared by diffuse and specular.
+// Geometric (flat face) normal rebuilt from the depth / world position derivatives.
+// MUST be called from uniform control flow (derivatives). Falls back to the mapped normal where
+// the derivative normal is unreliable (silhouettes, far away, foliage).
+vec3 calcGeometricNormal(vec3 worldPos, vec3 normalMap, vec3 viewDir) {
+    vec3 ng = cross(dFdx(worldPos), dFdy(worldPos));
+    float len = length(ng);
+    if (!(len > 1e-9)) return normalMap;
+    ng /= len;
+    if (dot(ng, viewDir) < 0.0) ng = -ng;
+    float valid = smoothstep(0.55, 0.8, dot(ng, normalMap));
+    return normalize(mix(normalMap, ng, valid));
+}
+
+// Normal-map relief occlusion: bumps that face away from the light, on a face the light actually
+// hits, block it. 1 = unblocked. This is what makes the height map read in direct light.
+float calcReliefBlock(vec3 nMap, vec3 nGeo, vec3 lightDir) {
+    float nlG = dot(nGeo, lightDir);
+    float nlM = dot(nMap, lightDir);
+    float r = clamp01(nlM / max(nlG, 0.15));
+    return mix(1.0, smoothstep(0.0, 1.0, r), RELIEF_BLOCK_STRENGTH);
+}
+
+// Shadow term shared by diffuse and specular. `normal` should be the GEOMETRIC normal so that
+// the normal map does not disturb the shadow map bias / offset.
 float calcDirectionalShadow(vec3 worldPos, vec3 normal, vec3 lightDir, float skyLightmap) {
     float shadowRange = ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.y;
     float shadowDistFade = linearstep(
@@ -56,33 +79,42 @@ vec3 calcDirectionalLight(
     float skyLightmap
 ) {
     float shadow = calcDirectionalShadow(worldPos, normal, lightDir, skyLightmap);
-    float sunF = diffuseSoft(normal, lightDir);
+    float sunF = diffuseDirect(normal, lightDir);
     return (absorbColor * sunF * shadow + calcPenumbraBand(sunF, shadow, absorbColor)) * albedo;
 }
 
-// Soft (wrapped) diffuse + GGX specular.
+// Lambert diffuse (normal-mapped) + GGX specular, with normal-map self shadowing.
 //   diffuseColor : albedo * (1 - metalness)
 //   f0           : mix(0.04, albedo, metalness)
+//   normal       : normal-mapped normal      nGeo : geometric normal (calcGeometricNormal)
 //   viewDir      : normalize(-worldPos)  (positions are camera relative)
+// shadowOut / lambertOut feed shadowLambertFactor() for the sky ambient inside shadow.
 vec3 calcDirectionalLightPBR(
     vec3 diffuseColor,
     vec3 f0,
     float roughness,
     vec3 worldPos,
     vec3 normal,
+    vec3 nGeo,
     vec3 viewDir,
     vec3 lightDir,
     vec3 absorbColor,
-    float skyLightmap
+    float skyLightmap,
+    out float shadowOut,
+    out float lambertOut
 ) {
-    float shadow = calcDirectionalShadow(worldPos, normal, lightDir, skyLightmap);
-    float sunF = diffuseSoft(normal, lightDir);
+    float shadowMap = calcDirectionalShadow(worldPos, nGeo, lightDir, skyLightmap);
+    float shadow = shadowMap * calcReliefBlock(normal, nGeo, lightDir);
+    float lambert = diffuseDirect(normal, lightDir);
 
-    vec3 diffuse = diffuseColor * sunF;
+    vec3 diffuse = diffuseColor * lambert;
     vec3 spec = specularGGX(normal, viewDir, lightDir, pbrRoughness(roughness), f0);
 
+    shadowOut = shadow;
+    lambertOut = lambert;
+
     return absorbColor * (diffuse + spec) * shadow
-        + diffuseColor * calcPenumbraBand(sunF, shadow, absorbColor);
+        + diffuseColor * calcPenumbraBand(lambert, shadow, absorbColor);
 }
 
 #endif

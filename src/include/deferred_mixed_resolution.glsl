@@ -24,7 +24,7 @@ in vec3 a_position;
 in vec2 a_texcoord0;
 
 layout(location = 0) out vec2 v_texcoord0;
-#if DISCRETE_INDIRECT_COMBINED_LIGHTING_PASS
+#if DISCRETE_INDIRECT_COMBINED_LIGHTING_PASS || DIRECTIONAL_LIGHTING_PASS
 layout(location = 1) flat out vec3 v_scatterColor;
 #endif
 #if DIRECTIONAL_LIGHTING_PASS
@@ -46,7 +46,7 @@ void main() {
 #if DIRECTIONAL_LIGHTING_PASS || SURFACE_RADIANCE_UPSCALE_PASS || DISCRETE_INDIRECT_COMBINED_LIGHTING_PASS
     v_projPos = a_position.xy * 2.0 - 1.0;
 #endif
-#if DISCRETE_INDIRECT_COMBINED_LIGHTING_PASS
+#if DISCRETE_INDIRECT_COMBINED_LIGHTING_PASS || DIRECTIONAL_LIGHTING_PASS
     v_scatterColor = scatterColor;
 #endif
     gl_Position = vec4(a_position.xy * 2.0 - 1.0, a_position.z, 1.0);
@@ -76,6 +76,7 @@ void main() {
 #if DIRECTIONAL_LIGHTING_PASS
 uniform vec4 DirectionalLightSourceWorldSpaceDirection;
 uniform vec4 FogSkyBlend;
+uniform vec4 AmbientLightParams;
 
 SAMPLER2D(s_ColorMetalnessSubsurface);
 SAMPLER2D(s_Normal);
@@ -85,7 +86,9 @@ USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 #include "lib/materials.glsl"
 #include "lib/space_transf.glsl"
 #include "lib/direct_light.glsl"
+#include "lib/ambient.glsl"
 
+layout(location = 1) flat in vec3 v_scatterColor;
 layout(location = 2) flat in vec3 v_absorbColor;
 layout(location = 3) in vec2 v_projPos;
 layout(location = 0) in vec2 v_texcoord0;
@@ -108,6 +111,10 @@ void main() {
 
     vec3 normal = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
 
+    // derivatives: computed before any branch
+    vec3 viewDir = normalize(-worldPos);
+    vec3 nGeo = calcGeometricNormal(worldPos, normal, viewDir);
+
     vec3 alwaysLit = albedo * emissive * EMISSIVE_MATERIAL_INTENSITY;
 
     fragData0 = vec4(0.0);
@@ -119,19 +126,32 @@ void main() {
         if (isOverworld(FogSkyBlend.g)) {
             float roughness = float(data16.r >> 8) / 255.0;
             vec3 f0 = mix(DEFAULT_F0, albedo, metalness);
-            vec3 viewDir = normalize(-worldPos);
+            vec3 diffuseColor = albedo * (1.0 - metalness);
+            vec3 lightDir = DirectionalLightSourceWorldSpaceDirection.xyz;
 
+            float shadow, lambert;
             fragData0.rgb += calcDirectionalLightPBR(
-                albedo * (1.0 - metalness),
+                diffuseColor,
                 f0,
                 roughness,
                 worldPos,
                 normal,
+                nGeo,
                 viewDir,
-                DirectionalLightSourceWorldSpaceDirection.xyz,
+                lightDir,
                 v_absorbColor,
-                skyLightmap
+                skyLightmap,
+                shadow,
+                lambert
             );
+
+            // shadow x Lambert on the sky ambient: the ambient pass adds the full sky ambient,
+            // this removes the part that a surface turned away from the light does not get.
+            // Never larger than the sky ambient itself, so the total cannot go negative.
+            fragData0.rgb += diffuseColor
+                * calcSkyAmbientOverworld(v_scatterColor, skyLightmap, normal)
+                * (shadowLambertFactor(shadow, lambert, skyLightmap) - 1.0)
+                * AMBIENT_LIGHT_MULTIPLIER;
         }
     }
 }
@@ -174,11 +194,12 @@ void main() {
     float metalness = unpackMetalness(data.a);
     vec4 albedo = vec4(toLinear(data.rgb) * (1.0 - metalness), vanillaAO);
 
+    vec3 normal = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
     vec3 ambientLight = vec3(0.0);
 
     if (isOverworld(FogSkyBlend.g)) {
         ambientLight = calcAmbientLightOverworld(albedo, blockAmbient, v_scatterColor,
-            skyLightmap);
+            skyLightmap, normal);
     } else if (isNetherworld(FogSkyBlend.g)) {
         ambientLight = calcAmbientLightNether(albedo, blockAmbient);
     } else if (isEndworld(FogSkyBlend.g)) {
@@ -189,7 +210,6 @@ void main() {
     float depth = sampleDepth(s_SceneDepth, v_texcoord0);
     if (depth < 1.0) {
         vec3 worldPos = projToWorld(vec3(v_projPos, depth), u_invViewProj);
-        vec3 normal = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
         vec3 viewDir = normalize(-worldPos);
         float roughness = pbrRoughness(float(data16.r >> 8) / 255.0);
         vec3 f0 = mix(DEFAULT_F0, toLinear(data.rgb), metalness);
@@ -241,7 +261,7 @@ layout(location = 0) in vec2 v_texcoord0;
 
 out vec4 fragData0;
 
-// Final scene colour: lit surfaces with aerial fog, atmosphere sky, sun god rays.
+// Final scene colour: lit surfaces with aerial fog, atmosphere sky, screen space sun bloom.
 void main() {
     float depth = sampleDepth(s_SceneDepth, v_texcoord0);
     vec3 worldPos = projToWorld(vec3(v_projPos, depth), u_invViewProj);
@@ -260,22 +280,19 @@ void main() {
         outColor = calcSkyOrFogColor(viewDir);
     }
 
-    // God rays from the sun. They are light scattered in the air, so they scale with the amount
-    // of air in between (fogAmount) and are off underwater and at night.
+    // Screen space sun bloom (not volumetric): glow around the sun, hidden by terrain in front of
+    // it. Off underwater and when the sun is below the horizon.
     float sunAmount = smoothstep(-0.05, 0.12, SunDir.y);
     if (sunAmount > 0.0 && !isUnderwaterFog()) {
         vec3 absorbColor, scatterColor;
         calcBaseLighting(SunDir.xyz, MoonDir.xyz, SunColor.r, absorbColor, scatterColor);
-        float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy,
-            vec2(0.06711056, 0.00583715))));
-        outColor += calcGodrays(
+        outColor += calcSunBloom(
             s_SceneDepth,
-            v_texcoord0,
             viewDir,
             normalize(SunDir.xyz),
             absorbColor,
-            sunAmount * (1.0 - 0.7 * gWet) * fogAmount,
-            jitter
+            sunAmount * (1.0 - 0.7 * gWet),
+            depth < 1.0 ? 0.0 : 1.0
         );
     }
 

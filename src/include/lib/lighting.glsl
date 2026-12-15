@@ -62,4 +62,21 @@ float diffuseSoft(vec3 n, vec3 l) {
     return clamp((soft - base) / max(1.0 - base, EPS_4), 0.0, 1.0);
 }
 
+// Direct diffuse term used by the sun/moon. Pure Lambert keeps the full contrast of the normal map;
+// the soft wrap flattens it.
+float diffuseDirect(vec3 n, vec3 l) {
+#if DIRECT_DIFFUSE_LAMBERT
+    return diffuseLambert(n, l);
+#else
+    return diffuseSoft(n, l);
+#endif
+}
+
+// Sky ambient inside shadow is multiplied by Lambert, so shadowed areas keep the relief of the
+// normal map instead of turning flat. Returns a factor <= 1 for the SKY ambient only.
+float shadowLambertFactor(float shadow, float lambert, float skyLightmap) {
+    float inShadow = (1.0 - shadow) * smoothstep(0.3, 0.9, skyLightmap);
+    return mix(1.0, mix(1.0 - SHADOW_LAMBERT_STRENGTH, 1.0, lambert), inShadow);
+}
+
 #endif

@@ -9,34 +9,45 @@
 #define NETHER_AMBIENT_SCALE 10.0
 #define END_AMBIENT_SCALE 0.25
 
-// albedo.a carries the vanilla ambient occlusion term.
+// albedo.a carries the vanilla ambient occlusion, which is ignored unless USE_VANILLA_AO is 1.
+//
+// Hemisphere sky ambient: faces pointing up get the full sky light, sides and undersides less.
+// This takes over the per-face shading that came with the vanilla AO, and because it uses the
+// normal-mapped normal it also shows the relief of the normal map inside shadow.
+vec3 calcSkyAmbientOverworld(vec3 scatterColor, float skyLightmap, vec3 normal) {
+    float up = normal.y * 0.5 + 0.5;
+    float hemi = mix(1.0 - HEMI_AMBIENT_STRENGTH, 1.0, up);
+    vec3 skyAmbient = scatterColor * skyLightmap * skyLightmap * SKY_AMBIENT_MULTIPLIER;
+    return max(skyAmbient, vec3(AmbientLightParams.a)) * hemi;
+}
+
 vec3 calcAmbientLightOverworld(
     vec4 albedo,
     vec3 blockAmbient,
     vec3 scatterColor,
-    float skyLightmap
+    float skyLightmap,
+    vec3 normal
 ) {
-    float ao = albedo.a * albedo.a;
-    vec3 skyAmbient = scatterColor * skyLightmap * skyLightmap * SKY_AMBIENT_MULTIPLIER;
-
-    vec3 ambientLight = albedo.rgb * max(skyAmbient * ao, vec3(AmbientLightParams.a * ao));
-    ambientLight += albedo.rgb * blockAmbient * albedo.a;
+    float ao = vanillaAOTerm(albedo.a);
+    vec3 ambientLight = albedo.rgb * calcSkyAmbientOverworld(scatterColor, skyLightmap, normal)
+        * (ao * ao);
+    ambientLight += albedo.rgb * blockAmbient * ao;
 
     return ambientLight * AMBIENT_LIGHT_MULTIPLIER;
 }
 
 vec3 calcAmbientLightNether(vec4 albedo, vec3 blockAmbient) {
-    vec3 ambientLight = albedo.rgb * vec3(AmbientLightParams.a * albedo.a * albedo.a
+    vec3 ambientLight = albedo.rgb * vec3(AmbientLightParams.a * vanillaAOTerm(albedo.a) * vanillaAOTerm(albedo.a)
         * NETHER_AMBIENT_SCALE);
-    ambientLight += albedo.rgb * blockAmbient * albedo.a;
+    ambientLight += albedo.rgb * blockAmbient * vanillaAOTerm(albedo.a);
 
     return ambientLight * AMBIENT_LIGHT_MULTIPLIER;
 }
 
 vec3 calcAmbientLightEnd(vec4 albedo, vec3 blockAmbient) {
-    vec3 ambientLight = albedo.rgb * vec3(AmbientLightParams.a * albedo.a * albedo.a
+    vec3 ambientLight = albedo.rgb * vec3(AmbientLightParams.a * vanillaAOTerm(albedo.a) * vanillaAOTerm(albedo.a)
         * END_AMBIENT_SCALE);
-    ambientLight += albedo.rgb * blockAmbient * albedo.a;
+    ambientLight += albedo.rgb * blockAmbient * vanillaAOTerm(albedo.a);
 
     return ambientLight * AMBIENT_LIGHT_MULTIPLIER;
 }

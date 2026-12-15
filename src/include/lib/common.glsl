@@ -22,6 +22,14 @@
 #define MIN_ROUGHNESS 0.2            // lower = sharper but flickers more with TAA
 #define SPECULAR_MAX 6.0             // hard cap per light, kills TAA fireflies
 
+// ---- Normal-map relief / lighting tunables ------------------------------
+#define NORMAL_STRENGTH 1.25         // >1 exaggerates normal / height maps
+#define USE_VANILLA_AO 0             // 0 = vanilla AO removed (ambient + specular occlusion)
+#define DIRECT_DIFFUSE_LAMBERT 1     // 1 = true Lambert on the normal-mapped normal, 0 = soft wrap
+#define RELIEF_BLOCK_STRENGTH 0.85   // how strongly bumps facing away from the light block it
+#define SHADOW_LAMBERT_STRENGTH 0.55 // sky ambient inside shadow is multiplied by Lambert (0 = off)
+#define HEMI_AMBIENT_STRENGTH 0.45   // normal-based sky ambient (replaces vanilla face shading)
+
 // Debug: 1 = tint the ambient pass by detected dimension branch
 // (overworld = none, nether = red, end = magenta). If the screen flashes red/magenta at night
 // while moving, the dimension detection (FogSkyBlend.g) is the flicker source.
@@ -29,6 +37,16 @@
 
 float clamp01(float x) { return clamp(x, 0.0, 1.0); }
 vec3 clamp01(vec3 x) { return clamp(x, vec3(0.0), vec3(1.0)); }
+
+// Vanilla AO is baked in the vertex color (corner AO + per-face shading). It is ignored unless
+// USE_VANILLA_AO is 1; the hemisphere ambient replaces the per-face shading.
+float vanillaAOTerm(float ao) {
+#if USE_VANILLA_AO
+    return ao;
+#else
+    return 1.0;
+#endif
+}
 
 float linearstep(float edge0, float edge1, float x) {
     return clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);

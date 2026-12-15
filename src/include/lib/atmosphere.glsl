@@ -3,7 +3,7 @@
 
 // Atmosphere ported from Kirin v18 (Langit Balance).
 // The sky math is copied unchanged. Only these things differ from the original:
-//   * the Mie glow around the sun ("sun bloom") is removed -> see lib/godrays.glsl
+//   * the Mie glow around the sun ("sun bloom") is removed -> see lib/godrays.glsl (screen space sun bloom)
 //   * the legacy FogColor/FogAndDistanceControl heuristics (underwater, rain) are
 //     replaced by the globals gUw / gWet, filled in by setupAtmosphere()
 //   * smoothstep(0.9998, 0.9998, x) (undefined when both edges are equal) -> step()

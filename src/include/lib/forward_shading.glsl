@@ -38,21 +38,33 @@ vec3 applyForwardShading(
 
     albedo.rgb *= (1.0 - metalness);
 
+    // derivatives: keep outside of any branch
+    vec3 nGeo = calcGeometricNormal(worldPos, normal, viewDir);
+
     vec3 outColor = vec3(0.0);
 
     if (isOverworld(FogSkyBlend.g)) {
-        outColor = calcAmbientLightOverworld(albedo, blockAmbient, scatterColor, lightmap.g);
+        float shadowOut, lambertOut;
+        outColor = calcAmbientLightOverworld(albedo, blockAmbient, scatterColor, lightmap.g,
+            normal);
         outColor += calcDirectionalLightPBR(
             albedo.rgb,
             specF0,
             roughness,
             worldPos,
             normal,
+            nGeo,
             viewDir,
             DirectionalLightSourceWorldSpaceDirection.xyz,
             absorbColor,
-            lightmap.g
+            lightmap.g,
+            shadowOut,
+            lambertOut
         );
+        // shadow x Lambert on the sky ambient (keeps normal-map relief inside shadow)
+        outColor += albedo.rgb * calcSkyAmbientOverworld(scatterColor, lightmap.g, normal)
+            * (shadowLambertFactor(shadowOut, lambertOut, lightmap.g) - 1.0)
+            * AMBIENT_LIGHT_MULTIPLIER;
         outColor += calcAmbientSpecular(
             specF0, pbrRoughness(roughness), normal, viewDir,
             scatterColor, blockAmbient, lightmap.g, albedo.a

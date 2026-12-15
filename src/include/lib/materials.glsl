@@ -1,6 +1,10 @@
 #ifndef MATERIALS_INCLUDED
 #define MATERIALS_INCLUDED
 
+#ifndef NORMAL_STRENGTH
+#define NORMAL_STRENGTH 1.25
+#endif
+
 const int kInvalidPBRTexture       = 0xFFFF;
 const int kPBRHasMaterialTexture   = 1;
 const int kPBRHasSubsurfaceChannel = 2;
@@ -188,6 +192,8 @@ void texturePBRMaterials(
     }
 
     if (hasNormalTex || hasHeightmapTex || hasEncNormalTex) {
+        tNormal.xy *= NORMAL_STRENGTH;
+        tNormal = normalize(tNormal);
         mat3 tbn = mat3(normalize(tangent), normalize(bitangent), normal);
         normal = tbn * tNormal;
     }
@@ -251,6 +257,8 @@ void texturePBRMaterials(
     }
 
     if (hasNormalTex || hasHeightmapTex || hasEncNormalTex) {
+        tNormal.xy *= NORMAL_STRENGTH;
+        tNormal = normalize(tNormal);
         mat3 tbn = mat3(normalize(tangent), normalize(bitangent), normal);
         normal = tbn * tNormal;
     }
@@ -315,6 +323,8 @@ void texturePBRMaterials(
     }
 
     if (hasNormalTex || hasHeightmapTex || hasEncNormalTex) {
+        tNormal.xy *= NORMAL_STRENGTH;
+        tNormal = normalize(tNormal);
         mat3 tbn = mat3(normalize(tangent), normalize(bitangent), normal);
         normal = tbn * tNormal;
     }

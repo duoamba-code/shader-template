@@ -21,7 +21,7 @@ void calcBaseLighting(
     absorbColor *= mix(0.4, 1.0, norain);
 
     float daylight = smoothstep(-0.1, 0.2, sunDir.y);
-    scatterColor = mix(vec3(0.04, 0.05, 0.09), vec3(0.5, 0.55, 0.65), daylight);
+    scatterColor = mix(vec3(0.06, 0.07, 0.12), vec3(0.5, 0.55, 0.65), daylight);
     scatterColor *= mix(0.6, 1.0, norain);
 }
 

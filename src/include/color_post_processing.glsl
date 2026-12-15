@@ -23,14 +23,26 @@ SAMPLER2D(s_RasterizedColor);
 
 #include "lib/common.glsl"
 
+// Values below TONEMAP_KNEE are left untouched (no added contrast).
+// Only highlights above it are rolled off smoothly towards 1.0.
+#define TONEMAP_KNEE 0.7
+
+vec3 softShoulder(vec3 x) {
+    float range = 1.0 - TONEMAP_KNEE;
+    vec3 over = max(x - TONEMAP_KNEE, vec3(0.0));
+    vec3 rolled = TONEMAP_KNEE + range * (1.0 - exp(-over / range));
+    return mix(x, rolled, step(vec3(TONEMAP_KNEE), x));
+}
+
 in vec2 v_texcoord0;
 out vec4 fragColor;
 
-// No exposure adaptation, no tonemapping: undo the pre-exposure applied by the
-// lighting passes, composite the UI/raster overlay, and encode to sRGB.
 void main() {
     vec3 color = texture(s_ColorTexture, v_texcoord0).rgb;
     color = unExposeLighting(color, texture(s_PreExposureLuminance, vec2(0.5)).r);
+
+    color = softShoulder(max(color, vec3(0.0)));
+    color = fromLinear(color);
 
     vec4 overlay = texture(s_RasterizedColor, v_texcoord0);
     color = mix(color, overlay.rgb, overlay.a);

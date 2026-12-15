@@ -71,8 +71,10 @@ float sampleDepth(sampler2D depthtex, vec2 uv) {
 #endif
 }
 
-bool isOverworld(float val) { return val > 0.0 && val < 0.2; }
-bool isNetherworld(float val) { return val > 0.1 && val < 0.3; }
-bool isEndworld(float val) { return val > 0.2 && val < 0.4; }
+// FogSkyBlend.g encodes the dimension as roughly 0.1 / 0.2 / 0.3.
+// Anything unrecognised is treated as the overworld so lighting never turns off.
+bool isNetherworld(float val) { return val > 0.15 && val < 0.25; }
+bool isEndworld(float val) { return val > 0.25 && val < 0.35; }
+bool isOverworld(float val) { return !isNetherworld(val) && !isEndworld(val); }
 
 #endif

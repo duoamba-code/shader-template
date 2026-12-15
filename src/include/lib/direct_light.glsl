@@ -21,10 +21,13 @@ float calcDirectionalShadow(vec3 worldPos, vec3 normal, vec3 lightDir, float sky
     shadow = mix(min(skyGate, shadow), shadow, shadowDistFade);
 
     // Faces turned away from the light: the shadow map is unreliable at grazing angles (bias
-    // fights the surface and flickers), so they use the sky exposure instead, like Kirin does.
+    // fights the surface and flickers), so the sky exposure is used as an extra CAP there.
+    // FIX: it used to REPLACE the shadow map (mix(skyExposure, shadow, facing)), so any shadow
+    // cast by a wall / roof / tree was overwritten and direct light leaked into shadowed areas.
+    // The shadow map now stays authoritative and skyExposure can only darken it, never brighten.
     float skyExposure = smoothstep(0.30, 0.94, skyLightmap);
     float facing = smoothstep(0.0, 0.25, dot(normal, lightDir));
-    shadow = mix(skyExposure, shadow, facing);
+    shadow = mix(min(skyExposure, shadow), shadow, facing);
     // no sky exposure (Nether / End / deep caves far from the shadow map) -> no sun/moon light
     shadow *= smoothstep(0.02, 0.25, skyLightmap);
     return shadow;
@@ -37,7 +40,10 @@ float calcDirectionalShadow(vec3 worldPos, vec3 normal, vec3 lightDir, float sky
 vec3 calcPenumbraBand(float sunF, float shadow, vec3 absorbColor) {
     float band = 4.0 * shadow * max(1.0 - shadow, sunF * (1.0 - sunF));
     float sunUp = smoothstep(0.12, 0.30, luminance(absorbColor));
-    return PENUMBRA_BAND_COLOR * (band * sunUp);
+    // FIX: no band where there is no direct light at all (faces turned away from the light),
+    // otherwise it acts as a second, un-shadowed ambient term.
+    float hasLight = smoothstep(0.0, 0.15, sunF);
+    return PENUMBRA_BAND_COLOR * (band * sunUp * hasLight);
 }
 
 // Soft diffuse only (kept for callers that do not have PBR data).

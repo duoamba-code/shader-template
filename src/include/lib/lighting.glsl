@@ -48,10 +48,18 @@ float diffuseLambert(vec3 n, vec3 l) {
 }
 
 // Kirin's "softSun": wrapped diffuse that keeps faces at a grazing angle to the light softly lit.
+// FIX (double ambient): the wrap + 0.45 bias used to leave a constant floor (~7% at a face
+// pointing fully away from the light), i.e. a hidden ambient term inside the direct light that
+// was then added ON TOP of the real sky / block ambient. The value of a fully turned-away face is
+// now subtracted and the curve renormalised, so the soft terminator stays but faces that look away
+// from the light receive exactly 0 direct light and only get the ambient from ambient.glsl.
 float diffuseSoft(vec3 n, vec3 l) {
     float wrap = clamp(l.y * 0.5, 0.0, 1.0);
     float x = clamp((mix(dot(n, l), 0.5, wrap) + 0.45) / 1.2, 0.0, 1.0);
-    return smoothstep(0.0, 1.0, x);
+    float xBack = clamp((mix(-1.0, 0.5, wrap) + 0.45) / 1.2, 0.0, 1.0);
+    float soft = smoothstep(0.0, 1.0, x);
+    float base = smoothstep(0.0, 1.0, xBack);
+    return clamp((soft - base) / max(1.0 - base, EPS_4), 0.0, 1.0);
 }
 
 #endif

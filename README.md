@@ -57,3 +57,4 @@ This template was edited without access to the compiler, so the first build may 
   that direction. `AERIAL_FOG_DENSITY` / `AERIAL_FOG_DENSITY_RAIN` control the thickness.
 - `src/include/lib/godrays.glsl`: screen space god rays from the sun, replacing the sun bloom. See the
   `GODRAY_*` defines. They only run during the day and not underwater.
+

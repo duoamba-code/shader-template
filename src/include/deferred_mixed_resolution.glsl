@@ -30,7 +30,7 @@ layout(location = 1) flat out vec3 v_scatterColor;
 #if DIRECTIONAL_LIGHTING_PASS
 layout(location = 2) flat out vec3 v_absorbColor;
 #endif
-#if DIRECTIONAL_LIGHTING_PASS || SURFACE_RADIANCE_UPSCALE_PASS
+#if DIRECTIONAL_LIGHTING_PASS || SURFACE_RADIANCE_UPSCALE_PASS || DISCRETE_INDIRECT_COMBINED_LIGHTING_PASS
 layout(location = 3) out vec2 v_projPos;
 #endif
 
@@ -43,7 +43,7 @@ void main() {
 #if DIRECTIONAL_LIGHTING_PASS
     v_absorbColor = absorbColor;
 #endif
-#if DIRECTIONAL_LIGHTING_PASS || SURFACE_RADIANCE_UPSCALE_PASS
+#if DIRECTIONAL_LIGHTING_PASS || SURFACE_RADIANCE_UPSCALE_PASS || DISCRETE_INDIRECT_COMBINED_LIGHTING_PASS
     v_projPos = a_position.xy * 2.0 - 1.0;
 #endif
 #if DISCRETE_INDIRECT_COMBINED_LIGHTING_PASS
@@ -117,10 +117,17 @@ void main() {
         fragData0 = vec4(alwaysLit, 1.0);
 
         if (isOverworld(FogSkyBlend.g)) {
-            fragData0.rgb += calcDirectionalLight(
+            float roughness = float(data16.r >> 8) / 255.0;
+            vec3 f0 = mix(DEFAULT_F0, albedo, metalness);
+            vec3 viewDir = normalize(-worldPos);
+
+            fragData0.rgb += calcDirectionalLightPBR(
                 albedo * (1.0 - metalness),
+                f0,
+                roughness,
                 worldPos,
                 normal,
+                viewDir,
                 DirectionalLightSourceWorldSpaceDirection.xyz,
                 v_absorbColor,
                 skyLightmap
@@ -136,12 +143,17 @@ uniform vec4 AmbientLightParams;
 uniform vec4 FogSkyBlend;
 
 SAMPLER2D(s_ColorMetalnessSubsurface);
+SAMPLER2D(s_Normal);
+SAMPLER2D(s_SceneDepth);
 USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 
 #include "lib/materials.glsl"
+#include "lib/space_transf.glsl"
 #include "lib/ambient.glsl"
+#include "lib/pbr.glsl"
 
 layout(location = 1) flat in vec3 v_scatterColor;
+layout(location = 3) in vec2 v_projPos;
 layout(location = 0) in vec2 v_texcoord0;
 
 layout(location = 0) out vec4 fragData0;
@@ -172,6 +184,32 @@ void main() {
     } else if (isEndworld(FogSkyBlend.g)) {
         ambientLight = calcAmbientLightEnd(albedo, blockAmbient);
     }
+
+    // ambient (indirect) specular
+    float depth = sampleDepth(s_SceneDepth, v_texcoord0);
+    if (depth < 1.0) {
+        vec3 worldPos = projToWorld(vec3(v_projPos, depth), u_invViewProj);
+        vec3 normal = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
+        vec3 viewDir = normalize(-worldPos);
+        float roughness = pbrRoughness(float(data16.r >> 8) / 255.0);
+        vec3 f0 = mix(DEFAULT_F0, toLinear(data.rgb), metalness);
+
+        vec3 skyColor = vec3(0.0);
+        float skyForSpec = 0.0;
+        if (isOverworld(FogSkyBlend.g)) {
+            skyColor = v_scatterColor;
+            skyForSpec = skyLightmap;
+        }
+        ambientLight += calcAmbientSpecular(
+            f0, roughness, normal, viewDir,
+            skyColor, clamp(blockAmbient, 0.0, 1.0), skyForSpec, vanillaAO
+        );
+    }
+
+#if DEBUG_DIMENSION_TINT
+    if (isNetherworld(FogSkyBlend.g)) ambientLight += vec3(0.4, 0.0, 0.0);
+    else if (isEndworld(FogSkyBlend.g)) ambientLight += vec3(0.4, 0.0, 0.4);
+#endif
 
     fragData0 = vec4(0.0);
     fragData1 = vec4(ambientLight, 1.0);

@@ -15,7 +15,20 @@
 #define AMBIENT_LIGHT_MULTIPLIER 1.0
 #define SKY_AMBIENT_MULTIPLIER 1.0
 #define BLOCK_AMBIENT_MULTIPLIER 1.0
-#define EMISSIVE_MATERIAL_INTENSITY 1.0
+#define EMISSIVE_MATERIAL_INTENSITY 1.5
+
+// ---- PBR tunables -------------------------------------------------------
+#define SPECULAR_INTENSITY 1.0       // multiplier for all specular (direct + ambient)
+#define MIN_ROUGHNESS 0.2            // lower = sharper but flickers more with TAA
+#define SPECULAR_MAX 6.0             // hard cap per light, kills TAA fireflies
+
+// Debug: 1 = tint the ambient pass by detected dimension branch
+// (overworld = none, nether = red, end = magenta). If the screen flashes red/magenta at night
+// while moving, the dimension detection (FogSkyBlend.g) is the flicker source.
+#define DEBUG_DIMENSION_TINT 0
+
+float clamp01(float x) { return clamp(x, 0.0, 1.0); }
+vec3 clamp01(vec3 x) { return clamp(x, vec3(0.0), vec3(1.0)); }
 
 float linearstep(float edge0, float edge1, float x) {
     return clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);

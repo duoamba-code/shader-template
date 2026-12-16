@@ -11,6 +11,7 @@
         "PreviousFrameAverageLuminance",
         "ScatteringBuffer",
         "SceneDepth",
+        "ShadowCascades",
         "SpecularLighting"
     ]
 }

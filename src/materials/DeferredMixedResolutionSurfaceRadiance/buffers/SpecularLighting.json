@@ -1,7 +1,7 @@
 {
     "name": "SpecularLighting",
-    "register_slot": 8,
-    "binding_slot": 8,
+    "register_slot": 9,
+    "binding_slot": 9,
     "type": "texture2D",
     "precision": "lowp",
     "access": "readonly",

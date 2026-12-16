@@ -41,3 +41,17 @@ deferred_water.glsl, deferred_mixed_resolution.glsl (only the traceSSR call).
   POM_NORMAL_INVERT (pebbles look like pits), POM_NORMAL_FLIP_Y (relief looks skewed / only works in one direction).
 - Godrays: shaft colour = SUN colour on terrain and in the sky (GODRAY_SKY_TINT 0, blue bias removed),
   GODRAY_SUN_SATURATION 1.25 keeps it from washing out to white over the blue sky.
+
+## v8
+- Godrays (lib/godrays.glsl) are now the LIGHT part only: 14 samples, short march (GODRAY_LENGTH 0.30), tight
+  falloff and phase (GODRAY_PHASE_POWER 6). New sun glow: bright core that fades out (GODRAY_CORE_STRENGTH /
+  GODRAY_CORE_SIZE) + soft halo (GODRAY_HALO_*), angle based, sky only (a little halo over terrain).
+- Volumetric rays (lib/volumetric_rays.glsl, called from the SurfaceRadiance pass in deferred_mixed_resolution.glsl):
+  VOL_STEPS shadow-map lookups along the view ray through hazy air, sky and terrain, colour = the light's own colour
+  (sun by day, orange dusk, dim moon). Per frame jitter (VOL_TEMPORAL) for the engine TAA to accumulate.
+  The SurfaceRadiance material now declares the ShadowCascades buffer (slot 8, SpecularLighting moved to 9).
+  PopulateVolume / VolumetricsShadows stay stubs on purpose (see the header of volumetric_rays.glsl).
+- POM self shadow (POM_SHADOW, lib/materials.glsl): from the POM hit point the light is marched (8 steps, 5 for
+  normal-only textures) through the same height field, soft penumbra (POM_SHADOW_SOFT). The prepass has no height
+  data downstream, so a shadowed texel gets its normal turned away from the light (POM_SHADOW_NORMAL_TILT): the
+  direct light fades out, ambient stays. Uses the prepass uniform LightWorldSpaceDirection (sign independent).

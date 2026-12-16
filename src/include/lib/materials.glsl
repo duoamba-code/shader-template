@@ -27,6 +27,14 @@
 // ---- RGB normal map without a heightmap (pebbles, cobble, rounded stones...) ----------------
 // The height is rebuilt by INTEGRATING the slopes of the normal map along several rays (not by
 // looking for dents), so a pebble becomes a real rounded dome: round top, steep flanks, deep gaps.
+// ---- POM self shadow: the sun is marched through the same height field (pebbles shade each other) ----
+#define POM_SHADOW 1
+#define POM_SHADOW_STEPS 8         // steps towards the light (heightmap textures)
+#define POM_SHADOW_STEPS_NORMAL 5  // same for normal-only textures (every step costs DIRS*SAMPLES taps)
+#define POM_SHADOW_SOFT 7.0        // penumbra: higher = harder edge, lower = softer
+#define POM_SHADOW_STRENGTH 1.0    // 0 = off .. 1 = shadowed texels get no direct light
+#define POM_SHADOW_NORMAL_TILT 1.4 // how far the normal of a shadowed texel is turned away from the light
+
 #define POM_NORMAL_ONLY 1       // 1 = also fake depth for textures that only have an RGB normal map
 #define POM_NORMAL_ONLY_DEPTH 1.0 // depth multiplier (x POM_DEPTH) for those textures
 #define POM_NORMAL_RADIUS 0.12  // integration radius in tiles: ~0.6 x the distance between two pebbles
@@ -368,9 +376,12 @@ vec2 pomParallax(
     vec2 gradX,
     vec2 gradY,
     float noise,
+    vec3 lightDirIn,
+    out float shadow,
     out float cavity
 ) {
     cavity = 1.0;
+    shadow = 1.0;
 
     // derivatives first: they must run in uniform control flow
     vec2 dux = gradX;
@@ -508,6 +519,38 @@ vec2 pomParallax(
     cavity = mix(1.0, 1.0 - POM_AO * smoothstep(0.0, 1.0, occl), fade);
 #if POM_DEBUG_HEIGHT
     cavity = 1.0 - hitDepth;
+#endif
+
+#if POM_SHADOW
+    // --- self shadow: from the hit point towards the light, inside the same height field ---
+    // lightDirIn only has to be the light axis: its sign is not relied on (the light that is up has y > 0).
+    {
+        float lenL = length(lightDirIn);
+        if (lenL > 0.5) {
+            vec3 L = lightDirIn / lenL;
+            if (L.y < 0.0) L = -L;
+            float ln = L[axN] * (V[axN] >= 0.0 ? 1.0 : -1.0);        // light . outward face normal
+            float lightUp = smoothstep(0.03, 0.15, L.y);
+            if (ln > 0.03 && lightUp > 0.0 && hiD > 0.02) {
+                float hHit = hiD * depthScale;                         // blocks below the top plane
+                vec2 dL = vec2(L[axA], L[axB]) / max(ln, 0.15) * hHit; // tile shift until the ray leaves the top
+                float lL = length(dL);
+                if (lL > POM_MAX_SHIFT) dL *= POM_MAX_SHIFT / lL;
+                vec2 pHit = localF + dTot * hiD;
+                int nSh = fromNormal ? POM_SHADOW_STEPS_NORMAL : POM_SHADOW_STEPS;
+                float occ = 0.0;
+                for (int i = 1; i <= POM_SHADOW_STEPS; i++) {
+                    if (i > nSh) break;
+                    float t = float(i) / float(nSh);
+                    float dRay = hiD * (1.0 - t);                      // depth of the ray at this step
+                    float surfL = pomDepthAt(matTexture, tile, pHit + dL * t);
+                    // surface above the ray = occluder; occluders near the shaded point count more
+                    occ = max(occ, (dRay - surfL) * (1.0 - t) * POM_SHADOW_SOFT);
+                }
+                shadow = 1.0 - clamp(occ, 0.0, 1.0) * lightUp * fade * POM_SHADOW_STRENGTH;
+            }
+        }
+    }
 #endif
 
     return pomTileUv(tile, localF + dTot * hiD);

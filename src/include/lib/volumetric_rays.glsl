@@ -1,0 +1,118 @@
+#ifndef VOLUMETRIC_RAYS_INCLUDED
+#define VOLUMETRIC_RAYS_INCLUDED
+
+#include "common.glsl"
+#include "shadow.glsl"
+
+// Volumetric light shafts: a short ray march from the camera to every pixel through the AIR, asking
+// the real cascaded shadow map at every step whether the sun reaches that point. Trees, roofs, cave
+// mouths and window frames therefore cut true shafts out of the haze, in the sky and on terrain alike.
+//
+// Why here and not in PopulateVolume: the froxel compute passes of this template are empty stubs; the
+// real dispatch layout (thread groups per ThreadLimit variant) is not in the template, and the volume is
+// an rgba16f UAV, which ESSL 3.10 cannot read back, so no history could be kept in it anyway.
+// This pass (the final surface radiance pass) already has the shadow cascades bound in the vanilla
+// material and sees sky and terrain together.
+//
+// Temporal: every frame the samples are shifted by a different amount (blue-ish noise + the frame
+// index taken from the TAA sub pixel offset). Few samples + noise looks grainy in one frame, and the
+// engine's temporal AA accumulates the frames into smooth shafts. Set VOL_TEMPORAL 0 for a fixed
+// pattern (no flicker, but visible noise without TAA).
+
+#define VOL_ENABLED 1
+#define VOL_STEPS 12             // shadow map lookups per pixel (8 = fast, 16 = clean)
+#define VOL_MAX_DIST 48.0        // blocks: how far the haze is marched (sky pixels march this far)
+#define VOL_DENSITY 0.012        // haze density per block
+#define VOL_HEIGHT_FALLOFF 0.035 // haze thins out above the camera (1/block); 0 = uniform
+#define VOL_G 0.60               // forward scattering: higher = shafts only when looking towards the sun
+#define VOL_STRENGTH 0.06        // overall brightness of the shafts
+#define VOL_TEMPORAL 1           // 1 = per frame jitter (needs TAA to be smooth)
+
+// Henyey-Greenstein without the 1/4pi (VOL_STRENGTH absorbs it). c = dot(view ray, direction to the light).
+float volPhase(float c, float g) {
+    float d = 1.0 + g * g - 2.0 * g * c;
+    return (1.0 - g * g) / (d * sqrt(d));
+}
+
+// One PCF lookup in one cascade (calcCascadeShadow without the normal bias and the second filter).
+float volShadowCascade(int c, vec3 projPos) {
+    float zbias = CascadesParameters[c].g * 2.0;
+#if TRANSPILE_TARGET__GLSL
+    vec2 uvShadow = projPos.xy * 0.5 + 0.5;
+    float occluder = projPos.z * 0.5 + 0.5 - zbias;
+#else
+    vec2 uvShadow = vec2(projPos.x, -projPos.y) * 0.5 + 0.5;
+    float occluder = projPos.z - zbias;
+#endif
+    float shadowScale = CascadesParameters[c].r;
+    uvShadow *= shadowScale;
+#if TRANSPILE_TARGET__GLSL
+    uvShadow.y += 1.0 - shadowScale;
+#endif
+    vec4 samples = textureGather(s_ShadowCascades, vec3(uvShadow, float(c)), 0);
+    vec2 weights = fract(uvShadow * ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.b + 0.5);
+    return bilinearPCF(samples, weights, occluder);
+}
+
+// 1 = the light reaches this point (camera relative world position), 0 = shadowed.
+float volShadow(vec3 worldPos) {
+    float result = 1.0;
+    int setBase = 0;
+    int numSets = int(dot(clamp(CascadesPerSet, 0.0, 1.0), vec4(1.0)));
+    for (int s = 0; s < numSets; s++) {
+        int setEnd = min(setBase + int(CascadesPerSet[s]), 8);
+        for (int c = setBase; c < setEnd; c++) {
+            vec3 projPos = (CascadesShadowProj[c] * vec4(worldPos, 1.0)).xyz;
+            if (all(lessThanEqual(abs(projPos), vec3(1.0)))) {
+                result = min(result, volShadowCascade(c, projPos));
+                break;
+            }
+        }
+        setBase = setEnd;
+    }
+    return result;
+}
+
+// rayDir   : normalised direction camera -> pixel (world axes)
+// rayLen   : distance to the surface (sky: pass VOL_MAX_DIST)
+// lightDir : normalised direction TOWARDS the light (the light the shadow map belongs to)
+// lightCol : colour of that light (sun colour by day, orange at dusk, dim blue moon at night)
+// amount   : 0..1 (sun height, rain)
+vec3 calcVolumetricRays(
+    vec3 rayDir,
+    float rayLen,
+    vec3 lightDir,
+    vec3 lightCol,
+    float amount,
+    vec2 fragCoord,
+    vec4 subPixelOffset
+) {
+    rayLen = min(rayLen, VOL_MAX_DIST);
+    if (amount <= 0.0 || rayLen < 0.5) return vec3(0.0);
+
+    float phase = volPhase(dot(rayDir, lightDir), VOL_G);
+
+    float frame = 0.0;
+#if VOL_TEMPORAL
+    frame = fract(subPixelOffset.x * 4096.0 + subPixelOffset.y * 2731.0) * 64.0;
+#endif
+    vec2 p2 = fragCoord + frame * 5.588238;
+    float jitter = fract(52.9829189 * fract(dot(p2, vec2(0.06711056, 0.00583715))));
+
+    float shadowRange = ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.y;
+    float dt = rayLen / float(VOL_STEPS);
+    float transmittance = 1.0;
+    float lit = 0.0;
+    for (int i = 0; i < VOL_STEPS; i++) {
+        float t = (float(i) + jitter) * dt;
+        vec3 p = rayDir * t;
+        float dens = VOL_DENSITY * exp(-max(p.y, 0.0) * VOL_HEIGHT_FALLOFF);
+        // beyond the shadow map nothing is known: fade the haze out instead of lighting it fully
+        float known = 1.0 - smoothstep(shadowRange * 0.7, shadowRange, t);
+        lit += volShadow(p) * known * dens * dt * transmittance;
+        transmittance *= exp(-dens * dt);
+    }
+    return lightCol * (lit * phase * VOL_STRENGTH * amount);
+}
+
+#endif

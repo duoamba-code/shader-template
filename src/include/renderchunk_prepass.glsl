@@ -132,6 +132,7 @@ void main() {
 #if GEOMETRY_PREPASS_PASS || GEOMETRY_PREPASS_ALPHA_TEST_PASS
 
 uniform vec4 SubPixelOffset;
+uniform vec4 LightWorldSpaceDirection;   // light axis of the prepass (sun or moon); used by the POM self shadow
 SAMPLER2D(s_SeasonsTexture);
 
 #include "lib/common.glsl"
@@ -171,6 +172,7 @@ void main() {
     vec2 gradX = dFdx(v_texcoord0);
     vec2 gradY = dFdy(v_texcoord0);
     float pomCavity = 1.0;
+    float pomShadow = 1.0;
 #if POM_ACTIVE
     uv = pomParallax(
         s_MatTexture,
@@ -183,6 +185,8 @@ void main() {
         gradX,
         gradY,
         pomNoise(gl_FragCoord.xy, SubPixelOffset),
+        LightWorldSpaceDirection.xyz,
+        pomShadow,
         pomCavity
     );
 #endif
@@ -239,6 +243,21 @@ void main() {
     if (!(vanillaAO < 1e3)) vanillaAO = 1.0;
 
     vanillaAO *= pomCavity;   // deep texels also get less ambient light
+
+#if POM_ACTIVE && POM_SHADOW
+    // POM self shadow: the lighting pass has no height data, so a shadowed texel gets a normal that is
+    // turned away from the light: its direct light (Lambert + relief block) fades out, ambient stays.
+    if (pomShadow < 0.999) {
+        vec3 Ls = LightWorldSpaceDirection.xyz;
+        float lsLen = length(Ls);
+        if (lsLen > 0.5) {
+            Ls /= lsLen;
+            if (Ls.y < 0.0) Ls = -Ls;
+            float c = max(dot(normal, Ls), 0.15);
+            normal = normalize(normal - Ls * (c * (1.0 - pomShadow) * POM_SHADOW_NORMAL_TILT));
+        }
+    }
+#endif
 
     uvec2 packedLight = packLight(swLightColor(v_lightColor, v_lightmapUV.r));
 

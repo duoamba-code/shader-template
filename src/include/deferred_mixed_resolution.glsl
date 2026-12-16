@@ -245,6 +245,8 @@ uniform vec4 RenderChunkFogAlpha;
 uniform vec4 SunDir;
 uniform vec4 MoonDir;
 uniform vec4 SunColor;
+uniform vec4 DirectionalLightSourceWorldSpaceDirection;
+uniform vec4 SubPixelOffset;
 
 SAMPLER2D(s_SceneDepth);
 SAMPLER2D(s_DiffuseLighting);
@@ -261,6 +263,7 @@ uniform vec4 FogSkyBlend;
 #include "lib/materials.glsl"
 #include "lib/ssr.glsl"
 #include "lib/godrays.glsl"
+#include "lib/volumetric_rays.glsl"
 
 layout(location = 3) in vec2 v_projPos;
 layout(location = 0) in vec2 v_texcoord0;
@@ -336,6 +339,28 @@ void main() {
             calcAerialColor(viewDir)
         );
     }
+
+#if VOL_ENABLED
+    // Volumetric rays: shadow map march through the air (sky + terrain), jittered per frame for the TAA.
+    if (isOverworld(FogSkyBlend.g) && !isUnderwaterFog()) {
+        vec3 lightDir = DirectionalLightSourceWorldSpaceDirection.xyz;
+        float lightLen = length(lightDir);
+        float lightUp = lightLen > 0.5 ? smoothstep(0.02, 0.15, lightDir.y / lightLen) : 0.0;
+        if (lightUp > 0.0) {
+            vec3 absorbV, scatterV;
+            calcBaseLighting(SunDir.xyz, MoonDir.xyz, SunColor.r, absorbV, scatterV);
+            outColor += calcVolumetricRays(
+                viewDir,
+                depth < 1.0 ? dist : VOL_MAX_DIST,
+                lightDir / lightLen,
+                absorbV,                                  // the sun's own colour, not the sky's
+                lightUp * (1.0 - 0.7 * gWet),
+                gl_FragCoord.xy,
+                SubPixelOffset
+            );
+        }
+    }
+#endif
 
     outColor = preExposeLighting(outColor,
         texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);

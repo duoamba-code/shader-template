@@ -28,6 +28,16 @@
 #define VOL_STRENGTH 0.06        // overall brightness of the shafts
 #define VOL_TEMPORAL 1           // 1 = per frame jitter (needs TAA to be smooth)
 
+// ---- underwater rays: the same shadow map march, but through water ----
+#define VOL_UW_ENABLED 1
+#define VOL_UW_MAX_DIST 36.0     // blocks: how far the water is marched (sky / open water pixels march this far)
+#define VOL_UW_DENSITY 0.045     // scattering per block (much denser than air)
+#define VOL_UW_DEPTH_K 0.06      // light dies with depth: brighter towards the surface (1/block, camera relative)
+#define VOL_UW_G 0.50            // wider than in air: shafts are visible from the side too
+#define VOL_UW_STRENGTH 0.08     // overall brightness of the underwater shafts
+#define VOL_UW_COLOR vec3(0.30, 0.78, 1.00)   // water absorbs red first: the shafts are blue-green
+#define VOL_UW_IOR 1.333
+
 // Henyey-Greenstein without the 1/4pi (VOL_STRENGTH absorbs it). c = dot(view ray, direction to the light).
 float volPhase(float c, float g) {
     float d = 1.0 + g * g - 2.0 * g * c;
@@ -73,6 +83,15 @@ float volShadow(vec3 worldPos) {
     return result;
 }
 
+float volJitter(vec2 fragCoord, vec4 subPixelOffset) {
+    float frame = 0.0;
+#if VOL_TEMPORAL
+    frame = fract(subPixelOffset.x * 4096.0 + subPixelOffset.y * 2731.0) * 64.0;
+#endif
+    vec2 p2 = fragCoord + frame * 5.588238;
+    return fract(52.9829189 * fract(dot(p2, vec2(0.06711056, 0.00583715))));
+}
+
 // rayDir   : normalised direction camera -> pixel (world axes)
 // rayLen   : distance to the surface (sky: pass VOL_MAX_DIST)
 // lightDir : normalised direction TOWARDS the light (the light the shadow map belongs to)
@@ -92,12 +111,7 @@ vec3 calcVolumetricRays(
 
     float phase = volPhase(dot(rayDir, lightDir), VOL_G);
 
-    float frame = 0.0;
-#if VOL_TEMPORAL
-    frame = fract(subPixelOffset.x * 4096.0 + subPixelOffset.y * 2731.0) * 64.0;
-#endif
-    vec2 p2 = fragCoord + frame * 5.588238;
-    float jitter = fract(52.9829189 * fract(dot(p2, vec2(0.06711056, 0.00583715))));
+    float jitter = volJitter(fragCoord, subPixelOffset);
 
     float shadowRange = ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.y;
     float dt = rayLen / float(VOL_STEPS);
@@ -113,6 +127,46 @@ vec3 calcVolumetricRays(
         transmittance *= exp(-dens * dt);
     }
     return lightCol * (lit * phase * VOL_STRENGTH * amount);
+}
+
+// Underwater shafts. Same idea as calcVolumetricRays, tuned for water:
+//  * dense medium (VOL_UW_DENSITY), short range, shafts are blue-green (the water absorbed the red)
+//  * the sun bends towards the vertical when it enters the water (Snell), so the phase function is
+//    evaluated for the BENT light direction: the bright spot looks the way Snell's window does.
+//    The shadow map itself belongs to the real sun direction, so shafts stay attached to their occluders.
+//  * light fades with depth: points above the camera (closer to the surface) are brighter.
+// lightDir must point UP (towards the light), amount = 0..1.
+vec3 calcUnderwaterRays(
+    vec3 rayDir,
+    float rayLen,
+    vec3 lightDir,
+    vec3 lightCol,
+    float amount,
+    vec2 fragCoord,
+    vec4 subPixelOffset
+) {
+    rayLen = min(rayLen, VOL_UW_MAX_DIST);
+    if (amount <= 0.0 || rayLen < 0.5) return vec3(0.0);
+
+    vec3 bent = refract(-lightDir, vec3(0.0, 1.0, 0.0), 1.0 / VOL_UW_IOR);   // direction the light travels in water
+    vec3 phaseDir = dot(bent, bent) > 0.5 ? -normalize(bent) : lightDir;      // ... and back towards the light
+    float phase = volPhase(dot(rayDir, phaseDir), VOL_UW_G);
+
+    float jitter = volJitter(fragCoord, subPixelOffset);
+
+    float shadowRange = ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.y;
+    float dt = rayLen / float(VOL_STEPS);
+    float transmittance = 1.0;
+    float lit = 0.0;
+    for (int i = 0; i < VOL_STEPS; i++) {
+        float t = (float(i) + jitter) * dt;
+        vec3 p = rayDir * t;
+        float depthFade = exp(min(p.y, 6.0) * VOL_UW_DEPTH_K);
+        float known = 1.0 - smoothstep(shadowRange * 0.7, shadowRange, t);
+        lit += volShadow(p) * known * depthFade * VOL_UW_DENSITY * dt * transmittance;
+        transmittance *= exp(-VOL_UW_DENSITY * dt);
+    }
+    return lightCol * VOL_UW_COLOR * (lit * phase * VOL_UW_STRENGTH * amount);
 }
 
 #endif

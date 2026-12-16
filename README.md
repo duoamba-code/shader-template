@@ -55,6 +55,6 @@ This template was edited without access to the compiler, so the first build may 
   turned away from the light (the shadow map is still used for faces that look at the light).
 - `src/include/lib/fog.glsl`: aerial perspective. Distant geometry fades into the sky colour seen in
   that direction. `AERIAL_FOG_DENSITY` / `AERIAL_FOG_DENSITY_RAIN` control the thickness.
-- `src/include/lib/godrays.glsl`: screen space god rays from the sun, replacing the sun bloom. See the
-  `GODRAY_*` defines. They only run during the day and not underwater.
+- (removed in v9) `lib/godrays.glsl`: the screen space god rays are gone, the shafts come from `lib/volumetric_rays.glsl`.
+  The sun / moon are a Mie phase glow in `lib/atmosphere.glsl` (`calcSunMoonGlow`), not a texture.
 

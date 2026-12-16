@@ -55,3 +55,27 @@ deferred_water.glsl, deferred_mixed_resolution.glsl (only the traceSSR call).
   normal-only textures) through the same height field, soft penumbra (POM_SHADOW_SOFT). The prepass has no height
   data downstream, so a shadowed texel gets its normal turned away from the light (POM_SHADOW_NORMAL_TILT): the
   direct light fades out, ambient stays. Uses the prepass uniform LightWorldSpaceDirection (sign independent).
+
+
+## v9
+- Screen space god rays removed (lib/godrays.glsl deleted, call removed from the SurfaceRadiance pass). The shadow-map
+  volumetric rays (lib/volumetric_rays.glsl) are the only shafts now.
+- Sun / moon textures removed: SunMoonForwardPBR collapses its quad and writes nothing. Replaced by a Mie phase glow
+  (lib/atmosphere.glsl, calcSunMoonGlow): round disc (SUN_DISC_*) + tight HG lobe (SUN_MIE_CORE_*) + wide HG halo
+  (SUN_MIE_HALO_*), sun colour from the atmosphere transmittance (orange when low). The moon has its own MOON_* set.
+  Used by the sky pixels (fog.glsl calcSkyOrFogColor, full) and the haze / reflections (calcAerialColor, halo only).
+- Water BRDF (deferred_water.glsl, lib/pbr.glsl):
+  * reflection weight = split-sum env BRDF (envBRDFApprox) with WATER_ROUGHNESS, not plain Schlick
+  * sun / moon glint = Cook-Torrance (Smith visibility, Schlick Fresnel) with the real shadow map
+  * specularGGXStretched(): anisotropic GGX, widened along the direction of the light. The lower the sun, the longer
+    the glint (WATER_GLINT_STRETCH, WATER_GLINT_STRETCH_ELEV) and the peak is kept (WATER_GLINT_KEEP): long path, not a
+    small dot. WATER_SUN_RADIUS makes the sun reflect as a round disc. The glint is lifted above the water alpha.
+  * when waves come: perturb `waterNormal` in water_prepass.glsl; WATER_ROUGHNESS can then follow the wave slope variance.
+- Volumetric rays underwater (VOL_UW_*): same shadow-map march, denser medium, blue-green, phase evaluated for the sun
+  direction bent by refraction (Snell), brighter towards the surface.
+- POM, same look, fewer taps:
+  * Illinois refine, 3 steps instead of 6 bisections
+  * POM_MIN_STEPS 10 -> 6 (a 16px tile with max shift 5 texels was paying 10 layers)
+  * height / slope lookups use ONE folded affine uv map (pomTileUvN) instead of tile uv -> * nScale + nBias per tap
+  * self shadow: step count follows the texels the light ray travels (cap = POM_SHADOW_STEPS[_NORMAL]) + early out
+  * whole march skipped when fade < POM_FADE_CUTOFF

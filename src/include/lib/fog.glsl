@@ -64,7 +64,9 @@ vec3 calcAerialColor(vec3 viewDir) {
     }
     vec3 d = viewDir;
     d.y = max(d.y, 0.0);
-    return calcSkyColor(d);
+    // Mie halo of the sun / moon scatters in the haze too (wide lobe only, no disc)
+    vec3 dn = d / max(length(d), EPS_4);
+    return calcSkyColor(d) + calcSunMoonGlow(dn, 0.0);
 }
 
 // Sky for pixels with no geometry.
@@ -72,7 +74,8 @@ vec3 calcSkyOrFogColor(vec3 viewDir) {
     if (isUnderwaterFog()) {
         return calcFogColor();
     }
-    return calcSkyColor(viewDir);
+    // atmosphere + the round, bright Mie sun / moon (there is no sun / moon texture any more)
+    return calcSkyColor(viewDir) + calcSunMoonGlow(viewDir, 1.0);
 }
 
 // worldPos is camera relative.

@@ -262,7 +262,6 @@ uniform vec4 FogSkyBlend;
 #include "lib/fog.glsl"
 #include "lib/materials.glsl"
 #include "lib/ssr.glsl"
-#include "lib/godrays.glsl"
 #include "lib/volumetric_rays.glsl"
 
 layout(location = 3) in vec2 v_projPos;
@@ -270,7 +269,7 @@ layout(location = 0) in vec2 v_texcoord0;
 
 out vec4 fragData0;
 
-// Final scene colour: lit surfaces with aerial fog, atmosphere sky, screen space light shafts.
+// Final scene colour: lit surfaces with aerial fog, atmosphere sky + Mie sun/moon, volumetric light shafts.
 void main() {
     float depth = sampleDepth(s_SceneDepth, v_texcoord0);
     vec3 worldPos = projToWorld(vec3(v_projPos, depth), u_invViewProj);
@@ -321,43 +320,40 @@ void main() {
         outColor = calcSkyOrFogColor(viewDir);
     }
 
-    // Screen space light shafts. Off underwater and when the sun is below the horizon.
-    float sunAmount = smoothstep(-0.05, 0.12, SunDir.y);
-    if (sunAmount > 0.0 && !isUnderwaterFog()) {
-        vec3 absorbColor, scatterColor;
-        calcBaseLighting(SunDir.xyz, MoonDir.xyz, SunColor.r, absorbColor, scatterColor);
-        outColor += calcGodrays(
-            s_SceneDepth,
-            v_texcoord0,
-            gl_FragCoord.xy,
-            viewDir,
-            normalize(SunDir.xyz),
-            absorbColor / SUN_INTENSITY,
-            sunAmount * (1.0 - 0.7 * gWet),
-            dist,
-            depth >= 1.0,
-            calcAerialColor(viewDir)
-        );
-    }
-
 #if VOL_ENABLED
     // Volumetric rays: shadow map march through the air (sky + terrain), jittered per frame for the TAA.
-    if (isOverworld(FogSkyBlend.g) && !isUnderwaterFog()) {
+    // Above water: thin haze. Underwater: dense, blue-green water with the sun bent by refraction.
+    if (isOverworld(FogSkyBlend.g)) {
         vec3 lightDir = DirectionalLightSourceWorldSpaceDirection.xyz;
         float lightLen = length(lightDir);
         float lightUp = lightLen > 0.5 ? smoothstep(0.02, 0.15, lightDir.y / lightLen) : 0.0;
         if (lightUp > 0.0) {
             vec3 absorbV, scatterV;
-            calcBaseLighting(SunDir.xyz, MoonDir.xyz, SunColor.r, absorbV, scatterV);
-            outColor += calcVolumetricRays(
-                viewDir,
-                depth < 1.0 ? dist : VOL_MAX_DIST,
-                lightDir / lightLen,
-                absorbV,                                  // the sun's own colour, not the sky's
-                lightUp * (1.0 - 0.7 * gWet),
-                gl_FragCoord.xy,
-                SubPixelOffset
-            );
+            calcBaseLighting(SunDir.xyz, MoonDir.xyz, SunColor.r, absorbV, scatterV);   // the light's own colour
+            if (!isUnderwaterFog()) {
+                outColor += calcVolumetricRays(
+                    viewDir,
+                    depth < 1.0 ? dist : VOL_MAX_DIST,
+                    lightDir / lightLen,
+                    absorbV,
+                    lightUp * (1.0 - 0.7 * gWet),
+                    gl_FragCoord.xy,
+                    SubPixelOffset
+                );
+            }
+#if VOL_UW_ENABLED
+            else {
+                outColor += calcUnderwaterRays(
+                    viewDir,
+                    depth < 1.0 ? dist : VOL_UW_MAX_DIST,
+                    lightDir / lightLen,
+                    absorbV,
+                    lightUp,
+                    gl_FragCoord.xy,
+                    SubPixelOffset
+                );
+            }
+#endif
         }
     }
 #endif

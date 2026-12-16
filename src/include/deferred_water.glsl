@@ -72,6 +72,15 @@ uniform vec4 MoonDir;
 #define WATER_TINT vec3(0.02, 0.07, 0.14)
 #define WATER_ALPHA 0.5
 
+// ---- water BRDF (flat surface for now; roughness is what the waves will drive later) ----
+#define WATER_ROUGHNESS 0.14          // perceptual roughness of the surface (lobe width of reflection + glint)
+#define WATER_SUN_RADIUS 0.05         // angular radius of the sun / moon for the glint (round disc, not a needle)
+#define WATER_GLINT_STRETCH 8.0       // how much longer than wide the glint becomes when the sun is low
+#define WATER_GLINT_STRETCH_ELEV 0.65 // sun height (sin of elevation) at and above which the glint is round
+#define WATER_GLINT_KEEP 0.85         // 0 = longer glint gets dimmer, 1 = keeps its peak brightness
+#define WATER_SPEC_MAX 14.0           // cap of the glint (HDR; the bloom takes the rest)
+#define WATER_SPEC_INTENSITY 1.0
+
 layout(location = 0) flat in vec3 v_scatterColor;
 layout(location = 1) flat in vec3 v_absorbColor;
 layout(location = 2) in vec2 v_texcoord0;
@@ -124,17 +133,23 @@ void main() {
     vec3 outColor = WATER_TINT * luminance(v_absorbColor * 0.2 + v_scatterColor);
     float alpha = WATER_ALPHA;
 
+    vec3 sunSpec = vec3(0.0);
+
     if (!isUnderwaterFog()) {
         vec3 normal = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
         if (dot(normal, viewDir) > 0.0) normal = -normal;
         vec3 R = reflect(viewDir, normal);
-        float fresnel = 0.02 + 0.98 * pow(1.0 - clamp01(dot(normal, -viewDir)), 5.0);
+        float nDotV = max(dot(normal, -viewDir), 1e-3);
+
+        // Reflection weight: split-sum environment BRDF (Fresnel x roughness x geometry) instead of
+        // plain Schlick, so the reflection of the sky / scene follows the same BRDF as the sun glint.
+        float fresnel = clamp01(envBRDFApprox(WATER_F0, WATER_ROUGHNESS, nDotV).g);
 
         // sky for rays that hit nothing, only where the water itself is open to the sky
         uvec4 water16 = texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(
             v_texcoord0 * vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0))), 0) & 0xFFFFu;
-        float skyVisible = isOverworld(FogSkyBlend.g)
-            ? smoothstep(0.5, 1.0, float(water16.a & 0xFFu) / 255.0) : 0.0;
+        float skyLight = float(water16.a & 0xFFu) / 255.0;
+        float skyVisible = isOverworld(FogSkyBlend.g) ? smoothstep(0.5, 1.0, skyLight) : 0.0;
         vec3 reflection = mix(outColor, calcAerialColor(R), skyVisible);
 
         vec2 hitUv;
@@ -149,7 +164,31 @@ void main() {
 
         outColor = mix(outColor, reflection, fresnel);
         alpha = mix(WATER_ALPHA, 1.0, fresnel);
+
+        // Direct sun / moon: Cook-Torrance with a stretched GGX lobe + the real shadow map.
+        vec3 lightDir = DirectionalLightSourceWorldSpaceDirection.xyz;
+        float lightLen = length(lightDir);
+        if (lightLen > 0.5) {
+            lightDir /= lightLen;
+            float lightUp = smoothstep(0.0, 0.06, lightDir.y);
+            if (lightUp > 0.0 && skyLight > 0.0) {
+                float shadow = calcDirectionalShadow(worldPos, normal, lightDir, skyLight);
+                // low sun -> long glint (not a small one): the stretch grows as the sun goes down
+                float lowSun = pow(1.0 - clamp01(lightDir.y / WATER_GLINT_STRETCH_ELEV), 1.5);
+                float stretch = 1.0 + (WATER_GLINT_STRETCH - 1.0) * lowSun;
+                sunSpec = v_absorbColor * shadow * lightUp * WATER_SPEC_INTENSITY
+                    * specularGGXStretched(normal, -viewDir, lightDir, WATER_ROUGHNESS, WATER_F0,
+                        stretch, WATER_SUN_RADIUS, WATER_GLINT_KEEP, WATER_SPEC_MAX);
+            }
+        }
     }
+
+    // The glint is added on top of the alpha blended water: raise the alpha where it is bright and
+    // divide, so the blend does not dim it by the water transparency.
+    float specAlpha = clamp01(luminance(sunSpec) * 0.5);
+    float alphaFinal = mix(alpha, 1.0, specAlpha);
+    outColor = (outColor * alpha + sunSpec) / max(alphaFinal, EPS_4);
+    alpha = alphaFinal;
 
     outColor = applyAerialFog(outColor, worldPos);
 

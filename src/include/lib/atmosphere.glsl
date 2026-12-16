@@ -3,7 +3,9 @@
 
 // Atmosphere ported from Kirin v18 (Langit Balance).
 // The sky math is copied unchanged. Only these things differ from the original:
-//   * the Mie glow around the sun ("sun bloom") is removed -> see lib/godrays.glsl (screen space sun bloom)
+//   * the original Mie glow around the sun is replaced by calcSunMoonGlow() at the end of this file: a round,
+//     bright Mie phase (Henyey-Greenstein) disc + glow for the sun AND the moon. The textured sun/moon quad
+//     (SunMoonForwardPBR) no longer draws anything, this is the only sun/moon you see.
 //   * the legacy FogColor/FogAndDistanceControl heuristics (underwater, rain) are
 //     replaced by the globals gUw / gWet, filled in by setupAtmosphere()
 //   * smoothstep(0.9998, 0.9998, x) (undefined when both edges are equal) -> step()
@@ -155,6 +157,82 @@ vec3 calcSkyColor(vec3 dir) {
     lin = max(mix(vec3(dot(lin, atmLum)), lin, mix(1.0, SKY_SATURATION, day)), vec3(0.0));
 
     return lin * SKY_INTENSITY;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sun / moon: Mie phase glow (replaces the sun & moon textures and the screen space god rays glow)
+//
+//   result = colour * ( round disc  +  tight Mie lobe (bright core)  +  wide Mie lobe (halo) )
+//
+// The lobes are Henyey-Greenstein shapes normalised to 1 at the centre (see atmMieShape), so the
+// *_INTENSITY values are the peak radiance of each part in scene-referred linear light (the sky is ~1,
+// the sun light is SUN_INTENSITY). Values above ~4 feed the bloom pass.
+// ---------------------------------------------------------------------------------------------
+#define SUN_DISC_RADIUS 0.040          // radians (0.040 ~ 2.3 deg): size of the round disc
+#define SUN_DISC_INTENSITY 10.0        // brightness of the disc
+#define SUN_MIE_CORE_G 0.970           // tight lobe: higher = smaller / sharper core
+#define SUN_MIE_CORE_INTENSITY 2.4
+#define SUN_MIE_HALO_G 0.800           // wide lobe: lower = wider halo
+#define SUN_MIE_HALO_INTENSITY 0.35
+#define MOON_DISC_RADIUS 0.028
+#define MOON_DISC_INTENSITY 3.5
+#define MOON_MIE_CORE_G 0.965
+#define MOON_MIE_CORE_INTENSITY 0.55
+#define MOON_MIE_HALO_G 0.800
+#define MOON_MIE_HALO_INTENSITY 0.06
+#define MOON_GLOW_COLOR vec3(0.62, 0.74, 1.00)
+
+// Henyey-Greenstein divided by its own peak: 1 at c = 1 (looking straight at the light), 0..1 elsewhere.
+// c = dot(view direction, direction to the light).
+float atmMieShape(float c, float g) {
+    float k = (1.0 - g) * (1.0 - g);
+    return pow(k / max(1.0 + g * g - 2.0 * g * c, 1e-6), 1.5);
+}
+
+// Needs setupAtmosphere() (gLig, gWet). core = 1: disc + core + halo (sky pixels),
+// core = 0: only the wide halo (haze over terrain and reflections).
+vec3 calcSunMoonGlow(vec3 dir, float core) {
+    dir = normalize(dir);
+    float rain = 1.0 - 0.85 * gWet;
+    vec3 result = vec3(0.0);
+
+    // ---- sun ----
+    float cs = dot(dir, gLig);
+    if (cs > 0.0) {
+        // sun colour after the atmosphere: white-warm at noon, deep orange when low. Evaluated at a
+        // minimum elevation so the colour stays orange (not black) while the sun sits on the horizon.
+        vec3 tr = atmSunTransmittance(normalize(vec3(gLig.x, max(gLig.y, 0.03), gLig.z)));
+        float mx = max(tr.r, max(tr.g, tr.b));
+        vec3 col = tr / max(mx, 1e-3) * mix(1.0, mx, 0.35);
+
+        float x = 2.0 * (1.0 - cs) / (SUN_DISC_RADIUS * SUN_DISC_RADIUS);   // (angle / radius)^2
+        float disc = 1.0 - smoothstep(0.55, 1.0, x);
+        float horizon = smoothstep(-0.03, 0.03, dir.y);       // the disc is cut by the horizon
+        float haloMask = smoothstep(-0.12, 0.10, dir.y);
+        float sunUp = smoothstep(-0.10, 0.0, gLig.y);          // sun below the horizon: no glow
+
+        float bright = (disc * SUN_DISC_INTENSITY + atmMieShape(cs, SUN_MIE_CORE_G) * SUN_MIE_CORE_INTENSITY)
+            * horizon * core * rain;
+        float halo = atmMieShape(cs, SUN_MIE_HALO_G) * SUN_MIE_HALO_INTENSITY * haloMask * mix(1.0, rain, 0.5);
+        result += col * (bright + halo) * sunUp;
+    }
+
+    // ---- moon (always opposite to the sun, hidden in daylight) ----
+    vec3 moonDir = -gLig;
+    float cm = dot(dir, moonDir);
+    float moonAmt = (1.0 - smoothstep(-0.02, 0.25, gLig.y)) * smoothstep(-0.05, 0.05, moonDir.y);
+    if (cm > 0.0 && moonAmt > 0.0) {
+        float x = 2.0 * (1.0 - cm) / (MOON_DISC_RADIUS * MOON_DISC_RADIUS);
+        float disc = 1.0 - smoothstep(0.55, 1.0, x);
+        float horizon = smoothstep(-0.03, 0.03, dir.y);
+        float haloMask = smoothstep(-0.12, 0.10, dir.y);
+        float bright = (disc * MOON_DISC_INTENSITY + atmMieShape(cm, MOON_MIE_CORE_G) * MOON_MIE_CORE_INTENSITY)
+            * horizon * core * rain;
+        float halo = atmMieShape(cm, MOON_MIE_HALO_G) * MOON_MIE_HALO_INTENSITY * haloMask;
+        result += MOON_GLOW_COLOR * (bright + halo) * moonAmt;
+    }
+
+    return result;
 }
 
 #endif

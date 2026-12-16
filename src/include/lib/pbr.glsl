@@ -49,6 +49,61 @@ vec3 specularGGX(vec3 n, vec3 v, vec3 l, float roughness, vec3 f0) {
     return min(D * Vis * F * nDotL * PI, vec3(SPECULAR_MAX)) * SPECULAR_INTENSITY;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Stretched GGX for the sun / moon glint on water (Cook-Torrance, anisotropic Trowbridge-Reitz).
+//
+// Why: with an isotropic lobe the glint of a LOW sun gets small and thin (the half vector changes very
+// fast across the screen near the horizon). Real water shows the opposite: a long bright path that
+// points at the viewer. So the lobe is widened along the direction of the light (T = light direction
+// projected on the surface = the direction towards the sun on the screen) and kept narrow across it (B).
+//
+//   stretch      : 1 = isotropic (sun high), > 1 = elongated (sun low)
+//   sourceRadius : angular radius of the light in radians; widens the lobe so the sun reflects as a
+//                  round disc and not as a needle (Karis' roughness widening, alpha += radius / 2)
+//   peakKeep     : 0 = the stretched lobe gets dimmer in the middle (energy conserving), 1 = the peak
+//                  keeps the brightness of the round lobe (the path becomes brighter overall)
+// Returns radiance per unit light colour, already multiplied by NdL. Multiply by the light colour outside.
+// ---------------------------------------------------------------------------------------------
+vec3 specularGGXStretched(
+    vec3 n,
+    vec3 v,
+    vec3 l,
+    float roughness,
+    vec3 f0,
+    float stretch,
+    float sourceRadius,
+    float peakKeep,
+    float maxValue
+) {
+    float nDotL = clamp(dot(n, l), 0.0, 1.0);
+    float nDotV = max(dot(n, v), 1e-3);
+    vec3 hv = v + l;
+    vec3 h = hv / max(length(hv), 1e-4);   // v == -l would give 0/0
+    float nDotH = clamp(dot(n, h), 0.0, 1.0);
+    float vDotH = clamp(dot(v, h), 0.0, 1.0);
+
+    // tangent frame on the surface: T towards the light (stretch axis), B across
+    vec3 lt = l - n * dot(n, l);
+    float ltLen = length(lt);
+    vec3 t = ltLen > 1e-4 ? lt / ltLen : normalize(cross(n, abs(n.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+    vec3 b = cross(n, t);
+    float tDotH = dot(t, h);
+    float bDotH = dot(b, h);
+
+    float a = roughness * roughness;
+    float aAcross = clamp(a + sourceRadius * 0.5, 0.002, 1.0);
+    float aAlong = clamp(aAcross * stretch, 0.002, 1.0);
+
+    float q = (tDotH * tDotH) / (aAlong * aAlong) + (bDotH * bDotH) / (aAcross * aAcross) + nDotH * nDotH;
+    float D = 1.0 / (PI * aAlong * aAcross * q * q + EPS_6);
+    D *= pow(aAlong / aAcross, peakKeep);            // keep the peak: the path is longer, not dimmer
+
+    float Vis = visibilitySmithGGX(nDotL, nDotV, a);
+    vec3 F = fresnelSchlick(vDotH, f0);
+
+    return min(D * Vis * F * nDotL * PI, vec3(maxValue));
+}
+
 // Analytic split-sum environment BRDF (Karis, mobile approximation). Replaces the BrdfLUT
 // texture lookup, so no extra binding is needed. Returns the scale/bias applied to f0.
 vec3 envBRDFApprox(vec3 f0, float roughness, float nDotV) {

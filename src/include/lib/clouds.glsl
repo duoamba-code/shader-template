@@ -1,0 +1,160 @@
+#ifndef CLOUDS_INCLUDED
+#define CLOUDS_INCLUDED
+
+// Semi baked cumulus: the 3D Worley volume is baked into layer 1 (2nd tile) of the caustics texture
+// (8x8 slices of 62 px + 1 px wrapped border), density and light are marched at run time.
+// Needs common.glsl, atmosphere.glsl (setupAtmosphere already called).
+
+#define CLOUD_ENABLED 1
+#define CLOUD_LAYER 1.0          // 0 = first tile, 1 = second tile
+#define CLOUD_BASE_Y 219.0       // cloud base (world height, blocks)
+#define CLOUD_UNITS 4.0          // cloud units per block: lower = bigger clouds
+#define CLOUD_THICK 1120.0       // thickness in cloud units (/ CLOUD_UNITS = blocks)
+#define CLOUD_STEPS 20
+#define CLOUD_LSTEPS 3
+#define CLOUD_REFL_STEPS 10      // cheaper march for reflections
+#define CLOUD_REFL_LSTEPS 2
+#define CLOUD_RAY_BLOCK 1.0      // how strongly clouds block the light shafts (0..1)
+#define CLOUD_MAXDIST 8000.0
+#define CLOUD_COVERAGE 0.32
+#define CLOUD_DENSITY 0.1
+#define CLOUD_EXT 0.05
+#define CLOUD_SUN 2.0
+#define CLOUD_AMBIENT 0.9
+#define CLOUD_AIR 0.00008        // fade into the sky with distance
+#define CLOUD_DRIFT 1.0          // full 16 km domains travelled per day (integer = no jump)
+
+#define CL_W 16384.0
+#define CL_S 3600.0
+
+SAMPLER2DARRAY(s_CausticsTexture);
+uniform vec4 WorldOrigin;
+
+vec3 clSlice(float k, vec2 uv) {
+    vec2 px = vec2(mod(k, 8.0), floor(k / 8.0)) * 64.0 + 1.0 + uv * 62.0;
+    return textureLod(s_CausticsTexture, vec3(px / 512.0, CLOUD_LAYER), 0.0).rgb;
+}
+
+vec3 clWorley(vec3 q, float sc) {
+    float nb = max(1.0, floor(CL_W / sc + 0.5));
+    vec3 f = fract(vec3(q.x * nb / CL_W, q.y / sc, q.z * nb / CL_W));
+    float z = f.y * 64.0;
+    float k = floor(z);
+    return mix(clSlice(k, f.xz), clSlice(mod(k + 1.0, 64.0), f.xz), z - k);
+}
+
+// q = warped position, hf = height inside the layer (0..1)
+float clShape(vec3 q, float hf, float detail) {
+    float cv = clWorley(vec3(q.x, 0.0, q.z), CL_S * 2.0).r * 0.75
+             + clWorley(vec3(q.x, 900.0, q.z), CL_S).g * 0.25;
+    float cov = CLOUD_COVERAGE + 0.25 * gWet;
+    float cover = smoothstep(0.75 - cov, 1.1 - cov, cv);
+    if (cover <= 0.0) return 0.0;
+    float top = mix(0.2, 1.0, cover);
+    float prof = smoothstep(0.0, 0.1, hf) * (1.0 - smoothstep(top * 0.45, top, hf));
+    if (prof <= 0.0) return 0.0;
+    vec3 n = clWorley(q, CL_S);
+    float base = n.r * 0.6 + n.g * 0.28 + n.b * 0.12;
+    float d = smoothstep(0.33, 0.38, sqrt(cover * prof) * (0.45 + base));
+    if (detail > 0.5 && d > 0.0) {
+        vec3 e = clWorley(q, CL_S * 0.3);
+        float er = 0.32 * (1.0 - (e.r * 0.65 + e.g * 0.35));
+        d = clamp((d - er) / (1.0 - er), 0.0, 1.0);
+    }
+    return d * CLOUD_DENSITY;
+}
+
+// block position relative to the camera -> cloud space (y = 0 at the cloud base), wind drift applied
+vec3 clLocal(vec3 relPos) {
+    vec3 p = relPos - WorldOrigin.xyz;
+    p = vec3(p.x, p.y - CLOUD_BASE_Y, p.z) * CLOUD_UNITS;
+    // no clock in these passes: the clouds drift with the sun, i.e. with the time of day
+    p.x -= fract(atan(gLig.y, gLig.x) / (2.0 * PI)) * CL_W * CLOUD_DRIFT;
+    return p;
+}
+
+// Fraction of the sun / moon light that gets through the clouds, seen from relPos.
+float cloudSunTransmittance(vec3 relPos, vec3 ld) {
+    if (ld.y < 0.02) return 1.0;
+    vec3 p = clLocal(relPos);
+    float t0 = max(-p.y / ld.y, 0.0);
+    float t1 = min((CLOUD_THICK - p.y) / ld.y, t0 + 3000.0);
+    if (t1 <= t0) return 1.0;
+    float dt = (t1 - t0) / 4.0;
+    float od = 0.0;
+    for (int i = 0; i < 4; i++) {
+        vec3 q = p + ld * (t0 + dt * (float(i) + 0.5));
+        float hf = q.y / CLOUD_THICK;
+        q += (clWorley(q, CL_S * 1.7) - 0.45).xzy * 840.0;
+        od += clShape(q, hf, 0.0) * CLOUD_EXT * dt;
+    }
+    return mix(1.0, exp(-od), CLOUD_RAY_BLOCK);
+}
+
+// Composites the clouds over `back`. origin = ray start in blocks relative to the camera. tScene = distance to the surface in blocks (huge for sky).
+vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, vec2 jitter,
+    int steps, int lsteps) {
+    vec3 ro = clLocal(origin);
+
+    float ry = abs(rd.y) < 1e-4 ? 1e-4 : rd.y;
+    float a = -ro.y / ry;
+    float b = (CLOUD_THICK - ro.y) / ry;
+    float t0 = max(min(a, b), 0.0);
+    float t1 = min(min(max(a, b), CLOUD_MAXDIST), tScene * CLOUD_UNITS);
+    if (t1 <= t0 + 1.0) return back;
+
+    bool moon = gLig.y < 0.0;
+    vec3 ld = moon ? -gLig : gLig;
+    vec3 sunCol = atmSunlightColor(ld) * CLOUD_SUN
+        * (moon ? ATM_MOON_TINT * 0.05 : vec3(1.0)) * (1.0 - 0.75 * gWet);
+    vec3 zen = calcSkyColor(vec3(0.0, 1.0, 0.0));
+
+    float c = dot(rd, ld);
+    float phase = mix(0.96 / (12.566 * pow(1.04 + 0.4 * c, 1.5)),
+                      0.36 / (12.566 * pow(1.64 - 1.6 * c, 1.5)), 0.7);
+
+    float rnd = fract(52.9829189 * fract(dot(fragCoord + jitter * 61.0, vec2(0.06711056, 0.00583715))));
+    float dt = (t1 - t0) / float(steps);
+    vec3 sum = vec3(0.0);
+    float trans = 1.0;
+    float dSum = 0.0;
+
+    for (int i = 0; i < steps; i++) {
+        float t = t0 + dt * (float(i) + rnd);
+        vec3 p = ro + rd * t;
+        float hf = p.y / CLOUD_THICK;
+        vec3 warp = (clWorley(p, CL_S * 1.7) - 0.45).xzy * 840.0;
+        vec3 q = p + warp;
+        float dens = clShape(q, hf, 1.0);
+        if (dens <= 0.001) continue;
+
+        float od = 0.0;
+        float sl = 80.0;
+        float s = 0.0;
+        for (int j = 0; j < lsteps; j++) {
+            s += sl;
+            float h = hf + ld.y * s / CLOUD_THICK;
+            if (h > 1.0) break;
+            od += clShape(q + ld * s, h, 0.0) * CLOUD_EXT * sl;
+            sl *= 2.2;
+        }
+        float tr = exp(-od);
+        float lt = mix(tr * 2.0, tr * (2.0 - exp(-od * 2.0)), 0.5);
+
+        vec3 rad = lt * sunCol * max(phase * 2.0, 0.3) + (0.3 + 0.7 * hf) * zen * CLOUD_AMBIENT;
+        float st = exp(-dens * CLOUD_EXT * dt);
+        float w = (1.0 - st) * trans;
+        sum += rad * w;
+        dSum += t * w;
+        trans *= st;
+        if (trans < 0.02) break;
+    }
+
+    float opacity = 1.0 - trans;
+    if (opacity <= 0.001) return back;
+    float dC = dSum / opacity;
+    float fade = max(1.0 - exp(-dC * CLOUD_AIR), smoothstep(0.65, 1.0, dC / CLOUD_MAXDIST));
+    return mix(back * trans + sum, back, fade);
+}
+
+#endif

@@ -31,6 +31,7 @@
 #define VOL_AMBIENT_G 0.05       // almost isotropic lobe
 #define VOL_AMBIENT_WEIGHT 0.30  // higher = shafts visible further from the sun
 #define VOL_CORE_G 0.93          // tight lobe around the sun
+#define VOL_NIGHT_STRENGTH 0.25  // moon shafts relative to the sun shafts
 #define VOL_CORE_WEIGHT 0.0      // 0.25 = as in phaseSunZenith (very bright, narrow centre)
 #define VOL_STRENGTH 0.06        // overall brightness of the shafts
 #define VOL_TEMPORAL 1           // 1 = per frame jitter (needs TAA to be smooth)
@@ -141,7 +142,8 @@ vec3 calcVolumetricRays(
         lit += volShadow(p) * known * dens * dt * transmittance;
         transmittance *= exp(-dens * dt);
     }
-    return lightCol * (lit * phase * VOL_STRENGTH * amount);
+    float night = mix(1.0, VOL_NIGHT_STRENGTH, nightFromSunHeight(gLig.y));
+    return lightCol * (lit * phase * VOL_STRENGTH * amount * night);
 }
 
 // Underwater shafts. Same idea as calcVolumetricRays, tuned for water:

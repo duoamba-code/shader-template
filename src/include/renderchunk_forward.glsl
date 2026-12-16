@@ -104,6 +104,9 @@ SAMPLER2D(s_PreviousFrameAverageLuminance);
 
 #include "lib/materials.glsl"
 #include "lib/forward_shading.glsl"
+#include "lib/clouds.glsl"
+
+#define GLASS_ROUGHNESS 0.05   // translucent blocks are at least this smooth
 
 layout(location = 0) flat in vec3 v_absorbColor;
 layout(location = 1) flat in vec3 v_scatterColor;
@@ -163,9 +166,29 @@ void main() {
         v_lightmapUV
     );
 
+    float alpha = albedo.a;
+
+    // glass and other translucent blocks reflect the sky and the clouds
+    float skyVisible = isOverworld(FogSkyBlend.g) ? smoothstep(0.5, 1.0, v_lightmapUV.g) : 0.0;
+    if (alpha < 0.99 && skyVisible > 0.0 && !isUnderwaterFog()) {
+        vec3 viewDir = normalize(v_worldPos);
+        vec3 n = dot(normal, viewDir) > 0.0 ? -normal : normal;
+        vec3 R = reflect(viewDir, n);
+        float F = clamp01(envBRDFApprox(GLASS_F0, min(mers.b, GLASS_ROUGHNESS),
+            max(dot(n, -viewDir), 1e-3)).g) * skyVisible;
+        vec3 refl = calcAerialColor(R);
+#if CLOUD_ENABLED
+        refl = applyClouds(refl, v_worldPos, R, 1e6, gl_FragCoord.xy, vec2(0.0),
+            CLOUD_REFL_STEPS, CLOUD_REFL_LSTEPS);
+#endif
+        float newAlpha = mix(alpha, 1.0, F);
+        outColor = (outColor * alpha * (1.0 - F) + refl * F) / max(newAlpha, EPS_4);
+        alpha = newAlpha;
+    }
+
     outColor = preExposeLighting(outColor, texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
 
-    fragData0 = vec4(outColor, albedo.a);
+    fragData0 = vec4(outColor, alpha);
 }
 #endif
 #endif //SHADER_STAGE__FRAGMENT

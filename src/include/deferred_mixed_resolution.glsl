@@ -265,6 +265,7 @@ uniform vec4 FogSkyBlend;
 #include "lib/materials.glsl"
 #include "lib/ssr.glsl"
 #include "lib/volumetric_rays.glsl"
+#include "lib/clouds.glsl"
 
 layout(location = 3) in vec2 v_projPos;
 layout(location = 0) in vec2 v_texcoord0;
@@ -308,6 +309,12 @@ void main() {
             float skyLight = float(data16.a & 0xFFu) / 255.0;
             float skyVisible = isOverworld(FogSkyBlend.g) ? smoothstep(0.5, 1.0, skyLight) : 0.0;
             vec3 skyRefl = skyVisible > 0.0 ? calcAerialColor(R) : vec3(0.0);
+#if CLOUD_ENABLED
+            if (skyVisible > 0.0 && confidence < 1.0) {
+                skyRefl = applyClouds(skyRefl, worldPos, R, 1e6, gl_FragCoord.xy, SubPixelOffset.xy,
+                    CLOUD_REFL_STEPS, CLOUD_REFL_LSTEPS);
+            }
+#endif
             vec3 miss = mix(outColor, skyRefl, skyVisible);
             vec3 hitColor = applyAerial(textureLod(s_DiffuseLighting, hitUv, 0.0).rgb, R, hitDist);
             vec3 reflection = mix(miss, hitColor, confidence);
@@ -320,6 +327,13 @@ void main() {
         outColor = calcSkyOrFogColor(viewDir);
     }
 
+#if CLOUD_ENABLED
+    if (isOverworld(FogSkyBlend.g) && !isUnderwaterFog()) {
+        outColor = applyClouds(outColor, vec3(0.0), viewDir, depth < 1.0 ? dist : 1e6,
+            gl_FragCoord.xy, SubPixelOffset.xy, CLOUD_STEPS, CLOUD_LSTEPS);
+    }
+#endif
+
 #if VOL_ENABLED
     // Volumetric rays: shadow map march through the air (sky + terrain), jittered per frame for the TAA.
     // Above water: thin haze. Underwater: dense, blue-green water with the sun bent by refraction.
@@ -330,6 +344,11 @@ void main() {
         if (lightUp > 0.0) {
             vec3 absorbV, scatterV;
             calcBaseLighting(SunDir.xyz, MoonDir.xyz, SunColor.r, absorbV, scatterV);   // the light's own colour
+#if CLOUD_ENABLED
+            // clouds block the shafts (sampled once, halfway along the view ray)
+            float rayMid = 0.5 * min(depth < 1.0 ? dist : VOL_MAX_DIST, VOL_MAX_DIST);
+            absorbV *= cloudSunTransmittance(viewDir * rayMid, lightDir / lightLen);
+#endif
             if (!isUnderwaterFog()) {
                 outColor += calcVolumetricRays(
                     viewDir,

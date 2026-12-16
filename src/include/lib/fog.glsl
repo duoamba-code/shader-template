@@ -16,7 +16,6 @@
 #define AERIAL_FOG_DENSITY 0.004
 #define AERIAL_FOG_DENSITY_RAIN 0.0065
 #define AERIAL_DEPTH 0.6             // air depth given to phaseSunZenith: higher = stronger / bluer haze
-#define AERIAL_EDGE_START 0.75       // fraction of the render distance where terrain starts melting into the sky
 #define AERIAL_FOG_START 24.0        // blocks without haze in clear weather
 
 bool isUnderwaterFog() {
@@ -75,10 +74,7 @@ vec3 applyAerial(vec3 color, vec3 viewDir, float dist) {
         return mix(color, calcFogColor(), calcVanillaFogFactor(dist));
     }
     vec3 w = atmAerialWeight(viewDir, AERIAL_DEPTH, calcFogAmount(dist, viewDir));
-    color = mix(color, vec3(SKY_INTENSITY), toLinear(w));
-    // hide the render distance border
-    float edge = smoothstep(AERIAL_EDGE_START, 1.0, dist / max(FogAndDistanceControl.z, 1.0));
-    return edge > 0.0 ? mix(color, calcAerialColor(viewDir), edge) : color;
+    return mix(color, vec3(SKY_INTENSITY), toLinear(w));   // aerial only, no fog at the render edge
 }
 
 // Sky for pixels with no geometry.

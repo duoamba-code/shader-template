@@ -67,6 +67,7 @@ uniform vec4 MoonDir;
 #include "lib/materials.glsl"
 #include "lib/ssr.glsl"
 #include "lib/direct_light.glsl"
+#include "lib/clouds.glsl"
 
 // Flat water tint. Replace with your own water shading.
 #define WATER_TINT vec3(0.02, 0.07, 0.14)
@@ -150,7 +151,14 @@ void main() {
             v_texcoord0 * vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0))), 0) & 0xFFFFu;
         float skyLight = float(water16.a & 0xFFu) / 255.0;
         float skyVisible = isOverworld(FogSkyBlend.g) ? smoothstep(0.5, 1.0, skyLight) : 0.0;
-        vec3 reflection = mix(outColor, calcAerialColor(R), skyVisible);
+        vec3 skyRefl = calcAerialColor(R);
+#if CLOUD_ENABLED
+        if (skyVisible > 0.0) {
+            skyRefl = applyClouds(skyRefl, worldPos, R, 1e6, gl_FragCoord.xy, vec2(0.0),
+                CLOUD_REFL_STEPS, CLOUD_REFL_LSTEPS);
+        }
+#endif
+        vec3 reflection = mix(outColor, skyRefl, skyVisible);
 
         vec2 hitUv;
         float hitDist;

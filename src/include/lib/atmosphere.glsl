@@ -9,6 +9,8 @@
 
 #define ATM_STARS 1              // 0 = no procedural stars (if they double up with the game's stars)
 #define ATM_SUN_PATH_BRIGHT 2.0  // lower = brighter atmosphere
+#define ATM_MOON_BRIGHT 0.12     // night sky brightness (1.0 = the original code, looks like early morning)
+#define ATM_MOON_TINT vec3(0.70, 0.85, 1.15)   // cool night colour
 
 const vec3 atmLum = vec3(0.2125, 0.7154, 0.0721);
 const vec3 atmRayleigh = vec3(0.15, 0.42, 0.99);
@@ -150,7 +152,8 @@ vec3 atmScene(vec3 rayDirection, vec3 lightDirection, float mieAmount) {
 }
 
 vec3 atmScattering(vec3 rayDirection, vec3 lightDirection) {
-    vec3 moonLight = pow(vec3(1.0, 0.4, 0.15), vec3(0.15)) * 0.0031 * PI;
+    vec3 moonLight = pow(vec3(1.0, 0.4, 0.15), vec3(0.15)) * 0.0031 * PI
+        * ATM_MOON_TINT * ATM_MOON_BRIGHT;
     vec3 sunLight = vec3(0.4) * INV_PI;
     vec3 result = atmScene(rayDirection, -lightDirection, 1.0) * moonLight
         + atmScene(rayDirection, lightDirection, 1.0) * sunLight;

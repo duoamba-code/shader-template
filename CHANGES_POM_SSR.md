@@ -116,3 +116,20 @@ deferred_water.glsl, deferred_mixed_resolution.glsl (only the traceSSR call).
   POM_ENC_*), tile-wrapped with texelFetch. A tile whose middle texel is grey with alpha 1 is a plain heightmap and
   uses the normal heightmap path. POM_ENC_HEIGHT 0 = use the brightness of the colour texture instead.
   If relief looks inverted: POM_ENC_INVERT 1. Check the height with POM_DEBUG_HEIGHT 1.
+
+## v11
+- Low-res RGB normal maps (8x / 16x): the integration radius is never smaller than POM_NORMAL_MIN_RADIUS_TEXELS (2.4 texels),
+  contrast is kept constant (gain scaled by the radius ratio), and tiles below 16px get up to +50% depth.
+- POM_DEBUG_SOURCE 1 (lib/materials.glsl): colours every block by the path POM chose, to see WHY a pack shows no parallax:
+  green = heightmap / grey normal, blue = RGB normal, yellow = edge-encoded normal, magenta = colour brightness,
+  red = tile frame rejected (derivative checks), grey = skipped on purpose (far, grazing angle, stairs / slabs / plants),
+  black = no POM at all (should not happen on terrain). pomParallax() got one more out parameter (dbgSource).
+- Grayscale with black = high: POM_HEIGHT_INVERT 1.
+
+## v12
+- Smooth relief: the atlas is read point filtered when magnified, so textureLod() on the height gave staircase contours
+  (one step per texel). pomBilinearGather() does true bilinear by hand with textureGather (the gather is centred on the
+  midpoint of the 4 texels, positions are already kept inside the tile by the inset). Used for: heightmap / grey normal,
+  colour brightness height, and the slope taps of the RGB-normal height (2 gathers per tap, z rebuilt from xy).
+  POM_SMOOTH 1, POM_SMOOTH_MAX_PX 96 (bigger tiles keep the mip blurred lookup), POM_SMOOTH_NORMAL 1 (set 0 if the RGB-normal path
+  is too slow). The colour texture and the shading normal stay texel based (pixel look); edge-encoded normals stay stepped.

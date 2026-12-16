@@ -173,6 +173,7 @@ void main() {
     vec2 gradY = dFdy(v_texcoord0);
     float pomCavity = 1.0;
     float pomShadow = 1.0;
+    float pomSrc = 0.0;
 #if POM_ACTIVE
     uv = pomParallax(
         s_MatTexture,
@@ -187,7 +188,8 @@ void main() {
         pomNoise(gl_FragCoord.xy, SubPixelOffset),
         LightWorldSpaceDirection.xyz,
         pomShadow,
-        pomCavity
+        pomCavity,
+        pomSrc
     );
 #endif
 
@@ -207,6 +209,18 @@ void main() {
     albedo.rgb *= mix(1.0, pomCavity, POM_ALBEDO_DARKEN);
 #if POM_DEBUG_TILE && POM_ACTIVE
     albedo.rgb = vec3(fract(v_blockPos));   // gradient must restart at every block edge
+#endif
+#if POM_DEBUG_SOURCE && POM_ACTIVE
+    {
+        vec3 dc = vec3(0.0);
+        if (pomSrc > 5.5) dc = vec3(0.4);
+        else if (pomSrc > 4.5) dc = vec3(1.0, 0.0, 0.0);
+        else if (pomSrc > 3.5) dc = vec3(1.0, 0.0, 1.0);
+        else if (pomSrc > 2.5) dc = vec3(1.0, 1.0, 0.0);
+        else if (pomSrc > 1.5) dc = vec3(0.0, 0.3, 1.0);
+        else if (pomSrc > 0.5) dc = vec3(0.0, 1.0, 0.0);
+        albedo.rgb = dc * mix(0.4, 1.0, pomCavity);
+    }
 #endif
 #if POM_DEBUG_HEIGHT && POM_ACTIVE
     albedo.rgb = vec3(pomCavity);           // rebuilt height: raised = bright, deep = dark

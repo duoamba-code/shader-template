@@ -73,6 +73,15 @@
 #define POM_NORMAL_FLIP_Y 0     // 1 if the green channel of your normal maps points the other way
 #define POM_NORMAL_INVERT 0     // 1 if pebbles look like pits instead of domes
 #define POM_DEBUG_HEIGHT 0      // 1 = show the rebuilt height as grey (domes must be bright)
+#define POM_NORMAL_MIN_RADIUS_TEXELS 2.4 // low-res: integration radius is never smaller than this many texels (8x / 16x)
+// ---- Smooth relief: bilinear filtering done by hand --------------------------------------------------------------
+// The atlas is read point filtered when magnified (low-res tiles), so textureLod() on the height gives staircase
+// contours. textureGather + our own weights give true bilinear heights whatever the sampler state is.
+#define POM_SMOOTH 1                 // 1 = hand made bilinear on the height / brightness / normal lookups of POM
+#define POM_SMOOTH_MAX_PX 96.0       // tiles up to this size (texels) use it; bigger tiles keep the old mip blurred lookup
+#define POM_SMOOTH_NORMAL 1          // also for the RGB-normal height (2 gathers per tap instead of 1 fetch: heavier)
+#define POM_DEBUG_SOURCE 0      // 1 = colour per block: green heightmap / grey normal, blue RGB normal, yellow edge normal,
+                                //     magenta colour brightness, red tile frame rejected, grey skipped (distance, angle, stairs...)
 #define POM_DEBUG_TILE 0        // 1 = show fract(block position) as colour, to check the tile frame
 
 const int kInvalidPBRTexture       = 0xFFFF;
@@ -326,6 +335,16 @@ void texturePBRMaterials(
 // RGB normal maps without a heightmap: the depth is estimated from the slope field, smoothed with
 // a wide bilinear kernel and soft saturated. Pebbles become gentle dents, not spikes.
 // ---------------------------------------------------------------------------------------------
+// One channel, bilinear, at the mip 0 of the atlas. The gather is centred on the midpoint of the 4 texels
+// (floor(p) + 1) so it never depends on rounding at a texel centre.
+float pomBilinearGather(sampler2D tex, vec2 uv, int ch) {
+    vec2 sz = vec2(textureSize(tex, 0));
+    vec2 p = uv * sz - 0.5;
+    vec2 f = fract(p);
+    vec4 g = textureGather(tex, (floor(p) + 1.0) / sz, ch);   // x = (i0,j1) y = (i1,j1) z = (i1,j0) w = (i0,j0)
+    return mix(mix(g.w, g.z, f.x), mix(g.x, g.y, f.x), f.y);
+}
+
 float pomNoise(vec2 fragCoord, vec4 subPixelOffset) {
     float frame = 0.0;
 #if POM_TAA_JITTER
@@ -342,6 +361,7 @@ struct PomTile {
     float inset;     // tile-local inset that keeps filtering inside the tile
     float hLod;      // mip bias of the height lookups (low-pass for hi-res textures)
     mat2 Rinv;       // tile-local offset per unit of atlas uv offset (uv axis -> tile-local axis)
+    float nRadius;   // integration radius (tile units) of the RGB normal height: grows on low-res tiles
     float nLod;      // mip level of the slope taps (low-pass for hi-res normal maps)
     vec2 nScale;
     vec2 nBias;
@@ -350,6 +370,8 @@ struct PomTile {
     bool fromNormal;   // height rebuilt from an RGB normal map (expensive: DIRS * SAMPLES taps)
     bool fromAlbedo;   // height from the brightness of the colour texture
     bool fromEnc;      // height rebuilt from colour-encoded edge normals (pixel art packs)
+    bool smoothTex;    // height / brightness lookups use the hand made bilinear (low-res tiles)
+    bool smoothNormal; // the same for the slope taps of the RGB-normal height
     vec2 texSize;      // size of the atlas texture in texels
     ivec2 encMin;      // tile corner in texels of the normal texture
     ivec2 encSize;     // tile size in texels of the normal texture
@@ -384,10 +406,17 @@ float pomHeightFromNormals(sampler2D tex, PomTile t, vec2 local) {
         vec2 dirLocal = t.Rinv * dirUv;              // the same direction in tile-local axes
         for (int i = 0; i < POM_NORMAL_SAMPLES; i++) {
             float f = (float(i) + 0.5) / float(POM_NORMAL_SAMPLES);
-            float dist = POM_NORMAL_RADIUS * f;
-            float w = 2.0 * (1.0 - f) * POM_NORMAL_RADIUS / float(POM_NORMAL_SAMPLES);
-            vec3 n = textureLod(tex, pomTileUvN(t, local + dirLocal * dist), t.nLod).rgb
-                * 2.0 - 1.0;
+            float dist = t.nRadius * f;
+            float w = 2.0 * (1.0 - f) * t.nRadius / float(POM_NORMAL_SAMPLES);
+            vec2 tapUv = pomTileUvN(t, local + dirLocal * dist);
+            vec3 n;
+#if POM_SMOOTH
+            if (t.smoothNormal) {
+                n.xy = vec2(pomBilinearGather(tex, tapUv, 0), pomBilinearGather(tex, tapUv, 1)) * 2.0 - 1.0;
+                n.z = sqrt(max(1.0 - dot(n.xy, n.xy), 0.0));
+            } else
+#endif
+            n = textureLod(tex, tapUv, t.nLod).rgb * 2.0 - 1.0;
 #if POM_NORMAL_FLIP_Y
             n.y = -n.y;
 #endif
@@ -439,19 +468,32 @@ float pomDepthAt(sampler2D tex, PomTile t, vec2 local) {
         return 1.0 / (1.0 + exp(clamp(pomHeightFromEnc(tex, t, local) * POM_ENC_GAIN, -12.0, 12.0)));
     }
     if (t.fromAlbedo) {
-        vec3 c = textureLod(tex, pomTileUvN(t, local), t.hLod).rgb;
+        vec2 au = pomTileUvN(t, local);
+        vec3 c;
+#if POM_SMOOTH
+        if (t.smoothTex)
+            c = vec3(pomBilinearGather(tex, au, 0), pomBilinearGather(tex, au, 1), pomBilinearGather(tex, au, 2));
+        else
+#endif
+        c = textureLod(tex, au, t.hLod).rgb;
         float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
         return 1.0 / (1.0 + exp(clamp((l - t.lumMean) * POM_ALBEDO_GAIN, -12.0, 12.0)));
     }
     if (!t.fromNormal) {
-        float h = textureLod(tex, pomTileUvN(t, local), t.hLod).r;
+        vec2 hu = pomTileUvN(t, local);
+        float h;
+#if POM_SMOOTH
+        if (t.smoothTex) h = pomBilinearGather(tex, hu, 0);
+        else
+#endif
+        h = textureLod(tex, hu, t.hLod).r;
 #if POM_HEIGHT_INVERT
         h = 1.0 - h;
 #endif
         return 1.0 - h;
     }
     // logistic curve: the mean level sits at 0.5, domes rise towards 0 without a flat cut-off
-    return 1.0 / (1.0 + exp(clamp(pomHeightFromNormals(tex, t, local) * POM_NORMAL_GAIN, -12.0, 12.0)));
+    return 1.0 / (1.0 + exp(clamp(pomHeightFromNormals(tex, t, local) * POM_NORMAL_GAIN * (POM_NORMAL_RADIUS / t.nRadius), -12.0, 12.0)));
 }
 
 // geoNormal : geometric normal of the face (chunk space, orientation does not matter)
@@ -471,10 +513,12 @@ vec2 pomParallax(
     float noise,
     vec3 lightDirIn,
     out float shadow,
-    out float cavity
+    out float cavity,
+    out float dbgSource
 ) {
     cavity = 1.0;
     shadow = 1.0;
+    dbgSource = 0.0;
 
     // derivatives first: they must run in uniform control flow
     vec2 dux = gradX;
@@ -484,7 +528,7 @@ vec2 pomParallax(
 
     // stairs, slabs sides, walls, bars...: the face covers only part of a block and its uv does not
     // follow the block grid, so the tile frame is wrong -> no parallax (it showed up as blue lines)
-    if (partialFace > 0.001) return uv;
+    if (partialFace > 0.001) { dbgSource = 6.0; return uv; }
 
     // what PBR data does this block have (none at all is fine: the colour texture is the fallback)
     bool hasHeight = false;
@@ -503,19 +547,19 @@ vec2 pomParallax(
 
     float dist = length(worldPos);
     float fade = 1.0 - smoothstep(POM_FADE_START, POM_FADE_END, dist);
-    if (fade <= 0.0) return uv;
+    if (fade <= 0.0) { dbgSource = 6.0; return uv; }
 
     vec3 V = -worldPos / max(dist, 1e-4);
 
     // in-plane axes of the face (block aligned), dominant axis of the normal is the plane normal
     vec3 an = abs(geoNormal);
     // only axis aligned faces have a block aligned tile frame (crossed plants, diagonals: skip)
-    if (max(an.x, max(an.y, an.z)) < 0.98) return uv;
+    if (max(an.x, max(an.y, an.z)) < 0.98) { dbgSource = 6.0; return uv; }
     int axN = (an.x > an.y && an.x > an.z) ? 0 : (an.y > an.z ? 1 : 2);
     int axA = axN == 0 ? 1 : 0;
     int axB = axN == 2 ? 1 : 2;
     float vn = abs(V[axN]);
-    if (vn < POM_MIN_VN) return uv;
+    if (vn < POM_MIN_VN) { dbgSource = 6.0; return uv; }
 
     // --- which height source? (adaptive) ---
     // A texture in the normal slot that is GREY is a heightmap; a coloured one is an RGB normal map. A flat
@@ -546,21 +590,21 @@ vec2 pomParallax(
     vec2 dQx = vec2(dbx[axA], dbx[axB]);
     vec2 dQy = vec2(dby[axA], dby[axB]);
     float det = dQx.x * dQy.y - dQx.y * dQy.x;
-    if (!(abs(det) > 1e-12)) return uv;
+    if (!(abs(det) > 1e-12)) { dbgSource = 5.0; return uv; }
     // inverse of Q = [dQx dQy]
     mat2 Qinv = mat2(dQy.y, -dQx.y, -dQy.x, dQx.x) / det;
     mat2 J = mat2(dux, duy) * Qinv;
 
     // snap to an axis-aligned +-S matrix (tiles are never skewed): removes derivative noise
     float S = 0.5 * (length(J[0]) + length(J[1]));
-    if (!(S > 1e-8)) return uv;
-    if (abs(length(J[0]) - length(J[1])) > 0.2 * S) return uv;
+    if (!(S > 1e-8)) { dbgSource = 5.0; return uv; }
+    if (abs(length(J[0]) - length(J[1])) > 0.2 * S) { dbgSource = 5.0; return uv; }
     vec2 c0 = J[0];
     vec2 c1 = J[1];
     c0 = abs(c0.x) > abs(c0.y) ? vec2(sign(c0.x) * S, 0.0) : vec2(0.0, sign(c0.y) * S);
     c1 = abs(c1.x) > abs(c1.y) ? vec2(sign(c1.x) * S, 0.0) : vec2(0.0, sign(c1.y) * S);
     // columns must be perpendicular, equally long and a plausible tile size, else the frame is garbage
-    if (abs(dot(c0, c1)) > 1e-12) return uv;
+    if (abs(dot(c0, c1)) > 1e-12) { dbgSource = 5.0; return uv; }
     J = mat2(c0, c1);
 
     vec2 atlasSize = vec2(textureSize(matTexture, 0));
@@ -570,11 +614,12 @@ vec2 pomParallax(
     tile.origin = uv - J * localF;
     tile.Rinv = transpose(J) / S;
     tile.tilePx = vec2(S) * atlasSize;
-    if (tile.tilePx.x < 4.0 || tile.tilePx.x > 4096.0) return uv;
+    if (tile.tilePx.x < 4.0 || tile.tilePx.x > 4096.0) { dbgSource = 5.0; return uv; }
     tile.nScale = nScale;
     tile.nBias = nBias;
     tile.nOrigin = tile.origin * nScale + nBias;
     tile.nJ = mat2(J[0] * nScale, J[1] * nScale);
+    tile.nRadius = max(POM_NORMAL_RADIUS, POM_NORMAL_MIN_RADIUS_TEXELS / tile.tilePx.x);
     tile.fromNormal = fromNormal;
     tile.fromAlbedo = fromAlbedo;
     tile.fromEnc = false;
@@ -602,6 +647,7 @@ vec2 pomParallax(
         }
     }
     fromEnc = tile.fromEnc;
+    dbgSource = fromEnc ? 3.0 : (fromNormal ? 2.0 : (fromAlbedo ? 4.0 : 1.0));
     tile.lumMean = tile.fromAlbedo
         ? dot(textureLod(matTexture, tile.origin + J * vec2(0.5), log2(max(tile.tilePx.x, 1.0))).rgb,
             vec3(0.2126, 0.7152, 0.0722))
@@ -610,7 +656,9 @@ vec2 pomParallax(
     float lod = max(log2(max(max(length(dux), length(duy)) * max(atlasSize.x, atlasSize.y), 1e-4)), 0.0);
     tile.hLod = clamp(log2(tile.tilePx.x / 32.0), 0.0, 2.0) * POM_HIRES_BLUR;
     // slope taps are spaced RADIUS / SAMPLES apart (in texels): filter about that wide, never into noise
-    tile.nLod = clamp(log2(max(POM_NORMAL_RADIUS * tile.tilePx.x / float(POM_NORMAL_SAMPLES), 1.0)) - 1.0, 0.0, 3.0);
+    tile.nLod = clamp(log2(max(tile.nRadius * tile.tilePx.x / float(POM_NORMAL_SAMPLES), 1.0)) - 1.0, 0.0, 3.0);
+    tile.smoothTex = POM_SMOOTH != 0 && tile.tilePx.x <= POM_SMOOTH_MAX_PX;
+    tile.smoothNormal = POM_SMOOTH_NORMAL != 0 && tile.smoothTex && tile.nLod < 0.5;
     float insetPx = min(0.5 * exp2(max(lod, max(tile.hLod, tile.nLod))), 0.25 * tile.tilePx.x);
     tile.inset = insetPx / tile.tilePx.x;
 
@@ -618,6 +666,7 @@ vec2 pomParallax(
     // The eye ray moves along -V; in tile-local axes the in-plane part is -V_plane / vn per block.
     vec2 shiftDir = -vec2(V[axA], V[axB]) / vn;
     float lowRes = mix(POM_LOWRES_DEPTH_MUL, 1.0, smoothstep(16.0, POM_LOWRES_PX_FULL, tile.tilePx.x));
+    lowRes *= 1.0 + 0.5 * clamp((16.0 - tile.tilePx.x) / 8.0, 0.0, 1.0);   // 8x and below: a bit deeper still
     float depthScale = POM_DEPTH * fade * lowRes
         * (fromNormal ? POM_NORMAL_ONLY_DEPTH : 1.0) * (fromAlbedo ? POM_ALBEDO_DEPTH : 1.0)
         * (fromEnc ? POM_ENC_DEPTH : 1.0);

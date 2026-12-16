@@ -35,6 +35,7 @@
 // genuinely darker than lit areas and the auto exposure decides how bright the picture ends up.
 #define SUN_INTENSITY 3.0            // peak sun illuminance (linear, ambient is ~0.3)
 #define ENGINE_AMBIENT_FLOOR 0.15    // share of AmbientLightParams.a kept as minimum ambient
+#define SKY_SATURATION 0.78          // daytime sky saturation (1 = raw atmosphere, lower = less intense blue)
 #define SKY_INTENSITY 1.7            // sky / aerial fog radiance (compensates the tonemap)
 #define SUNMOON_DISC_INTENSITY 3.0   // sun and moon textures
 #define STARS_INTENSITY 2.0

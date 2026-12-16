@@ -330,7 +330,8 @@ void main() {
             absorbColor / SUN_INTENSITY,
             sunAmount * (1.0 - 0.7 * gWet),
             dist,
-            depth >= 1.0
+            depth >= 1.0,
+            calcAerialColor(viewDir)
         );
     }
 

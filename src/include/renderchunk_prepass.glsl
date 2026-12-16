@@ -2,6 +2,17 @@
 #include "lib/taau_utils.glsl"
 #include "lib/gbuffer_utils.glsl"
 
+// POM runs only on the opaque prepass: alpha tested geometry (plants, leaves, crossed quads) has no
+// block aligned tile frame and its cut-outs would show the neighbouring tile ("tile lines").
+#ifndef POM_ENABLED
+#define POM_ENABLED 1
+#endif
+#if POM_ENABLED && GEOMETRY_PREPASS_PASS && !defined(MATERIAL_RENDERCHUNK_PREPASS_BILLBOARD)
+#define POM_ACTIVE 1
+#else
+#define POM_ACTIVE 0
+#endif
+
 ///////////////////////////////////////////////////////////
 // VERTEX SHADER
 ///////////////////////////////////////////////////////////
@@ -37,7 +48,7 @@ layout(location = 7) out vec2 v_lightmapUV;
 #if SEASONS__OFF
 layout(location = 8) out vec2 v_ditheringAndMaskTinting;
 #endif
-#ifndef MATERIAL_RENDERCHUNK_PREPASS_BILLBOARD
+#if POM_ACTIVE
 layout(location = 10) out vec3 v_blockPos;   // chunk-local block position (POM tile frame)
 #endif
 #endif
@@ -72,7 +83,7 @@ void main() {
     v_lightmapUV = data.lightmapUV;
     v_pbrTextureId = int(a_texcoord4) & 0xFFFF;
     v_worldPos = worldPos;
-#ifndef MATERIAL_RENDERCHUNK_PREPASS_BILLBOARD
+#if POM_ACTIVE
     v_blockPos = a_position;
 #endif
     v_color0 = color;
@@ -126,7 +137,7 @@ layout(location = 5) in vec3 v_worldPos;
 layout(location = 6) in vec3 v_lightColor;
 layout(location = 7) in vec2 v_lightmapUV;
 layout(location = 9) in vec2 v_texcoord0;
-#ifndef MATERIAL_RENDERCHUNK_PREPASS_BILLBOARD
+#if POM_ACTIVE
 layout(location = 10) in vec3 v_blockPos;
 #endif
 #if SEASONS__OFF
@@ -150,7 +161,7 @@ void main() {
     vec2 gradX = dFdx(v_texcoord0);
     vec2 gradY = dFdy(v_texcoord0);
     float pomCavity = 1.0;
-#if POM_ENABLED && !defined(MATERIAL_RENDERCHUNK_PREPASS_BILLBOARD)
+#if POM_ACTIVE
     uv = pomParallax(
         s_MatTexture,
         v_pbrTextureId,
@@ -179,7 +190,7 @@ void main() {
 
     vec4 albedo = textureGrad(s_MatTexture, uv, gradX, gradY);
     albedo.rgb *= mix(1.0, pomCavity, POM_ALBEDO_DARKEN);
-#if POM_DEBUG_TILE && !defined(MATERIAL_RENDERCHUNK_PREPASS_BILLBOARD)
+#if POM_DEBUG_TILE && POM_ACTIVE
     albedo.rgb = vec3(fract(v_blockPos));   // gradient must restart at every block edge
 #endif
 

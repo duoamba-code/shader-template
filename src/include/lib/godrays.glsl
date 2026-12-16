@@ -16,6 +16,7 @@
 #define GODRAY_LENGTH 0.85           // share of the way to the sun that is marched
 #define GODRAY_SOURCE_FALLOFF 3.5    // higher = only sky very close to the sun emits light
 #define GODRAY_SKY_AMOUNT 0.3        // strength on sky pixels (terrain = 1)
+#define GODRAY_SKY_TINT 0.6          // 0 = pure sun colour, 1 = shafts take the colour of the sky they are in
 
 vec3 calcGodrays(
     sampler2D depthTex,
@@ -26,7 +27,8 @@ vec3 calcGodrays(
     vec3 sunColor,
     float amount,
     float dist,
-    bool isSky
+    bool isSky,
+    vec3 skyHere
 ) {
     float c = dot(viewDir, sunDir);
     if (c <= 0.0 || amount <= 0.0) return vec3(0.0);
@@ -57,7 +59,12 @@ vec3 calcGodrays(
     float phase = c * c * c;
     // nearby surfaces have little air in front of them
     float air = isSky ? GODRAY_SKY_AMOUNT : smoothstep(1.0, 20.0, dist);
-    return sunColor * (light * phase * air * onScreen * amount * GODRAY_STRENGTH);
+    // Shafts are sunlight scattered by the air, so they take the hue of the sky around them:
+    // keep the sun's brightness, blend its colour towards the chroma of the local sky.
+    float sunLum = dot(sunColor, vec3(0.2125, 0.7154, 0.0721));
+    vec3 skyChroma = skyHere / max(dot(skyHere, vec3(0.2125, 0.7154, 0.0721)), 1e-4);
+    vec3 shaftColor = mix(sunColor, skyChroma * sunLum, GODRAY_SKY_TINT);
+    return shaftColor * (light * phase * air * onScreen * amount * GODRAY_STRENGTH);
 }
 
 #endif

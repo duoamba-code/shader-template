@@ -16,3 +16,10 @@ deferred_water.glsl, deferred_mixed_resolution.glsl (only the traceSSR call).
 - Screen-space march (even pixel stride, perspective-correct depth) instead of growing world steps.
 - Point-sampled depth, bias against self intersection, thickness scaled by distance,
   silhouette rejection, back-face rejection with the G-buffer normal.
+
+## v5
+- POM only on the opaque prepass (no plants/leaves/crossed quads -> no tile lines); frame sanity checks.
+- Hi-res POM: layers follow the shift in texels, height lookups are mip-blurred on 64x+ textures,
+  wider kernel for normal-derived height, depth 0.10, max shift 0.30.
+- Sky: SKY_SATURATION (common.glsl) replaces the +15% saturation boost; weaker warm sun tint.
+- Godrays: colour blended towards the chroma of the local sky (GODRAY_SKY_TINT).

@@ -150,8 +150,9 @@ vec3 calcSkyColor(vec3 dir) {
     float towardSun = pow(clamp(dot(dir, gLig), 0.0, 1.0), 4.0);
     float l = dot(lin, atmLum);
     lin = mix(lin, vec3(0.90, 0.99, 1.14) * l * 1.12, horizon * 0.35 * day);
-    lin *= mix(vec3(1.0), vec3(1.22, 1.03, 0.78), towardSun * 0.7 * (1.0 - gUw) * (1.0 - gWet));
-    lin = max(mix(vec3(dot(lin, atmLum)), lin, 1.0 + 0.15 * day), vec3(0.0));
+    lin *= mix(vec3(1.0), vec3(1.22, 1.03, 0.78), towardSun * 0.45 * (1.0 - gUw) * (1.0 - gWet));
+    // the raw atmosphere is very saturated blue: pull it back by day (was a +15% boost)
+    lin = max(mix(vec3(dot(lin, atmLum)), lin, mix(1.0, SKY_SATURATION, day)), vec3(0.0));
 
     return lin * SKY_INTENSITY;
 }

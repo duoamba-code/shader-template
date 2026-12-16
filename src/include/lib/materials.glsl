@@ -9,13 +9,15 @@
 #ifndef POM_ENABLED
 #define POM_ENABLED 1
 #endif
-#define POM_DEPTH 0.16          // depth of the surface in blocks (1.0 = a full block)
+#define POM_DEPTH 0.10          // depth of the surface in blocks (1.0 = a full block)
 #define POM_MIN_STEPS 8         // ray-march layers when looking straight at the face
-#define POM_MAX_STEPS 28        // ray-march layers at grazing angles
+#define POM_MAX_STEPS 40        // ray-march layers at grazing angles
+#define POM_STEPS_PER_TEXEL 0.7 // layers per texel of parallax shift (more shift in texels = more layers)
+#define POM_HIRES_BLUR 0.75     // blur of the height lookups on 64x+ textures (mip bias per doubling above 32px)
 #define POM_REFINE_STEPS 5      // binary search steps after the linear search (exact hit, no banding)
 #define POM_FADE_START 14.0     // blocks: full effect up to here
-#define POM_FADE_END 30.0       // blocks: off beyond here
-#define POM_MAX_SHIFT 0.45      // max parallax shift in tiles; the depth is scaled down at grazing angles
+#define POM_FADE_END 26.0       // blocks: off beyond here
+#define POM_MAX_SHIFT 0.30      // max parallax shift in tiles; the depth is scaled down at grazing angles
 #define POM_MIN_VN 0.10         // no parallax below this cos(view, normal)
 #define POM_AO 0.60             // ambient occlusion from the depth of the hit (0 = off)
 #define POM_ALBEDO_DARKEN 0.25  // extra albedo darkening in deep texels
@@ -280,6 +282,8 @@ struct PomTile {
     mat2 J;          // atlas uv per unit of tile-local (columns: local x, local y)
     vec2 tilePx;     // tile size in texels of the colour atlas
     float inset;     // tile-local inset that keeps filtering inside the tile
+    float hLod;      // mip bias of the height lookups (low-pass for hi-res textures)
+    float nRadius;   // kernel radius in texels for heights derived from RGB normals
     vec2 nScale;
     vec2 nBias;
     bool fromNormal;
@@ -294,7 +298,7 @@ vec2 pomTileUv(PomTile t, vec2 local) {
 // Depth 0 (top) .. 1 (deepest) at a tile local position.
 float pomDepthAt(sampler2D tex, PomTile t, vec2 local) {
     if (!t.fromNormal) {
-        float h = textureLod(tex, pomTileUv(t, local) * t.nScale + t.nBias, 0.0).r;
+        float h = textureLod(tex, pomTileUv(t, local) * t.nScale + t.nBias, t.hLod).r;
 #if POM_HEIGHT_INVERT
         h = 1.0 - h;
 #endif
@@ -303,11 +307,11 @@ float pomDepthAt(sampler2D tex, PomTile t, vec2 local) {
     // RGB normal map: the slopes around the texel point towards it when it is a groove.
     // Wide bilinear taps (1.5 texel) low-pass the result so single pebbles do not become needles.
     float rel = 0.0;
-    vec2 step1 = vec2(1.5) / t.tilePx;
+    vec2 step1 = vec2(t.nRadius) / t.tilePx;
     for (int k = 0; k < 4; k++) {
         vec2 dir = k == 0 ? vec2(1.0, 0.0) : k == 1 ? vec2(-1.0, 0.0)
             : k == 2 ? vec2(0.0, 1.0) : vec2(0.0, -1.0);
-        vec3 n = textureLod(tex, pomTileUv(t, local + dir * step1) * t.nScale + t.nBias, 0.0).rgb
+        vec3 n = textureLod(tex, pomTileUv(t, local + dir * step1) * t.nScale + t.nBias, t.hLod).rgb
             * 2.0 - 1.0;
 #if POM_NORMAL_FLIP_Y
         n.y = -n.y;
@@ -361,6 +365,8 @@ vec2 pomParallax(
 
     // in-plane axes of the face (block aligned), dominant axis of the normal is the plane normal
     vec3 an = abs(geoNormal);
+    // only axis aligned faces have a block aligned tile frame (crossed plants, diagonals: skip)
+    if (max(an.x, max(an.y, an.z)) < 0.98) return uv;
     int axN = (an.x > an.y && an.x > an.z) ? 0 : (an.y > an.z ? 1 : 2);
     int axA = axN == 0 ? 1 : 0;
     int axB = axN == 2 ? 1 : 2;
@@ -389,10 +395,13 @@ vec2 pomParallax(
     // snap to an axis-aligned +-S matrix (tiles are never skewed): removes derivative noise
     float S = 0.5 * (length(J[0]) + length(J[1]));
     if (!(S > 1e-8)) return uv;
+    if (abs(length(J[0]) - length(J[1])) > 0.2 * S) return uv;
     vec2 c0 = J[0];
     vec2 c1 = J[1];
     c0 = abs(c0.x) > abs(c0.y) ? vec2(sign(c0.x) * S, 0.0) : vec2(0.0, sign(c0.y) * S);
     c1 = abs(c1.x) > abs(c1.y) ? vec2(sign(c1.x) * S, 0.0) : vec2(0.0, sign(c1.y) * S);
+    // columns must be perpendicular, equally long and a plausible tile size, else the frame is garbage
+    if (abs(dot(c0, c1)) > 1e-12) return uv;
     J = mat2(c0, c1);
 
     vec2 atlasSize = vec2(textureSize(matTexture, 0));
@@ -401,12 +410,15 @@ vec2 pomParallax(
     tile.J = J;
     tile.origin = uv - J * localF;
     tile.tilePx = vec2(S) * atlasSize;
+    if (tile.tilePx.x < 4.0 || tile.tilePx.x > 4096.0) return uv;
     tile.nScale = nScale;
     tile.nBias = nBias;
     tile.fromNormal = fromNormal;
     // keep bilinear / mip footprints inside the tile
     float lod = max(log2(max(max(length(dux), length(duy)) * max(atlasSize.x, atlasSize.y), 1e-4)), 0.0);
-    float insetPx = min(0.5 * exp2(lod), 0.25 * tile.tilePx.x);
+    tile.hLod = clamp(log2(tile.tilePx.x / 32.0), 0.0, 2.0) * POM_HIRES_BLUR;
+    tile.nRadius = clamp(1.5 * tile.tilePx.x / 32.0, 1.5, 6.0);
+    float insetPx = min(0.5 * exp2(max(lod, tile.hLod)), 0.25 * tile.tilePx.x);
     tile.inset = insetPx / tile.tilePx.x;
 
     // --- ray: total shift (tile units) between the top and the bottom of the surface ---
@@ -418,7 +430,9 @@ vec2 pomParallax(
     if (len > POM_MAX_SHIFT) dTot *= POM_MAX_SHIFT / len;   // scale, do not clamp: no smearing
 
     // --- linear search along the ray ---
-    int steps = int(mix(float(POM_MIN_STEPS), float(POM_MAX_STEPS), 1.0 - vn) + 0.5);
+    // layers follow the shift in texels, so hi-res textures get enough of them (few layers = needles)
+    float shiftPx = length(dTot) * tile.tilePx.x;
+    int steps = int(clamp(shiftPx * POM_STEPS_PER_TEXEL + 0.5, float(POM_MIN_STEPS), float(POM_MAX_STEPS)));
     float layer = 1.0 / float(steps);
     float rayD = noise * layer;                    // 0 unless POM_TAA_JITTER
     float surf = pomDepthAt(matTexture, tile, localF + dTot * rayD);

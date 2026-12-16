@@ -37,7 +37,9 @@ layout(location = 7) out vec2 v_lightmapUV;
 #if SEASONS__OFF
 layout(location = 8) out vec2 v_ditheringAndMaskTinting;
 #endif
+#ifndef MATERIAL_RENDERCHUNK_PREPASS_BILLBOARD
 layout(location = 10) out vec3 v_blockPos;   // chunk-local block position (POM tile frame)
+#endif
 #endif
 #if GEOMETRY_PREPASS_PASS || GEOMETRY_PREPASS_ALPHA_TEST_PASS || DEPTH_ONLY_ALPHA_TEST_PASS
 layout(location = 9) out vec2 v_texcoord0;
@@ -70,7 +72,9 @@ void main() {
     v_lightmapUV = data.lightmapUV;
     v_pbrTextureId = int(a_texcoord4) & 0xFFFF;
     v_worldPos = worldPos;
+#ifndef MATERIAL_RENDERCHUNK_PREPASS_BILLBOARD
     v_blockPos = a_position;
+#endif
     v_color0 = color;
     v_normal = (u_model[0] * vec4(a_normal.xyz, 0.0)).xyz;
     v_tangent = (u_model[0] * vec4(a_tangent.xyz, 0.0)).xyz;
@@ -122,7 +126,9 @@ layout(location = 5) in vec3 v_worldPos;
 layout(location = 6) in vec3 v_lightColor;
 layout(location = 7) in vec2 v_lightmapUV;
 layout(location = 9) in vec2 v_texcoord0;
+#ifndef MATERIAL_RENDERCHUNK_PREPASS_BILLBOARD
 layout(location = 10) in vec3 v_blockPos;
+#endif
 #if SEASONS__OFF
 layout(location = 8) in vec2 v_ditheringAndMaskTinting;
 #endif
@@ -173,7 +179,7 @@ void main() {
 
     vec4 albedo = textureGrad(s_MatTexture, uv, gradX, gradY);
     albedo.rgb *= mix(1.0, pomCavity, POM_ALBEDO_DARKEN);
-#if POM_DEBUG_TILE
+#if POM_DEBUG_TILE && !defined(MATERIAL_RENDERCHUNK_PREPASS_BILLBOARD)
     albedo.rgb = vec3(fract(v_blockPos));   // gradient must restart at every block edge
 #endif
 

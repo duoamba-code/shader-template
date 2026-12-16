@@ -7,32 +7,41 @@
 
 #define CLOUD_ENABLED 1
 #define CLOUD_LAYER 1.0          // 0 = first tile, 1 = second tile
-#define CLOUD_BASE_Y 219.0       // cloud base (world height, blocks)
-#define CLOUD_UNITS 4.0          // cloud units per block: lower = bigger clouds
+#define CLOUD_BASE_Y 320.0       // cloud base (world height, blocks)
+#define CLOUD_UNITS 6.0          // cloud units per block: lower = bigger clouds
 #define CLOUD_THICK 1120.0       // thickness in cloud units (/ CLOUD_UNITS = blocks)
-#define CLOUD_STEPS 20
-#define CLOUD_LSTEPS 3
+#define CLOUD_STEPS 28
+#define CLOUD_LSTEPS 4
 #define CLOUD_REFL_STEPS 10      // cheaper march for reflections
 #define CLOUD_REFL_LSTEPS 2
 #define CLOUD_RAY_BLOCK 1.0      // how strongly clouds block the light shafts (0..1)
-#define CLOUD_MAXDIST 8000.0
+#define CLOUD_MAXDIST 12000.0
 #define CLOUD_COVERAGE 0.32
 #define CLOUD_DENSITY 0.1
 #define CLOUD_EXT 0.05
-#define CLOUD_SUN 2.0
-#define CLOUD_AMBIENT 0.9
-#define CLOUD_AIR 0.00008        // fade into the sky with distance
+#define CLOUD_SUN 3.6
+#define CLOUD_AMBIENT 1.2
+#define CLOUD_AIR 0.000045        // fade into the sky with distance
 #define CLOUD_DRIFT 1.0          // full 16 km domains travelled per day (integer = no jump)
 
 #define CL_W 16384.0
 #define CL_S 3600.0
 
-SAMPLER2DARRAY(s_CausticsTexture);
-uniform vec4 WorldOrigin;
+#include "water_common.glsl"   // declares s_CausticsTexture + WorldOrigin
 
 vec3 clSlice(float k, vec2 uv) {
     vec2 px = vec2(mod(k, 8.0), floor(k / 8.0)) * 64.0 + 1.0 + uv * 62.0;
-    return textureLod(s_CausticsTexture, vec3(px / 512.0, CLOUD_LAYER), 0.0).rgb;
+    // bilinear by hand: smooth even if the engine binds this texture with point sampling
+    ivec2 size = textureSize(s_CausticsTexture, 0).xy;
+    vec2 st = px * vec2(size) / 512.0 - 0.5;
+    ivec2 i = ivec2(floor(st));
+    vec2 f = st - vec2(i);
+    int l = int(CLOUD_LAYER);
+    vec3 a = texelFetch(s_CausticsTexture, ivec3(i, l), 0).rgb;
+    vec3 b = texelFetch(s_CausticsTexture, ivec3(i + ivec2(1, 0), l), 0).rgb;
+    vec3 c = texelFetch(s_CausticsTexture, ivec3(i + ivec2(0, 1), l), 0).rgb;
+    vec3 d = texelFetch(s_CausticsTexture, ivec3(i + ivec2(1, 1), l), 0).rgb;
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
 vec3 clWorley(vec3 q, float sc) {
@@ -80,9 +89,9 @@ float cloudSunTransmittance(vec3 relPos, vec3 ld) {
     float t0 = max(-p.y / ld.y, 0.0);
     float t1 = min((CLOUD_THICK - p.y) / ld.y, t0 + 3000.0);
     if (t1 <= t0) return 1.0;
-    float dt = (t1 - t0) / 4.0;
+    float dt = (t1 - t0) / 8.0;
     float od = 0.0;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 8; i++) {
         vec3 q = p + ld * (t0 + dt * (float(i) + 0.5));
         float hf = q.y / CLOUD_THICK;
         q += (clWorley(q, CL_S * 1.7) - 0.45).xzy * 840.0;
@@ -129,19 +138,20 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
         if (dens <= 0.001) continue;
 
         float od = 0.0;
-        float sl = 80.0;
+        float sl = 55.0;
         float s = 0.0;
         for (int j = 0; j < lsteps; j++) {
             s += sl;
             float h = hf + ld.y * s / CLOUD_THICK;
             if (h > 1.0) break;
             od += clShape(q + ld * s, h, 0.0) * CLOUD_EXT * sl;
-            sl *= 2.2;
+            sl *= 1.9;
         }
         float tr = exp(-od);
-        float lt = mix(tr * 2.0, tr * (2.0 - exp(-od * 2.0)), 0.5);
+        float lt = mix(tr * 2.0, tr * (2.0 - exp(-od * 2.0)), 0.5)
+            + 0.45 * exp(-od * 0.2);   // multiple scattering: keeps the shaded side bright, not grey
 
-        vec3 rad = lt * sunCol * max(phase * 2.0, 0.3) + (0.3 + 0.7 * hf) * zen * CLOUD_AMBIENT;
+        vec3 rad = lt * sunCol * max(phase * 2.0, 0.35) + (0.3 + 0.7 * hf) * zen * CLOUD_AMBIENT;
         float st = exp(-dens * CLOUD_EXT * dt);
         float w = (1.0 - st) * trans;
         sum += rad * w;

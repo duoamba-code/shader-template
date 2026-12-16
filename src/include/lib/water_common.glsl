@@ -1,0 +1,38 @@
+#ifndef WATER_COMMON_INCLUDED
+#define WATER_COMMON_INCLUDED
+
+// Shared by the water prepass (wave normals) and the deferred water pass (caustics).
+// The caustics texture (textures/rand.png) is 8 layers of 512 px:
+//   0 = 4 water normal maps (2x2 x 256 px)   1 = cloud Worley volume   3 = noise
+//   2, 4, 5, 6, 7 = caustic patterns (2 and 5 are used)
+
+#ifndef WAVE_WORLD_SIGN
+#define WAVE_WORLD_SIGN -1.0      // clouds.glsl uses relPos - WorldOrigin; flip to 1.0 if water patterns slide with the camera
+#endif
+#ifndef WATER_IOR
+#define WATER_IOR 1.33
+#endif
+// Water surface height (absolute y) used when the camera is UNDER water: there is no water mask in those
+// passes, so the depth below the surface is taken from a fixed level. 62.9 = top of sea level water.
+#define WATER_SURFACE_Y 62.9
+#define WAVE_WIND 0.5236          // wind direction in radians (30 deg)
+
+SAMPLER2DARRAY(s_CausticsTexture);
+uniform vec4 WorldOrigin;
+
+// Bilinear fetch of one square tile (origin px, size px) of a layer, wrapped inside the tile:
+// no bleeding into the neighbour tile, smooth even if the engine binds the texture with point sampling.
+vec4 atlasBilinear(vec2 uv, int layer, ivec2 origin, int tile) {
+    vec2 st = fract(uv) * float(tile) - 0.5;
+    ivec2 i = ivec2(floor(st));
+    vec2 f = st - vec2(i);
+    ivec2 w0 = (i + tile) % tile;
+    ivec2 w1 = (i + 1 + tile) % tile;
+    vec4 a = texelFetch(s_CausticsTexture, ivec3(origin + w0, layer), 0);
+    vec4 b = texelFetch(s_CausticsTexture, ivec3(origin + ivec2(w1.x, w0.y), layer), 0);
+    vec4 c = texelFetch(s_CausticsTexture, ivec3(origin + ivec2(w0.x, w1.y), layer), 0);
+    vec4 d = texelFetch(s_CausticsTexture, ivec3(origin + w1, layer), 0);
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+#endif

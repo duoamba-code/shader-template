@@ -1,0 +1,19 @@
+{
+    "format_version": "1.21.80",
+    "minecraft:water_settings": {
+        "format_version": "1.21.80",
+        "description": {
+            "identifier": "kirin:default_water"
+        },
+        "caustics": {
+            "enabled": true,
+            "frame_length": 0.5,
+            "texture": "textures/rand.png",
+            "scale": 0.12,
+            "power": 1.5
+        },
+        "waves": {
+            "enabled": false
+        }
+    }
+}

@@ -249,6 +249,7 @@ uniform vec4 MoonDir;
 uniform vec4 SunColor;
 uniform vec4 DirectionalLightSourceWorldSpaceDirection;
 uniform vec4 SubPixelOffset;
+uniform vec4 ViewPositionAndTime;
 
 SAMPLER2D(s_SceneDepth);
 SAMPLER2D(s_DiffuseLighting);
@@ -272,6 +273,10 @@ layout(location = 0) in vec2 v_texcoord0;
 
 out vec4 fragData0;
 
+// ---- caustics seen from under water (terrain / entities lit by the sun through the surface) ----
+#define UW_CAUSTICS 1
+#define UW_CAUSTIC_STRENGTH 1.0
+
 // Final scene colour: lit surfaces with aerial fog, atmosphere sky + Mie sun/moon, volumetric light shafts.
 void main() {
     float depth = sampleDepth(s_SceneDepth, v_texcoord0);
@@ -280,11 +285,33 @@ void main() {
     vec3 viewDir = worldPos / max(dist, EPS_4);
     vec3 ngRaw = cross(dFdx(worldPos), dFdy(worldPos));   // derivatives: uniform control flow
 
+#if UW_CAUSTICS
+    // caustic coordinates + pixel footprint, in uniform control flow (derivatives)
+    vec3 uwLight = DirectionalLightSourceWorldSpaceDirection.xyz;
+    float uwLightLen = length(uwLight);
+    vec3 uwRs = sunRayInWater(uwLight / max(uwLightLen, 1e-4));
+    float uwD = max(WATER_SURFACE_Y - (worldPos.y + WAVE_WORLD_SIGN * WorldOrigin.y), 0.0);
+    vec2 uwCu = worldPos.xz + WAVE_WORLD_SIGN * WorldOrigin.xz - uwRs.xz / (-uwRs.y) * uwD;
+    float uwFw = min(max(length(dFdx(uwCu)), length(dFdy(uwCu))), 2.0);
+#endif
+
     initAtmosphere();
 
     vec3 outColor;
     if (depth < 1.0) {
         outColor = texture(s_DiffuseLighting, v_texcoord0).rgb;
+
+#if UW_CAUSTICS
+        if (isUnderwaterFog() && uwLightLen > 0.5) {
+            vec3 uwN = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
+            float lUp = smoothstep(0.0, 0.1, uwLight.y / uwLightLen);
+            float facing = smoothstep(0.0, 0.3, dot(uwN, -uwRs));          // faces turned away from the light get none
+            float belowSurf = smoothstep(0.3, 1.5, uwD);                   // not on the water surface itself
+            float reach = volShadow(worldPos + uwN * 0.05);                // the shadow map: roofs, overhangs, trees
+            vec3 cau = waterCaustics(uwCu, ViewPositionAndTime.w, uwFw);
+            outColor *= mix(vec3(1.0), cau, UW_CAUSTIC_STRENGTH * CAUSTIC_DIRECT_SHARE * lUp * reach * facing * belowSurf);
+        }
+#endif
 
         // mirror reflections on smooth surfaces
         uvec4 data16 = texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(
@@ -345,9 +372,9 @@ void main() {
             vec3 absorbV, scatterV;
             calcBaseLighting(SunDir.xyz, MoonDir.xyz, SunColor.r, absorbV, scatterV);   // the light's own colour
 #if CLOUD_ENABLED
-            // clouds block the shafts (sampled once, halfway along the view ray)
-            float rayMid = 0.5 * min(depth < 1.0 ? dist : VOL_MAX_DIST, VOL_MAX_DIST);
-            absorbV *= cloudSunTransmittance(viewDir * rayMid, lightDir / lightLen);
+            // clouds block the shafts. Sampled at the camera only: one value for the whole screen,
+            // so the cloud pattern cannot draw arcs / steps into the haze
+            absorbV *= cloudSunTransmittance(vec3(0.0), lightDir / lightLen);
 #endif
             if (!isUnderwaterFog()) {
                 outColor += calcVolumetricRays(
@@ -369,7 +396,8 @@ void main() {
                     absorbV,
                     lightUp,
                     gl_FragCoord.xy,
-                    SubPixelOffset
+                    SubPixelOffset,
+                    ViewPositionAndTime.w
                 );
             }
 #endif

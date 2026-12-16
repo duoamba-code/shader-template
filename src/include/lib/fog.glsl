@@ -15,6 +15,8 @@
 // Extinction per block.
 #define AERIAL_FOG_DENSITY 0.004
 #define AERIAL_FOG_DENSITY_RAIN 0.0065
+#define SUN_DISC_BRIGHT 30.0
+#define MOON_DISC_BRIGHT 2.0
 #define AERIAL_DEPTH 0.6             // air depth given to phaseSunZenith: higher = stronger / bluer haze
 #define AERIAL_FOG_START 24.0        // blocks without haze in clear weather
 
@@ -82,7 +84,14 @@ vec3 calcSkyOrFogColor(vec3 viewDir) {
     if (isUnderwaterFog()) {
         return calcFogColor();
     }
-    return calcSkyColor(viewDir);   // the sun / moon glow is part of the atmosphere
+    // the glow is part of the atmosphere; the disc is only added to the sky itself (not to reflections,
+    // those already have the specular glint). Clouds are composited over it.
+    float c = dot(viewDir, gLig);
+    float above = smoothstep(-0.01, 0.01, viewDir.y);
+    vec3 disc = atmSunlightColor(gLig) * SUN_DISC_BRIGHT * smoothstep(0.99950, 0.99970, c)
+        + ATM_MOON_TINT * MOON_DISC_BRIGHT * smoothstep(0.99965, 0.99978, -c)
+            * clamp(-gLig.y * 10.0, 0.0, 1.0);
+    return calcSkyColor(viewDir) + disc * above * (1.0 - gWet);
 }
 
 // worldPos is camera relative.

@@ -4,6 +4,7 @@
 #include "common.glsl"
 #include "shadow.glsl"
 #include "atmosphere.glsl"
+#include "water_caustics.glsl"
 
 // Volumetric light shafts: a short ray march from the camera to every pixel through the AIR, asking
 // the real cascaded shadow map at every step whether the sun reaches that point. Trees, roofs, cave
@@ -45,6 +46,9 @@
 #define VOL_UW_STRENGTH 0.08     // overall brightness of the underwater shafts
 #define VOL_UW_COLOR vec3(0.30, 0.78, 1.00)   // water absorbs red first: the shafts are blue-green
 #define VOL_UW_IOR 1.333
+#define VOL_UW_CAUSTIC 1         // 1 = the shafts follow the caustic pattern (the light is focused into bright strands)
+#define VOL_UW_CAUSTIC_AMOUNT 1.0  // 0 = plain shafts, 1 = full caustic modulation
+#define VOL_UW_CAUSTIC_BLUR 0.05 // blocks of blur per block of depth below the surface: deep water = softer strands
 
 // Henyey-Greenstein without the 1/4pi (VOL_STRENGTH absorbs it). c = dot(view ray, direction to the light).
 float volPhase(float c, float g) {
@@ -160,7 +164,8 @@ vec3 calcUnderwaterRays(
     vec3 lightCol,
     float amount,
     vec2 fragCoord,
-    vec4 subPixelOffset
+    vec4 subPixelOffset,
+    float time
 ) {
     rayLen = min(rayLen, VOL_UW_MAX_DIST);
     if (amount <= 0.0 || rayLen < 0.5) return vec3(0.0);
@@ -171,6 +176,10 @@ vec3 calcUnderwaterRays(
 
     float jitter = volJitter(fragCoord, subPixelOffset);
 
+#if VOL_UW_CAUSTIC
+    vec3 rs = sunRayInWater(lightDir);
+    vec3 originAbs = WAVE_WORLD_SIGN * WorldOrigin.xyz;   // camera in absolute blocks
+#endif
     float shadowRange = ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.y;
     float dt = rayLen / float(VOL_STEPS);
     float transmittance = 1.0;
@@ -180,7 +189,14 @@ vec3 calcUnderwaterRays(
         vec3 p = rayDir * t;
         float depthFade = exp(min(p.y, 6.0) * VOL_UW_DEPTH_K);
         float known = 1.0 - smoothstep(shadowRange * 0.7, shadowRange, t);
-        lit += volShadow(p) * known * depthFade * VOL_UW_DENSITY * dt * transmittance;
+        float cauV = 1.0;
+#if VOL_UW_CAUSTIC
+        // where this point's light entered the surface: follow the bent sun ray back up to the water level
+        float dSurf = max(WATER_SURFACE_Y - (p.y + originAbs.y), 0.0);
+        vec2 cu = p.xz + originAbs.xz - rs.xz / (-rs.y) * dSurf;
+        cauV = mix(1.0, waterCausticsLite(cu, time, dSurf * VOL_UW_CAUSTIC_BLUR), VOL_UW_CAUSTIC_AMOUNT);
+#endif
+        lit += volShadow(p) * known * depthFade * cauV * VOL_UW_DENSITY * dt * transmittance;
         transmittance *= exp(-VOL_UW_DENSITY * dt);
     }
     return lightCol * VOL_UW_COLOR * (lit * phase * VOL_UW_STRENGTH * amount);

@@ -193,12 +193,22 @@ vec3 calcSkyColor(vec3 dir) {
 // *_INTENSITY values are the peak radiance of each part in scene-referred linear light (the sky is ~1,
 // the sun light is SUN_INTENSITY). Values above ~4 feed the bloom pass.
 // ---------------------------------------------------------------------------------------------
-#define SUN_DISC_RADIUS 0.040          // radians (0.040 ~ 2.3 deg): size of the round disc
-#define SUN_DISC_INTENSITY 10.0        // brightness of the disc
-#define SUN_MIE_CORE_G 0.970           // tight lobe: higher = smaller / sharper core
-#define SUN_MIE_CORE_INTENSITY 2.4
-#define SUN_MIE_HALO_G 0.800           // wide lobe: lower = wider halo
-#define SUN_MIE_HALO_INTENSITY 0.35
+// Sun: white-hot soft disc + warm glare in several lobes (inner glow, mid glare, wide veil). The glare lobes use
+// a SATURATED sun colour on purpose: the filmic tonemap works per channel and washes everything towards
+// grey / white, so a "sun coloured" value only stays orange / peach after it if it starts out strongly orange.
+#define SUN_DISC_RADIUS 0.030          // radians (0.030 ~ 1.7 deg): the white-hot core
+#define SUN_DISC_EDGE 0.55             // 0 = hard edge, 1 = soft limb
+#define SUN_DISC_INTENSITY 16.0        // blown out to white after the tonemap
+#define SUN_DISC_WHITE 0.55            // 0 = disc in the glare colour, 1 = pure white
+#define SUN_INNER_INTENSITY 3.4        // inner glow: exponential tail right around the disc
+#define SUN_INNER_WIDTH 0.060          // radians
+#define SUN_MID_INTENSITY 1.15         // mid glare: soft lobe that carries the colour
+#define SUN_MID_WIDTH 0.17             // radians
+#define SUN_WIDE_INTENSITY 0.42        // wide veil that tints the whole sky around the sun
+#define SUN_WIDE_WIDTH 0.60            // radians
+#define SUN_GLARE_LOW_BOOST 1.0        // low sun (sunset): glare gets this much stronger ...
+#define SUN_GLARE_LOW_SPREAD 0.7       // ... and this much wider (reference: big peach glow at the horizon)
+#define SUN_GLARE_TINT vec3(1.00, 0.70, 0.42)   // base tint of the glare, multiplied with the atmosphere colour
 #define MOON_DISC_RADIUS 0.028
 #define MOON_DISC_INTENSITY 3.5
 #define MOON_MIE_CORE_G 0.965
@@ -224,22 +234,40 @@ vec3 calcSunMoonGlow(vec3 dir, float core) {
     // ---- sun ----
     float cs = dot(dir, gLig);
     if (cs > 0.0) {
-        // sun colour after the atmosphere: white-warm at noon, deep orange when low. Evaluated at a
-        // minimum elevation so the colour stays orange (not black) while the sun sits on the horizon.
+        // glare colour: the atmosphere transmittance of the sun (orange when low), pushed to a saturated warm
+        // tone so it survives the per channel tonemap. Evaluated at a minimum elevation so it stays orange
+        // (not black) while the sun sits on the horizon.
         vec3 tr = atmSunTransmittance(normalize(vec3(gLig.x, max(gLig.y, 0.03), gLig.z)));
         float mx = max(tr.r, max(tr.g, tr.b));
-        vec3 col = tr / max(mx, 1e-3) * mix(1.0, mx, 0.35);
+        vec3 tint = tr / max(mx, 1e-3);
+        vec3 col = pow(tint, vec3(1.3)) * SUN_GLARE_TINT;
+        col /= max(max(col.r, col.g), max(col.b, 1e-3));
+        col = max(col, vec3(0.0, 0.26, 0.08));
 
-        float x = 2.0 * (1.0 - cs) / (SUN_DISC_RADIUS * SUN_DISC_RADIUS);   // (angle / radius)^2
-        float disc = 1.0 - smoothstep(0.55, 1.0, x);
-        float horizon = smoothstep(-0.03, 0.03, dir.y);       // the disc is cut by the horizon
+        float ang = acos(clamp(cs, -1.0, 1.0));                 // angle to the sun centre (radians)
+        float lowSun = 1.0 - smoothstep(0.0, 0.40, gLig.y);     // 1 near the horizon
+        float boost = 1.0 + SUN_GLARE_LOW_BOOST * lowSun;
+        float spread = 1.0 + SUN_GLARE_LOW_SPREAD * lowSun;
+
+        float horizon = smoothstep(-0.03, 0.03, dir.y);         // the disc is cut by the horizon
         float haloMask = smoothstep(-0.12, 0.10, dir.y);
-        float sunUp = smoothstep(-0.10, 0.0, gLig.y);          // sun below the horizon: no glow
+        float sunUp = smoothstep(-0.10, 0.0, gLig.y);           // sun below the horizon: no glow
 
-        float bright = (disc * SUN_DISC_INTENSITY + atmMieShape(cs, SUN_MIE_CORE_G) * SUN_MIE_CORE_INTENSITY)
-            * horizon * core * rain;
-        float halo = atmMieShape(cs, SUN_MIE_HALO_G) * SUN_MIE_HALO_INTENSITY * haloMask * mix(1.0, rain, 0.5);
-        result += col * (bright + halo) * sunUp;
+        // soft disc: flat white-hot centre, limb fades over SUN_DISC_EDGE of the radius
+        float disc = 1.0 - smoothstep(SUN_DISC_RADIUS * (1.0 - SUN_DISC_EDGE), SUN_DISC_RADIUS * 1.15, ang);
+        vec3 discCol = mix(col, vec3(1.0), SUN_DISC_WHITE);
+
+        float inner = exp(-ang / (SUN_INNER_WIDTH * spread));
+        float xm = ang / (SUN_MID_WIDTH * spread);
+        float mid = pow(1.0 / (1.0 + xm * xm), 1.5);
+        float xw = ang / (SUN_WIDE_WIDTH * spread);
+        float wide = 1.0 / (1.0 + xw * xw);
+
+        vec3 coreSum = discCol * disc * SUN_DISC_INTENSITY * horizon
+            + col * inner * SUN_INNER_INTENSITY * mix(horizon, 1.0, 0.5);
+        // core = 0 (haze over terrain / reflections): only the broad lobes, the disc is never in the haze
+        vec3 broad = col * (mid * SUN_MID_INTENSITY * mix(0.45, 1.0, core) + wide * SUN_WIDE_INTENSITY) * boost;
+        result += (coreSum * core * rain + broad * mix(1.0, rain, 0.5) * haloMask) * sunUp;
     }
 
     // ---- moon (always opposite to the sun, hidden in daylight) ----

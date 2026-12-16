@@ -41,6 +41,18 @@
 // ---- RGB normal map without a heightmap (pebbles, cobble, rounded stones...) ----------------
 // The height is rebuilt by INTEGRATING the slopes of the normal map along several rays (not by
 // looking for dents), so a pebble becomes a real rounded dome: round top, steep flanks, deep gaps.
+// ---- Colour-encoded edge normals (typical 16x / 32x pixel-art packs) ------------------------------------------
+// Each texel stores how much higher it is than its 4 neighbours (g = +u, a = -u, b = +v, r = -v, 0.5 = flat). The
+// height is rebuilt by walking POM_ENC_RADIUS texels in the 4 axis directions and summing those differences.
+// Before v10 these textures got NO parallax at all (only the normal map), which is why 16x showed no POM.
+#define POM_ENC_HEIGHT 1            // 1 = rebuild the height from the edge texels, 0 = use the brightness of the colour texture
+#define POM_ENC_RADIUS 4            // texels walked per direction (4 dirs x RADIUS texel fetches per height lookup)
+#define POM_ENC_GAIN 3.0            // height -> depth contrast (higher = deeper gaps)
+#define POM_ENC_DEPTH 1.0           // depth multiplier (x POM_DEPTH)
+#define POM_ENC_INVERT 0            // 1 if raised texels look like pits
+#define POM_ENC_MAX_STEPS 24        // ray-march layers cap for these textures
+#define POM_ENC_SHADOW_STEPS 5
+
 // ---- POM self shadow: the sun is marched through the same height field (pebbles shade each other) ----
 #define POM_SHADOW 1
 #define POM_SHADOW_STEPS 8         // steps towards the light (heightmap textures)
@@ -337,6 +349,10 @@ struct PomTile {
     mat2 nJ;         // diag(nScale) * J
     bool fromNormal;   // height rebuilt from an RGB normal map (expensive: DIRS * SAMPLES taps)
     bool fromAlbedo;   // height from the brightness of the colour texture
+    bool fromEnc;      // height rebuilt from colour-encoded edge normals (pixel art packs)
+    vec2 texSize;      // size of the atlas texture in texels
+    ivec2 encMin;      // tile corner in texels of the normal texture
+    ivec2 encSize;     // tile size in texels of the normal texture
     float lumMean;     // mean brightness of the tile (the "surface level" of the albedo height)
 };
 
@@ -385,8 +401,43 @@ float pomHeightFromNormals(sampler2D tex, PomTile t, vec2 local) {
     return h;
 }
 
+// texel of the colour-encoded normal texture, relative to the tile corner, wrapped inside the tile
+vec4 pomFetchEnc(sampler2D tex, PomTile t, ivec2 rel) {
+    ivec2 w = ((rel % t.encSize) + t.encSize) % t.encSize;
+    return texelFetch(tex, t.encMin + w, 0);
+}
+
+// Height (0 = mean level, + = raised) from colour-encoded edge normals. h(p) - h(p + k*d) is the sum of the
+// edge steps between them, and far away is the mean level on average: a tapered sum over 4 directions.
+float pomHeightFromEnc(sampler2D tex, PomTile t, vec2 local) {
+    vec2 p = (t.nOrigin + t.nJ * fract(local)) * t.texSize;
+    ivec2 c = ivec2(floor(p)) - t.encMin;
+    const float kNorm = 2.0 / float(POM_ENC_RADIUS * (POM_ENC_RADIUS + 1));
+    float h = 0.0;
+    for (int dir = 0; dir < 4; dir++) {
+        ivec2 d = dir == 0 ? ivec2(1, 0) : (dir == 1 ? ivec2(-1, 0) : (dir == 2 ? ivec2(0, 1) : ivec2(0, -1)));
+        float cum = 0.0;
+        float acc = 0.0;
+        for (int k = 1; k <= POM_ENC_RADIUS; k++) {
+            vec4 e = pomFetchEnc(tex, t, c + d * (k - 1));
+            float v = dir == 0 ? e.g : (dir == 1 ? e.a : (dir == 2 ? e.b : e.r));
+            cum += 2.0 * v - 1.0;                    // this texel is `cum` higher than the one k steps away
+            acc += cum * float(POM_ENC_RADIUS - k + 1);
+        }
+        h += acc * kNorm;
+    }
+    h *= 0.25;
+#if POM_ENC_INVERT
+    h = -h;
+#endif
+    return h;
+}
+
 // Depth 0 (top) .. 1 (deepest) at a tile local position.
 float pomDepthAt(sampler2D tex, PomTile t, vec2 local) {
+    if (t.fromEnc) {
+        return 1.0 / (1.0 + exp(clamp(pomHeightFromEnc(tex, t, local) * POM_ENC_GAIN, -12.0, 12.0)));
+    }
     if (t.fromAlbedo) {
         vec3 c = textureLod(tex, pomTileUvN(t, local), t.hLod).rgb;
         float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
@@ -469,19 +520,22 @@ vec2 pomParallax(
     // --- which height source? (adaptive) ---
     // A texture in the normal slot that is GREY is a heightmap; a coloured one is an RGB normal map. A flat
     // RGB normal texel is (0.5, 0.5, 1.0), never grey, so one texel is enough to tell them apart.
+    bool encOnly = hasEnc && !hasHeight && !hasNormal;   // decided per tile further down (needs the tile frame)
     bool greyTex = false;
-    if (!hasHeight && (hasNormal || hasEnc)) {
+    if (!hasHeight && hasNormal) {
         greyTex = pomIsGrey(textureLod(matTexture, uv * nScale + nBias, 0.0).rgb);
     }
     bool fromNormal = hasNormal && !hasHeight && !greyTex;
     bool fromAlbedo = false;
+    bool fromEnc = false;
     if (!hasHeight && !greyTex && !fromNormal) {
-        if (hasEnc) return uv;                 // colour-encoded edge normals carry no usable height
+        if (!encOnly) {
 #if POM_ALBEDO_FALLBACK
-        fromAlbedo = true;                     // no height data: use the brightness of the colour texture
+            fromAlbedo = true;                 // no height data: use the brightness of the colour texture
 #else
-        return uv;
+            return uv;
 #endif
+        }
     }
 #if !POM_NORMAL_ONLY
     if (fromNormal) return uv;
@@ -523,7 +577,32 @@ vec2 pomParallax(
     tile.nJ = mat2(J[0] * nScale, J[1] * nScale);
     tile.fromNormal = fromNormal;
     tile.fromAlbedo = fromAlbedo;
-    tile.lumMean = fromAlbedo
+    tile.fromEnc = false;
+    tile.texSize = atlasSize;
+    {
+        vec2 e0 = tile.nOrigin * atlasSize;
+        vec2 e1 = (tile.nOrigin + tile.nJ * vec2(1.0)) * atlasSize;
+        tile.encMin = ivec2(floor(min(e0, e1) + 0.5));
+        tile.encSize = max(ivec2(floor(abs(e1 - e0) + 0.5)), ivec2(1));
+    }
+    if (encOnly) {
+        // A texture in the normal slot that is a plain heightmap has grey texels with alpha 1; edge encoded
+        // normals have 0.5 in every channel (alpha included) on flat texels. Look at the middle of the tile.
+        vec4 cc = pomFetchEnc(matTexture, tile, tile.encSize / 2);
+        bool heightTile = pomIsGrey(cc.rgb) && cc.a > 0.85;
+        if (heightTile) {
+            // plain heightmap in the normal slot: height = .r (the normal slot is read by pomDepthAt)
+        } else {
+#if POM_ENC_HEIGHT
+            tile.fromEnc = true;
+#else
+            fromAlbedo = true;
+            tile.fromAlbedo = true;
+#endif
+        }
+    }
+    fromEnc = tile.fromEnc;
+    tile.lumMean = tile.fromAlbedo
         ? dot(textureLod(matTexture, tile.origin + J * vec2(0.5), log2(max(tile.tilePx.x, 1.0))).rgb,
             vec3(0.2126, 0.7152, 0.0722))
         : 0.5;
@@ -540,7 +619,8 @@ vec2 pomParallax(
     vec2 shiftDir = -vec2(V[axA], V[axB]) / vn;
     float lowRes = mix(POM_LOWRES_DEPTH_MUL, 1.0, smoothstep(16.0, POM_LOWRES_PX_FULL, tile.tilePx.x));
     float depthScale = POM_DEPTH * fade * lowRes
-        * (fromNormal ? POM_NORMAL_ONLY_DEPTH : 1.0) * (fromAlbedo ? POM_ALBEDO_DEPTH : 1.0);
+        * (fromNormal ? POM_NORMAL_ONLY_DEPTH : 1.0) * (fromAlbedo ? POM_ALBEDO_DEPTH : 1.0)
+        * (fromEnc ? POM_ENC_DEPTH : 1.0);
     vec2 dTot = shiftDir * depthScale;
     float len = length(dTot);
     if (len > POM_MAX_SHIFT) dTot *= POM_MAX_SHIFT / len;   // scale, do not clamp: no smearing
@@ -548,7 +628,7 @@ vec2 pomParallax(
     // --- linear search along the ray ---
     // layers follow the shift in texels, so hi-res textures get enough of them (few layers = needles)
     float shiftPx = length(dTot) * tile.tilePx.x;
-    int maxSteps = fromNormal ? POM_NORMAL_MAX_STEPS : POM_MAX_STEPS;
+    int maxSteps = fromNormal ? POM_NORMAL_MAX_STEPS : (fromEnc ? POM_ENC_MAX_STEPS : POM_MAX_STEPS);
     int steps = int(clamp(shiftPx * POM_STEPS_PER_TEXEL + 0.5, float(POM_MIN_STEPS), float(maxSteps)));
     float layer = 1.0 / float(steps);
     float rayD = noise * layer;                    // 0 unless POM_TAA_JITTER
@@ -582,7 +662,7 @@ vec2 pomParallax(
     // normalised depth of the hit (0 = top, 1 = deepest possible)
     float hitDepth = clamp(hiSurf, 0.0, 1.0);
     // normal-only textures: the mean level is at 0.5, only what lies below it is a crevice
-    float occl = fromNormal ? clamp((hitDepth - 0.30) / 0.60, 0.0, 1.0)
+    float occl = (fromNormal || fromEnc) ? clamp((hitDepth - 0.30) / 0.60, 0.0, 1.0)
         : (fromAlbedo ? clamp((hitDepth - 0.50) / 0.50, 0.0, 1.0) : hitDepth);
     cavity = mix(1.0, 1.0 - POM_AO * smoothstep(0.0, 1.0, occl), fade);
 #if POM_DEBUG_HEIGHT
@@ -605,7 +685,7 @@ vec2 pomParallax(
                 float lL = length(dL);
                 if (lL > POM_MAX_SHIFT) dL *= POM_MAX_SHIFT / lL;
                 vec2 pHit = localF + dTot * hiD;
-                int nSh = fromNormal ? POM_SHADOW_STEPS_NORMAL : POM_SHADOW_STEPS;
+                int nSh = fromNormal ? POM_SHADOW_STEPS_NORMAL : (fromEnc ? POM_ENC_SHADOW_STEPS : POM_SHADOW_STEPS);
                 float occ = 0.0;
                 for (int i = 1; i <= POM_SHADOW_STEPS; i++) {
                     if (i > nSh || occ >= 1.0) break;

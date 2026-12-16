@@ -103,3 +103,16 @@ deferred_water.glsl, deferred_mixed_resolution.glsl (only the traceSSR call).
   Colour-encoded edge normals (hasEnc, not grey) still have no usable height: no POM there.
 - Low-res tiles get more depth in blocks (POM_LOWRES_DEPTH_MUL 1.6 at 16px, fading to x1 at POM_LOWRES_PX_FULL 64px),
   so the relief is as visible in texels; hi-res (>= 64px) is unchanged.
+
+## v10
+- Sun (lib/atmosphere.glsl, calcSunMoonGlow): the old tight Mie lobe + faint halo is replaced by a soft white-hot disc
+  (SUN_DISC_*) and three glare lobes: inner glow, mid glare, wide veil (SUN_INNER_*, SUN_MID_*, SUN_WIDE_*). The glare
+  colour is a SATURATED warm sun colour (atmosphere transmittance x SUN_GLARE_TINT): the per channel Hable tonemap
+  desaturates everything, so a "sun coloured" value that is not strongly orange ended up grey. Low sun (sunset)
+  makes the glare stronger and wider (SUN_GLARE_LOW_BOOST / _SPREAD), like the reference photo. Haze over terrain
+  gets the broad lobes only. Moon unchanged.
+- POM for colour-encoded edge normals (16x / 32x pixel-art packs, kPBRHasEncNormalTexture): before, `return uv` = no
+  parallax, only the normal map. Now the height is rebuilt from the edge steps of the texels (pomHeightFromEnc,
+  POM_ENC_*), tile-wrapped with texelFetch. A tile whose middle texel is grey with alpha 1 is a plain heightmap and
+  uses the normal heightmap path. POM_ENC_HEIGHT 0 = use the brightness of the colour texture instead.
+  If relief looks inverted: POM_ENC_INVERT 1. Check the height with POM_DEBUG_HEIGHT 1.

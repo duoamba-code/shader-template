@@ -73,9 +73,19 @@ deferred_water.glsl, deferred_mixed_resolution.glsl (only the traceSSR call).
   * when waves come: perturb `waterNormal` in water_prepass.glsl; WATER_ROUGHNESS can then follow the wave slope variance.
 - Volumetric rays underwater (VOL_UW_*): same shadow-map march, denser medium, blue-green, phase evaluated for the sun
   direction bent by refraction (Snell), brighter towards the surface.
-- POM, same look, fewer taps:
-  * Illinois refine, 3 steps instead of 6 bisections
-  * POM_MIN_STEPS 10 -> 6 (a 16px tile with max shift 5 texels was paying 10 layers)
+- POM: only optimisations that give the SAME result remain (v9 first tried fewer layers / Illinois refine / adaptive
+  shadow steps; those changed the look and were reverted):
   * height / slope lookups use ONE folded affine uv map (pomTileUvN) instead of tile uv -> * nScale + nBias per tap
-  * self shadow: step count follows the texels the light ray travels (cap = POM_SHADOW_STEPS[_NORMAL]) + early out
-  * whole march skipped when fade < POM_FADE_CUTOFF
+  * self shadow loop stops once fully occluded (occ >= 1)
+
+## v9b
+- POM back to the original search (POM_MIN_STEPS 10, 6 binary refine steps, full shadow steps).
+- Night sky: the blue atmosphere night and its procedural stars are replaced by calcNightSky() (atmosphere.glsl,
+  NIGHT_SKY_*): near black neutral-violet, faint horizon glow, a bit more towards the moon.
+- Moonlight (lighting.glsl): MOON_LIGHT_COLOR ~0.4 cool white (was ~0.1 saturated blue) -> real direct light and readable
+  shadow-map shadows at night. NIGHT_AMBIENT_COLOR is quieter and nearly neutral. The warm penumbra band is gated on
+  "light is warm" instead of "light is bright", so it does not appear in moonlight.
+- Lightmap: block light is ADAPTIVE (common.glsl, adaptBlockLight), not forced by time of day. The lift depends on how
+  dark the pixel is (sky ambient x skyLightmap^2) and on how weak the block light is (soft knee), so: daylight outdoors
+  = unchanged, night outdoors / caves / deep shade = weak torch light is lifted (ADAPT_BLOCK_BOOST), the area right
+  next to a torch is not blown out. The engine ambient floor still drops at night (NIGHT_AMBIENT_FLOOR_KEEP).

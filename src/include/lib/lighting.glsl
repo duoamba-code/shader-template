@@ -17,6 +17,12 @@
 // elevation, and always add up to 1, so there is no frame where the light drops out while the
 // engine switches between sun and moon. `norain` comes from SunColor.r, which is a colour and
 // not a 0..1 weather factor, so it is clamped.
+// Night: a clear, cool-white moonlight (direct light + shadow map) and a quiet, nearly neutral ambient.
+// Before, the moon was ~0.1 and saturated blue: no readable shadows, everything one blue wash.
+// Direct moon light ~0.4 against an ambient of ~0.06 gives shadows that read like the day ones.
+#define MOON_LIGHT_COLOR vec3(0.34, 0.40, 0.52)
+#define NIGHT_AMBIENT_COLOR vec3(0.056, 0.063, 0.086)
+
 void calcBaseLighting(
     vec3 sunDir,
     vec3 moonDir,
@@ -28,15 +34,15 @@ void calcBaseLighting(
 
     float h = sunDir.y;
     float day = smoothstep(0.02, 0.45, h);
-    float night = 1.0 - smoothstep(-0.22, 0.02, h);
+    float night = nightFromSunHeight(h);
     float dusk = clamp01(1.0 - day - night);
 
     vec3 sunC = vec3(1.00, 0.90, 0.68) * SUN_INTENSITY * day
         + vec3(1.00, 0.50, 0.22) * (SUN_INTENSITY * 0.6) * dusk
-        + vec3(0.075, 0.105, 0.20) * night;
+        + MOON_LIGHT_COLOR * night;
     vec3 ambC = vec3(0.26, 0.29, 0.34) * day
         + vec3(0.28, 0.21, 0.23) * dusk
-        + vec3(0.040, 0.065, 0.160) * night;
+        + NIGHT_AMBIENT_COLOR * night;
 
     sunC *= 1.0 - 0.8 * wet;
     ambC = mix(ambC, vec3(dot(ambC, vec3(0.2125, 0.7154, 0.0721))), 0.7 * wet);

@@ -58,6 +58,18 @@
 // while moving, the dimension detection (FogSkyBlend.g) is the flicker source.
 #define DEBUG_DIMENSION_TINT 0
 
+// ---- Night -----------------------------------------------------------------------------------
+#define ADAPT_BLOCK_BOOST 1.8         // max lift of WEAK block light (torches, lava...) where it is dark (see adaptBlockLight)
+#define ADAPT_DARK_LOW 0.02           // sky light (luminance) at and below which a pixel counts as fully dark
+#define ADAPT_DARK_HIGH 0.18          // sky light at and above which the pixel is lit by the sky: no lift
+#define ADAPT_KNEE 0.8                // block light level above which nothing is lifted (near the torch stays as it is)
+#define NIGHT_AMBIENT_FLOOR_KEEP 0.25 // share of the engine ambient floor kept at night (low = darker caves / interiors, clearer lightmap)
+
+// 0 = day / dusk, 1 = night. From the signed sun height (the same curve calcBaseLighting uses).
+float nightFromSunHeight(float h) {
+    return 1.0 - smoothstep(-0.22, 0.02, h);
+}
+
 float clamp01(float x) { return clamp(x, 0.0, 1.0); }
 vec3 clamp01(vec3 x) { return clamp(x, vec3(0.0), vec3(1.0)); }
 
@@ -81,6 +93,24 @@ float linearstep(float edge0, float edge1, float x) {
 
 float luminance(vec3 color) {
     return dot(color, LUMA_REC709);
+}
+
+// Night amount from the colour of the sky ambient (calcBaseLighting makes it dark at night): usable by
+// any shader that only has the scatter colour and no sun direction.
+float nightFromScatter(vec3 scatterColor) {
+    return 1.0 - smoothstep(0.05, 0.20, luminance(scatterColor));
+}
+
+// Adaptive block light (like the eye getting used to the dark): the lift depends on how dark THIS pixel is,
+// not on the time of day. Daylight outdoors: no change. Night outdoors, caves, shade deep indoors: weak block
+// light is lifted so the lightmap stays readable, while strong light right next to the torch is left alone
+// (soft knee), so nothing blows out. scatterColor = sky ambient colour, skyLightmap = 0..1.
+vec3 adaptBlockLight(vec3 blockAmbient, vec3 scatterColor, float skyLightmap) {
+    float skyLum = luminance(scatterColor) * skyLightmap * skyLightmap;       // light the sky gives this pixel
+    float dark = 1.0 - smoothstep(ADAPT_DARK_LOW, ADAPT_DARK_HIGH, skyLum);
+    float level = max(blockAmbient.r, max(blockAmbient.g, blockAmbient.b));
+    float knee = 1.0 - smoothstep(0.0, ADAPT_KNEE, level);                     // weak light lifts more
+    return blockAmbient * (1.0 + (ADAPT_BLOCK_BOOST - 1.0) * dark * knee);
 }
 
 float colorAvg(vec3 color) {

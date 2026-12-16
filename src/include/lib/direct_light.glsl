@@ -57,7 +57,7 @@ float calcDirectionalShadow(vec3 worldPos, vec3 normal, vec3 lightDir, float sky
 }
 
 // Kirin's warm band where the light is neither fully lit nor fully in shadow (penumbra edges).
-// Only while the sun is the light: absorbColor is dim at night.
+// Only while the sun is the light (the moon is cool, see calcPenumbraBand).
 #define PENUMBRA_BAND_COLOR vec3(0.12, 0.055, 0.02)
 
 vec3 calcPenumbraBand(float sunF, float shadow, vec3 absorbColor) {
@@ -65,7 +65,8 @@ vec3 calcPenumbraBand(float sunF, float shadow, vec3 absorbColor) {
     // fully lit face with a mid Lambert value, which added a constant warm fill to all lit surfaces.
     // Now it only exists where the shadow is really partial (the penumbra edge).
     float band = 4.0 * shadow * (1.0 - shadow);
-    float sunUp = smoothstep(0.12, 0.30, luminance(absorbColor));
+    // warm light only: the sun (white-yellow) and the dusk sun (orange) have red > blue, the moon does not
+    float sunUp = smoothstep(0.05, 0.40, absorbColor.r - absorbColor.b);
     // FIX: no band where there is no direct light at all (faces turned away from the light),
     // otherwise it acts as a second, un-shadowed ambient term.
     float hasLight = smoothstep(0.0, 0.15, sunF);

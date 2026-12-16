@@ -188,7 +188,9 @@ void main() {
     vec4 rawBLightCol = vec4(data16.g >> 8, data16.g & 0xFFu,
         data16.b >> 8, data16.b & 0xFFu) / 255.0;
 
-    vec3 blockAmbient = rawBLightCol.rgb * rawBLightCol.a * BLOCK_AMBIENT_MULTIPLIER;
+    vec3 blockAmbient = adaptBlockLight(
+        rawBLightCol.rgb * rawBLightCol.a * BLOCK_AMBIENT_MULTIPLIER,
+        v_scatterColor, skyLightmap);   // adaptive: lifts weak block light only where it is dark
 
     vec4 data = texture(s_ColorMetalnessSubsurface, v_texcoord0);
     float metalness = unpackMetalness(data.a);

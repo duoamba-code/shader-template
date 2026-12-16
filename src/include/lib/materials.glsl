@@ -10,14 +10,13 @@
 #define POM_ENABLED 1
 #endif
 #define POM_DEPTH 0.14          // depth of the surface in blocks (1.0 = a full block)
-#define POM_MIN_STEPS 6         // ray-march layers when looking straight at the face (was 10: low-res tiles always paid 10)
+#define POM_MIN_STEPS 10        // ray-march layers when looking straight at the face
 #define POM_MAX_STEPS 40        // ray-march layers at grazing angles
 #define POM_STEPS_PER_TEXEL 0.7 // layers per texel of parallax shift (more shift in texels = more layers)
 #define POM_HIRES_BLUR 0.5      // blur of the height lookups on 64x+ textures (mip bias per doubling above 32px)
-#define POM_REFINE_STEPS 3      // Illinois (regula falsi) steps after the linear search: as exact as 6 binary steps, half the taps
+#define POM_REFINE_STEPS 6      // binary search steps after the linear search (exact hit, no banding)
 #define POM_FADE_START 16.0     // blocks: full effect up to here
 #define POM_FADE_END 30.0       // blocks: off beyond here
-#define POM_FADE_CUTOFF 0.03    // below this fade the shift is < 0.5% of a tile: skip the whole march
 #define POM_MAX_SHIFT 0.34      // max parallax shift in tiles; the depth is scaled down at grazing angles
 #define POM_MIN_VN 0.10         // no parallax below this cos(view, normal)
 #define POM_AO 0.60             // ambient occlusion from the depth of the hit (0 = off)
@@ -32,7 +31,6 @@
 #define POM_SHADOW 1
 #define POM_SHADOW_STEPS 8         // steps towards the light (heightmap textures)
 #define POM_SHADOW_STEPS_NORMAL 5  // same for normal-only textures (every step costs DIRS*SAMPLES taps)
-#define POM_SHADOW_PER_TEXEL 0.8   // shadow steps per texel the light ray travels (short rays use fewer steps, up to the caps above)
 #define POM_SHADOW_SOFT 7.0        // penumbra: higher = harder edge, lower = softer
 #define POM_SHADOW_STRENGTH 1.0    // 0 = off .. 1 = shadowed texels get no direct light
 #define POM_SHADOW_NORMAL_TILT 1.4 // how far the normal of a shadowed texel is turned away from the light
@@ -417,7 +415,7 @@ vec2 pomParallax(
 
     float dist = length(worldPos);
     float fade = 1.0 - smoothstep(POM_FADE_START, POM_FADE_END, dist);
-    if (fade < POM_FADE_CUTOFF) return uv;
+    if (fade <= 0.0) return uv;
 
     vec3 V = -worldPos / max(dist, 1e-4);
 
@@ -509,24 +507,16 @@ vec2 pomParallax(
         surf = pomDepthAt(matTexture, tile, localF + dTot * rayD);
     }
 
-    // --- refine between the last point above and the first point below the surface ---
-    // Illinois (regula falsi with a halved stale end): f(d) = d - surface(d) is < 0 above and >= 0 below the
-    // surface. The secant lands on the hit within a few taps; 3 steps are as exact as 6 bisections.
+    // --- binary search between the last point above and the first point below the surface ---
     float hiD = rayD;
     float hiSurf = surf;
     if (rayD >= surf) {
         float loD = prevD;
-        float fLo = prevD - prevSurf;
-        float fHi = rayD - surf;
-        if (loD < hiD - 1e-5 && fLo < 0.0) {
-            for (int j = 0; j < POM_REFINE_STEPS; j++) {
-                float d = loD - fLo * (hiD - loD) / max(fHi - fLo, 1e-6);
-                d = clamp(d, loD, hiD);
-                float sd = pomDepthAt(matTexture, tile, localF + dTot * d);
-                float f = d - sd;
-                if (f >= 0.0) { hiD = d; hiSurf = sd; fHi = f; fLo *= 0.5; }
-                else { loD = d; fLo = f; fHi *= 0.5; }
-            }
+        for (int j = 0; j < POM_REFINE_STEPS; j++) {
+            float mid = 0.5 * (loD + hiD);
+            float s = pomDepthAt(matTexture, tile, localF + dTot * mid);
+            if (mid >= s) { hiD = mid; hiSurf = s; }
+            else loD = mid;
         }
     } else {
         hiD = 1.0;                                 // ray never went below the surface
@@ -556,11 +546,9 @@ vec2 pomParallax(
                 float hHit = hiD * depthScale;                         // blocks below the top plane
                 vec2 dL = vec2(L[axA], L[axB]) / max(ln, 0.15) * hHit; // tile shift until the ray leaves the top
                 float lL = length(dL);
-                if (lL > POM_MAX_SHIFT) { dL *= POM_MAX_SHIFT / lL; lL = POM_MAX_SHIFT; }
+                if (lL > POM_MAX_SHIFT) dL *= POM_MAX_SHIFT / lL;
                 vec2 pHit = localF + dTot * hiD;
-                // the light ray only travels lL * tilePx texels: a short ray does not need the full step count
-                int shCap = fromNormal ? POM_SHADOW_STEPS_NORMAL : POM_SHADOW_STEPS;
-                int nSh = int(clamp(lL * tile.tilePx.x * POM_SHADOW_PER_TEXEL + 1.5, 2.0, float(shCap)));
+                int nSh = fromNormal ? POM_SHADOW_STEPS_NORMAL : POM_SHADOW_STEPS;
                 float occ = 0.0;
                 for (int i = 1; i <= POM_SHADOW_STEPS; i++) {
                     if (i > nSh || occ >= 1.0) break;

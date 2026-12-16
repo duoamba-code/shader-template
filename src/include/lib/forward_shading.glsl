@@ -27,8 +27,9 @@ vec3 applyForwardShading(
     vec3 absorbColor,
     vec2 lightmap
 ) {
-    vec3 blockAmbient = clamp(swLightColor(lightColor, lightmap.r), 0.0, 1.0)
-        * BLOCK_AMBIENT_MULTIPLIER;
+    vec3 blockAmbient = adaptBlockLight(
+        clamp(swLightColor(lightColor, lightmap.r), 0.0, 1.0) * BLOCK_AMBIENT_MULTIPLIER,
+        scatterColor, lightmap.g);   // adaptive: lifts weak block light only where it is dark
 
     float metalness = clamp01(mers.r);
     float roughness = clamp01(mers.b);

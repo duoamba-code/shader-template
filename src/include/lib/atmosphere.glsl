@@ -133,6 +133,28 @@ vec3 atmNoNaN(vec3 v) {
     return (v.x == v.x && v.y == v.y && v.z == v.z) ? v : vec3(0.0);
 }
 
+// ---------------------------------------------------------------------------------------------
+// Own night sky (replaces the blue night of the original atmosphere, incl. its procedural stars;
+// the stars come from the engine's star pass). A very dark, neutral-violet gradient: near black
+// overhead, a faint soft glow at the horizon (light pollution / airglow). The moon glow comes
+// from calcSunMoonGlow().
+// ---------------------------------------------------------------------------------------------
+#define NIGHT_SKY_ZENITH  vec3(0.0050, 0.0050, 0.0080)
+#define NIGHT_SKY_HORIZON vec3(0.0300, 0.0290, 0.0380)
+#define NIGHT_SKY_HORIZON_POWER 2.2   // higher = the glow hugs the horizon
+
+vec3 calcNightSky(vec3 dir) {
+    float up = clamp(dir.y, 0.0, 1.0);
+    float h = pow(1.0 - up, NIGHT_SKY_HORIZON_POWER);
+    vec3 c = mix(NIGHT_SKY_ZENITH, NIGHT_SKY_HORIZON, h);
+    // a little more of the glow on the side where the moon is
+    float towardMoon = clamp(dot(dir, -gLig), 0.0, 1.0);
+    c *= 1.0 + 0.6 * towardMoon * towardMoon * h;
+    // rain: a lighter, greyer sky
+    c = mix(c, vec3(dot(c, atmLum)) * 1.6, 0.6 * gWet);
+    return c;
+}
+
 // Linear sky radiance for a world space view direction.
 vec3 calcSkyColor(vec3 dir) {
     dir = normalize(dir);
@@ -155,6 +177,9 @@ vec3 calcSkyColor(vec3 dir) {
     lin *= mix(vec3(1.0), vec3(1.22, 1.03, 0.78), towardSun * 0.45 * (1.0 - gUw) * (1.0 - gWet));
     // the raw atmosphere is very saturated blue: pull it back by day (was a +15% boost)
     lin = max(mix(vec3(dot(lin, atmLum)), lin, mix(1.0, SKY_SATURATION, day)), vec3(0.0));
+
+    // Night: the blue atmosphere result is thrown away and replaced by our own sky.
+    lin = mix(lin, calcNightSky(dir), nightFromSunHeight(gLig.y));
 
     return lin * SKY_INTENSITY;
 }

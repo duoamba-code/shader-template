@@ -18,7 +18,9 @@ vec3 calcSkyAmbientOverworld(vec3 scatterColor, float skyLightmap, vec3 normal) 
     float up = normal.y * 0.5 + 0.5;
     float hemi = mix(1.0 - HEMI_AMBIENT_STRENGTH, 1.0, up);
     vec3 skyAmbient = scatterColor * skyLightmap * skyLightmap * SKY_AMBIENT_MULTIPLIER;
-    return max(skyAmbient, vec3(AmbientLightParams.a * ENGINE_AMBIENT_FLOOR)) * hemi;
+    // engine floor: kept by day, mostly removed at night so covered places are really darker than open ones
+    float floorKeep = mix(1.0, NIGHT_AMBIENT_FLOOR_KEEP, nightFromScatter(scatterColor));
+    return max(skyAmbient, vec3(AmbientLightParams.a * ENGINE_AMBIENT_FLOOR * floorKeep)) * hemi;
 }
 
 vec3 calcAmbientLightOverworld(

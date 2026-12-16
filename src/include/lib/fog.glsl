@@ -13,8 +13,10 @@
 // in, so terrain melts into the sky instead of into one flat fog colour.
 
 // Extinction per block.
-#define AERIAL_FOG_DENSITY 0.0012
+#define AERIAL_FOG_DENSITY 0.004
 #define AERIAL_FOG_DENSITY_RAIN 0.0065
+#define AERIAL_DEPTH 0.6             // air depth given to phaseSunZenith: higher = stronger / bluer haze
+#define AERIAL_EDGE_START 0.75       // fraction of the render distance where terrain starts melting into the sky
 #define AERIAL_FOG_START 24.0        // blocks without haze in clear weather
 
 bool isUnderwaterFog() {
@@ -64,9 +66,19 @@ vec3 calcAerialColor(vec3 viewDir) {
     }
     vec3 d = viewDir;
     d.y = max(d.y, 0.0);
-    // Mie halo of the sun / moon scatters in the haze too (wide lobe only, no disc)
-    vec3 dn = d / max(length(d), EPS_4);
-    return calcSkyColor(d) + calcSunMoonGlow(dn, 0.0);
+    return calcSkyColor(d);
+}
+
+// Aerial perspective on a surface at distance dist, seen in direction viewDir.
+vec3 applyAerial(vec3 color, vec3 viewDir, float dist) {
+    if (isUnderwaterFog()) {
+        return mix(color, calcFogColor(), calcVanillaFogFactor(dist));
+    }
+    vec3 w = atmAerialWeight(viewDir, AERIAL_DEPTH, calcFogAmount(dist, viewDir));
+    color = mix(color, vec3(SKY_INTENSITY), toLinear(w));
+    // hide the render distance border
+    float edge = smoothstep(AERIAL_EDGE_START, 1.0, dist / max(FogAndDistanceControl.z, 1.0));
+    return edge > 0.0 ? mix(color, calcAerialColor(viewDir), edge) : color;
 }
 
 // Sky for pixels with no geometry.
@@ -74,8 +86,7 @@ vec3 calcSkyOrFogColor(vec3 viewDir) {
     if (isUnderwaterFog()) {
         return calcFogColor();
     }
-    // atmosphere + the round, bright Mie sun / moon (there is no sun / moon texture any more)
-    return calcSkyColor(viewDir) + calcSunMoonGlow(viewDir, 1.0);
+    return calcSkyColor(viewDir);   // the sun / moon glow is part of the atmosphere
 }
 
 // worldPos is camera relative.
@@ -83,7 +94,7 @@ vec3 applyAerialFog(vec3 color, vec3 worldPos) {
     float dist = length(worldPos);
     vec3 viewDir = worldPos / max(dist, EPS_4);
     initAtmosphere();
-    return mix(color, calcAerialColor(viewDir), calcFogAmount(dist, viewDir));
+    return applyAerial(color, viewDir, dist);
 }
 
 #endif

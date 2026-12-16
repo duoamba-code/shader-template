@@ -341,7 +341,12 @@ float pomBilinearGather(sampler2D tex, vec2 uv, int ch) {
     vec2 sz = vec2(textureSize(tex, 0));
     vec2 p = uv * sz - 0.5;
     vec2 f = fract(p);
-    vec4 g = textureGather(tex, (floor(p) + 1.0) / sz, ch);   // x = (i0,j1) y = (i1,j1) z = (i1,j0) w = (i0,j0)
+    vec2 c = (floor(p) + 1.0) / sz;
+    // the gather component must be a compile-time constant, so branch on ch
+    vec4 g;   // x = (i0,j1) y = (i1,j1) z = (i1,j0) w = (i0,j0)
+    if (ch == 0)      g = textureGather(tex, c, 0);
+    else if (ch == 1) g = textureGather(tex, c, 1);
+    else              g = textureGather(tex, c, 2);
     return mix(mix(g.w, g.z, f.x), mix(g.x, g.y, f.x), f.y);
 }
 

@@ -282,9 +282,7 @@ void main() {
     initAtmosphere();
 
     vec3 outColor;
-    float fogAmount = 1.0;
     if (depth < 1.0) {
-        fogAmount = calcFogAmount(dist, viewDir);
         outColor = texture(s_DiffuseLighting, v_texcoord0).rgb;
 
         // mirror reflections on smooth surfaces
@@ -311,13 +309,13 @@ void main() {
             float skyVisible = isOverworld(FogSkyBlend.g) ? smoothstep(0.5, 1.0, skyLight) : 0.0;
             vec3 skyRefl = skyVisible > 0.0 ? calcAerialColor(R) : vec3(0.0);
             vec3 miss = mix(outColor, skyRefl, skyVisible);
-            vec3 hitColor = mix(textureLod(s_DiffuseLighting, hitUv, 0.0).rgb, calcAerialColor(R), calcFogAmount(hitDist, R));
+            vec3 hitColor = applyAerial(textureLod(s_DiffuseLighting, hitUv, 0.0).rgb, R, hitDist);
             vec3 reflection = mix(miss, hitColor, confidence);
 
             outColor = mix(outColor, reflection, clamp(fresnel * smoothness, 0.0, 1.0));
         }
 
-        outColor = mix(outColor, calcAerialColor(viewDir), fogAmount);
+        outColor = applyAerial(outColor, viewDir, dist);
     } else {
         outColor = calcSkyOrFogColor(viewDir);
     }

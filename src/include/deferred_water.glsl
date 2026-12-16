@@ -158,7 +158,7 @@ void main() {
             worldPos + normal * (0.02 + dist * 0.002), R, hitUv, hitDist);
         if (confidence > 0.0) {
             vec3 hitColor = shadeHit(hitUv, reflection);
-            hitColor = mix(hitColor, calcAerialColor(R), calcFogAmount(hitDist, R));
+            hitColor = applyAerial(hitColor, R, hitDist);
             reflection = mix(reflection, hitColor, confidence);
         }
 

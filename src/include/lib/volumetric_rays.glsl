@@ -3,6 +3,7 @@
 
 #include "common.glsl"
 #include "shadow.glsl"
+#include "atmosphere.glsl"
 
 // Volumetric light shafts: a short ray march from the camera to every pixel through the AIR, asking
 // the real cascaded shadow map at every step whether the sun reaches that point. Trees, roofs, cave
@@ -24,7 +25,13 @@
 #define VOL_MAX_DIST 48.0        // blocks: how far the haze is marched (sky pixels march this far)
 #define VOL_DENSITY 0.012        // haze density per block
 #define VOL_HEIGHT_FALLOFF 0.035 // haze thins out above the camera (1/block); 0 = uniform
-#define VOL_G 0.60               // forward scattering: higher = shafts only when looking towards the sun
+// Mie lobes taken from phaseSunZenith. The defaults are as wide as the previous shafts (HG g = 0.6).
+#define VOL_G 0.60               // main lobe: higher = narrower, only towards the sun
+#define VOL_WIDE_WEIGHT 0.75     // weight of the main lobe
+#define VOL_AMBIENT_G 0.05       // almost isotropic lobe
+#define VOL_AMBIENT_WEIGHT 0.30  // higher = shafts visible further from the sun
+#define VOL_CORE_G 0.93          // tight lobe around the sun
+#define VOL_CORE_WEIGHT 0.0      // 0.25 = as in phaseSunZenith (very bright, narrow centre)
 #define VOL_STRENGTH 0.06        // overall brightness of the shafts
 #define VOL_TEMPORAL 1           // 1 = per frame jitter (needs TAA to be smooth)
 
@@ -92,6 +99,14 @@ float volJitter(vec2 fragCoord, vec4 subPixelOffset) {
     return fract(52.9829189 * fract(dot(p2, vec2(0.06711056, 0.00583715))));
 }
 
+float volMiePhase(float c) {
+    float wet = gWet * 0.5;
+    float c2 = c * c;
+    return VOL_WIDE_WEIGHT * atmPhaseMie(VOL_G - wet, c, c2)
+        + VOL_AMBIENT_WEIGHT * atmPhaseMie(VOL_AMBIENT_G - wet, c, c2)
+        + VOL_CORE_WEIGHT * atmPhaseMie(VOL_CORE_G - wet, c, c2);
+}
+
 // rayDir   : normalised direction camera -> pixel (world axes)
 // rayLen   : distance to the surface (sky: pass VOL_MAX_DIST)
 // lightDir : normalised direction TOWARDS the light (the light the shadow map belongs to)
@@ -109,7 +124,7 @@ vec3 calcVolumetricRays(
     rayLen = min(rayLen, VOL_MAX_DIST);
     if (amount <= 0.0 || rayLen < 0.5) return vec3(0.0);
 
-    float phase = volPhase(dot(rayDir, lightDir), VOL_G);
+    float phase = volMiePhase(dot(rayDir, lightDir));
 
     float jitter = volJitter(fragCoord, subPixelOffset);
 

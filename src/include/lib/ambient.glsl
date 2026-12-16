@@ -18,7 +18,7 @@ vec3 calcSkyAmbientOverworld(vec3 scatterColor, float skyLightmap, vec3 normal) 
     float up = normal.y * 0.5 + 0.5;
     float hemi = mix(1.0 - HEMI_AMBIENT_STRENGTH, 1.0, up);
     vec3 skyAmbient = scatterColor * skyLightmap * skyLightmap * SKY_AMBIENT_MULTIPLIER;
-    return max(skyAmbient, vec3(AmbientLightParams.a)) * hemi;
+    return max(skyAmbient, vec3(AmbientLightParams.a * ENGINE_AMBIENT_FLOOR)) * hemi;
 }
 
 vec3 calcAmbientLightOverworld(

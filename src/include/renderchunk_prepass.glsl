@@ -105,6 +105,7 @@ void main() {
 
 #if GEOMETRY_PREPASS_PASS || GEOMETRY_PREPASS_ALPHA_TEST_PASS
 
+uniform vec4 SubPixelOffset;
 SAMPLER2D(s_SeasonsTexture);
 
 #include "lib/common.glsl"
@@ -133,17 +134,39 @@ void main() {
 
     vec3 normal = fNormal;
     vec4 mers = vec4(0.0, 0.0, 1.0, 0.0);
-    texturePBRMaterials(
+
+    // Parallax occlusion mapping: moves the uv along the view ray (wrapped inside the tile).
+    // The original uv derivatives are kept for texture filtering.
+    vec2 uv = v_texcoord0;
+    vec2 gradX = dFdx(v_texcoord0);
+    vec2 gradY = dFdy(v_texcoord0);
+    float pomCavity = 1.0;
+#if POM_ENABLED
+    uv = pomParallax(
         s_MatTexture,
         v_pbrTextureId,
         v_texcoord0,
+        v_worldPos,
+        fNormal,
+        pomNoise(gl_FragCoord.xy, SubPixelOffset),
+        pomCavity
+    );
+#endif
+
+    texturePBRMaterialsGrad(
+        s_MatTexture,
+        v_pbrTextureId,
+        uv,
+        gradX,
+        gradY,
         v_tangent,
         v_bitangent,
         normal,
         mers
     );
 
-    vec4 albedo = texture(s_MatTexture, v_texcoord0);
+    vec4 albedo = textureGrad(s_MatTexture, uv, gradX, gradY);
+    albedo.rgb *= pomCavity;
 
 #if GEOMETRY_PREPASS_ALPHA_TEST_PASS
     if (albedo.a < 0.5) discard;

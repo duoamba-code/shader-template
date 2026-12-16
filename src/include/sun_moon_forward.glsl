@@ -55,7 +55,8 @@ layout(location = 0) in vec2 v_texcoord0;
 out vec4 fragColor;
 
 void main() {
-    vec3 outColor = toLinear(texture(s_SunMoonTexture, v_texcoord0).rgb) * SunMoonColor.rgb;
+    vec3 outColor = toLinear(texture(s_SunMoonTexture, v_texcoord0).rgb) * SunMoonColor.rgb
+        * SUNMOON_DISC_INTENSITY;
 
     outColor = preExposeLighting(outColor,
         texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);

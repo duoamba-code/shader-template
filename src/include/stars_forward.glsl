@@ -55,7 +55,7 @@ out vec4 fragColor;
 
 void main() {
     vec4 outColor = v_color0 * StarsColor;
-    outColor.rgb = toLinear(outColor.rgb);
+    outColor.rgb = toLinear(outColor.rgb) * STARS_INTENSITY;
 
     outColor.rgb = preExposeLighting(outColor.rgb,
         texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);

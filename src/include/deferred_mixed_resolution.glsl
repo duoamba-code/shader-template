@@ -290,7 +290,7 @@ void main() {
             s_SceneDepth,
             viewDir,
             normalize(SunDir.xyz),
-            absorbColor,
+            absorbColor / SUN_INTENSITY,
             sunAmount * (1.0 - 0.7 * gWet),
             depth < 1.0 ? 0.0 : 1.0
         );

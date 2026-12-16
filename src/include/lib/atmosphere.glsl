@@ -141,7 +141,19 @@ vec3 calcSkyColor(vec3 dir) {
     }
     vec3 col = atmSkyColor(dir, gLig, 3.0);
     col = atmAces(max(atmNoNaN(col), vec3(0.0)));
-    return toLinear(col);
+    vec3 lin = toLinear(col);
+
+    // Grade: a pure Rayleigh sky is cyan/blue everywhere. Pull the zenith slightly towards neutral
+    // and tint the haze near the horizon (and towards the sun) yellow, like a real daylight sky.
+    float day = smoothstep(0.0, 0.35, gLightCycle.y) * (1.0 - gUw) * (1.0 - 0.6 * gWet);
+    float horizon = pow(1.0 - clamp(dir.y, 0.0, 1.0), 3.0);
+    float towardSun = pow(clamp(dot(dir, gLig), 0.0, 1.0), 4.0);
+    float l = dot(lin, atmLum);
+    vec3 warm = vec3(1.00, 0.86, 0.62) * l * 1.15;
+    lin = mix(lin, vec3(l), 0.12 * day);
+    lin = mix(lin, warm, clamp(horizon * 0.5 + towardSun * 0.25, 0.0, 0.6) * day);
+
+    return lin * SKY_INTENSITY;
 }
 
 #endif

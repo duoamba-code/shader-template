@@ -73,7 +73,7 @@ void main() {
     float depth = sampleDepth(s_SceneDepth, v_texcoord0);
     vec3 worldPos = projToWorld(vec3(v_projPos, depth), u_invViewProj);
 
-    vec3 outColor = WATER_TINT * luminance(v_absorbColor + v_scatterColor);
+    vec3 outColor = WATER_TINT * luminance(v_absorbColor * 0.2 + v_scatterColor);
     outColor = applyAerialFog(outColor, worldPos);
 
     outColor = preExposeLighting(outColor,

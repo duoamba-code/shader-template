@@ -3,13 +3,15 @@
 
 #include "common.glsl"
 
-// Direct light colours ported from Kirin v18 (kSkyLight).
+// Direct light (sun / dusk sun / moon) and sky ambient, in LINEAR light, scene-referred.
 //
-// absorbColor  : colour/intensity of the direct light (sun, dusk sun or moon)
+// absorbColor  : colour/intensity of the direct light
 // scatterColor : colour/intensity of the sky ambient light
 //
-// Kirin works on gamma encoded values, this template works in linear light, so every colour is
-// converted with toLinear() before use.
+// Balance: the sun is ~10x the sky ambient (SUN_INTENSITY vs ~0.3), so a lit face is clearly
+// brighter than a face in shadow. The sun is warm (yellow-white), the ambient only mildly blue, so
+// shadows do not turn cyan and grass does not turn blue-green. Brightness of the final picture is
+// handled by the auto exposure in color_post_processing.glsl.
 //
 // Stability (night flicker): day / dusk / night are all derived from ONE signal, the signed sun
 // elevation, and always add up to 1, so there is no frame where the light drops out while the
@@ -29,18 +31,18 @@ void calcBaseLighting(
     float night = 1.0 - smoothstep(-0.22, 0.02, h);
     float dusk = clamp01(1.0 - day - night);
 
-    vec3 sunC = vec3(0.66, 0.60, 0.49) * day
-        + vec3(0.78, 0.43, 0.22) * dusk
-        + vec3(0.12, 0.17, 0.28) * night;
-    vec3 ambC = vec3(0.52, 0.61, 0.77) * day
-        + vec3(0.54, 0.46, 0.60) * dusk
-        + vec3(0.34, 0.42, 0.64) * night;
+    vec3 sunC = vec3(1.00, 0.90, 0.68) * SUN_INTENSITY * day
+        + vec3(1.00, 0.50, 0.22) * (SUN_INTENSITY * 0.6) * dusk
+        + vec3(0.075, 0.105, 0.20) * night;
+    vec3 ambC = vec3(0.26, 0.29, 0.34) * day
+        + vec3(0.28, 0.21, 0.23) * dusk
+        + vec3(0.040, 0.065, 0.160) * night;
 
     sunC *= 1.0 - 0.8 * wet;
     ambC = mix(ambC, vec3(dot(ambC, vec3(0.2125, 0.7154, 0.0721))), 0.7 * wet);
 
-    absorbColor = toLinear(sunC);
-    scatterColor = toLinear(ambC);
+    absorbColor = sunC;
+    scatterColor = ambC;
 }
 
 float diffuseLambert(vec3 n, vec3 l) {

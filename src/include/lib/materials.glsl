@@ -5,6 +5,19 @@
 #define NORMAL_STRENGTH 1.25
 #endif
 
+// ---- Parallax occlusion mapping (terrain prepass, textures that have a heightmap) ----------
+#ifndef POM_ENABLED
+#define POM_ENABLED 1
+#endif
+#define POM_DEPTH 0.10          // depth of the surface in blocks (1.0 = a full block)
+#define POM_STEPS 12            // ray-march layers (cost). TAA hides the rest, see POM_TAA_JITTER
+#define POM_FADE_START 14.0     // blocks: full effect up to here
+#define POM_FADE_END 28.0       // blocks: off beyond here
+#define POM_MAX_SHIFT 0.5       // max parallax shift in tiles (limits grazing angle stretching)
+#define POM_CAVITY 0.35         // darkening of deep texels (adds to the sense of depth)
+#define POM_TAA_JITTER 1        // 1 = per pixel, per frame start offset; the engine TAA averages it
+#define POM_HEIGHT_INVERT 0     // 1 if your heightmaps are black = high
+
 const int kInvalidPBRTexture       = 0xFFFF;
 const int kPBRHasMaterialTexture   = 1;
 const int kPBRHasSubsurfaceChannel = 2;
@@ -130,10 +143,14 @@ struct PBRTextureData {
 
 BUFFER_RO(s_PBRData, PBRTextureData, s_PBRData1);
 
-void texturePBRMaterials(
+// gradX / gradY: screen space derivatives of the ORIGINAL uv. They keep the mip level stable when
+// `uv` was moved by parallax mapping (a wrapped uv would otherwise pick a wrong mip at tile edges).
+void texturePBRMaterialsGrad(
     sampler2D matTexture,
     int pbrTextureId,
     vec2 uv,
+    vec2 gradX,
+    vec2 gradY,
     vec3 tangent,
     vec3 bitangent,
     inout vec3 normal,
@@ -152,7 +169,8 @@ void texturePBRMaterials(
         pbrTextureData.colourToMaterialUvBias1);
 
     if ((pbrTextureData.flags & kPBRHasMaterialTexture) == kPBRHasMaterialTexture) {
-        vec4 mersTex = texture(matTexture, uv * materialUVScale + materialUVBias);
+        vec4 mersTex = textureGrad(matTexture, uv * materialUVScale + materialUVBias,
+            gradX * materialUVScale, gradY * materialUVScale);
         mers.rgb = mersTex.rgb;
         if ((pbrTextureData.flags & kPBRHasSubsurfaceChannel) == kPBRHasSubsurfaceChannel)
             mers.a = mersTex.a;
@@ -178,7 +196,8 @@ void texturePBRMaterials(
     vec3 tNormal = vec3(0.0, 0.0, 1.0);
 
     if (hasNormalTex) {
-        tNormal = texture(matTexture, normalUV).rgb * 2.0 - 1.0;
+        tNormal = textureGrad(matTexture, normalUV, gradX * normalUVScale,
+            gradY * normalUVScale).rgb * 2.0 - 1.0;
     } else if (hasHeightmapTex) {
         tNormal = calcNormalFromHeightmap(matTexture, normalUV);
         tNormal.xy *= mipFade;
@@ -197,6 +216,161 @@ void texturePBRMaterials(
         mat3 tbn = mat3(normalize(tangent), normalize(bitangent), normal);
         normal = tbn * tNormal;
     }
+}
+
+void texturePBRMaterials(
+    sampler2D matTexture,
+    int pbrTextureId,
+    vec2 uv,
+    vec3 tangent,
+    vec3 bitangent,
+    inout vec3 normal,
+    inout vec4 mers
+) {
+    texturePBRMaterialsGrad(matTexture, pbrTextureId, uv, dFdx(uv), dFdy(uv),
+        tangent, bitangent, normal, mers);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Parallax occlusion mapping
+//
+// Ray-marches the heightmap (white = top of the surface, black = POM_DEPTH blocks deep) along the
+// view ray and returns the colour-atlas uv where the ray hits. Use that uv for the albedo, MER and
+// normal lookups. Must run in uniform control flow (uses derivatives).
+//
+//  * Tileable: the atlas tile of the face is found from the derivatives (one face = one block =
+//    one tile, resolution detected per fragment), the ray is marched in tile local coordinates and
+//    wrapped with fract(), so it never leaves into a neighbouring atlas tile. This assumes the
+//    atlas tiles sit on a grid of their own size.
+//  * Cotangent frame from the uv derivatives: no dependence on the engine's tangent conventions.
+//  * TAA: the ray start is offset by interleaved gradient noise that changes every frame
+//    (seeded from the TAA sub pixel jitter), so POM_STEPS can stay low; the engine's TAA averages
+//    the layer banding away.
+//  * Textures that only have an RGB normal map (no heightmap) are left untouched.
+//
+// geoNormal : any normal of the face (orientation does not matter)
+// cavity    : out, 1 = nothing, < 1 darkens deep texels
+// ---------------------------------------------------------------------------------------------
+float pomNoise(vec2 fragCoord, vec4 subPixelOffset) {
+    float frame = 0.0;
+#if POM_TAA_JITTER
+    frame = fract(subPixelOffset.x * 4096.0 + subPixelOffset.y * 2731.0) * 64.0;
+#endif
+    vec2 p = fragCoord + frame * 5.588238;
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+float pomHeightAt(sampler2D tex, vec2 colourUv, vec2 nScale, vec2 nBias) {
+    float h = textureLod(tex, colourUv * nScale + nBias, 0.0).r;
+#if POM_HEIGHT_INVERT
+    h = 1.0 - h;
+#endif
+    return h;
+}
+
+vec2 pomParallax(
+    sampler2D matTexture,
+    int pbrTextureId,
+    vec2 uv,
+    vec3 worldPos,
+    vec3 geoNormal,
+    float noise,
+    out float cavity
+) {
+    cavity = 1.0;
+    if (pbrTextureId == kInvalidPBRTexture) return uv;
+
+    PBRTextureData d = s_PBRData1._data[pbrTextureId];
+    bool hasHeight = (d.flags & kPBRHasHeightMapTexture) == kPBRHasHeightMapTexture;
+    bool hasEnc = (d.flags & kPBRHasEncNormalTexture) == kPBRHasEncNormalTexture;
+    if (!hasHeight && !hasEnc) return uv;
+
+    float dist = length(worldPos);
+    float fade = 1.0 - smoothstep(POM_FADE_START, POM_FADE_END, dist);
+    if (fade <= 0.0) return uv;
+
+    vec3 V = -worldPos / max(dist, 1e-4);
+    vec3 N = normalize(geoNormal);
+    if (dot(N, V) < 0.0) N = -N;
+    float vn = dot(N, V);
+    if (vn < 0.04) return uv;
+
+    vec2 nScale = vec2(d.colourToNormalUvScale0, d.colourToNormalUvScale1);
+    vec2 nBias = vec2(d.colourToNormalUvBias0, d.colourToNormalUvBias1);
+
+    // an encoded normal texture is only a heightmap where it is grey
+    if (!hasHeight) {
+        vec4 t = textureLod(matTexture, uv * nScale + nBias, 0.0);
+        if (!(t.r == t.g && t.g == t.b)) return uv;
+    }
+
+    // --- surface frame from derivatives ---
+    vec3 dpx = dFdx(worldPos);
+    vec3 dpy = dFdy(worldPos);
+    vec2 dux = dFdx(uv);
+    vec2 duy = dFdy(uv);
+
+    vec3 dp2perp = cross(dpy, N);
+    vec3 dp1perp = cross(N, dpx);
+    vec3 T = dp2perp * dux.x + dp1perp * duy.x;   // direction of +u
+    vec3 B = dp2perp * dux.y + dp1perp * duy.y;   // direction of +v
+    float tl = length(T);
+    float bl = length(B);
+    if (!(tl > 1e-12) || !(bl > 1e-12)) return uv;
+    T /= tl;
+    B /= bl;
+
+    // uv per block (one block = one tile) and the atlas tile of this fragment
+    float uvPerBlock = sqrt((dot(dux, dux) + dot(duy, duy))
+        / max(dot(dpx, dpx) + dot(dpy, dpy), 1e-12));
+    vec2 atlasSize = vec2(textureSize(matTexture, 0));
+    vec2 tilePx = exp2(floor(log2(max(vec2(uvPerBlock) * atlasSize, vec2(1.0))) + 0.5));
+    vec2 uvPx = uv * atlasSize;
+    vec2 originPx = floor((uvPx + 1e-3) / tilePx) * tilePx;
+    vec2 local0 = (uvPx - originPx) / tilePx;
+
+    // --- ray: total shift (tile units) between the top and the bottom of the surface ---
+    vec3 Vp = V - N * vn;
+    vec3 shiftWorld = -Vp / vn * (POM_DEPTH * fade);       // blocks
+    vec2 dTot = vec2(dot(shiftWorld, T), dot(shiftWorld, B)) * uvPerBlock * atlasSize / tilePx;
+    float len = length(dTot);
+    if (len > POM_MAX_SHIFT) dTot *= POM_MAX_SHIFT / len;
+
+    vec2 tileUv = tilePx / atlasSize;
+    vec2 originUv = originPx / atlasSize;
+    vec2 halfTexel = 0.5 / tilePx;
+
+    // --- linear search (layers) + interpolation ---
+    float layer = 1.0 / float(POM_STEPS);
+    float depthRay = noise * layer;
+    vec2 cur = local0 + dTot * depthRay;
+    vec2 wrapped = originUv + clamp(fract(cur), halfTexel, 1.0 - halfTexel) * tileUv;
+    float surf = 1.0 - pomHeightAt(matTexture, wrapped, nScale, nBias);
+    vec2 prev = cur;
+    float prevSurf = surf;
+    float prevDepth = depthRay;
+
+    for (int i = 0; i < POM_STEPS; i++) {
+        if (depthRay >= surf) break;
+        prev = cur;
+        prevSurf = surf;
+        prevDepth = depthRay;
+        depthRay += layer;
+        cur = local0 + dTot * depthRay;
+        wrapped = originUv + clamp(fract(cur), halfTexel, 1.0 - halfTexel) * tileUv;
+        surf = 1.0 - pomHeightAt(matTexture, wrapped, nScale, nBias);
+    }
+
+    float after = surf - depthRay;
+    float before = prevSurf - prevDepth;
+    float den = after - before;
+    float w = abs(den) > 1e-5 ? clamp(after / den, 0.0, 1.0) : 0.0;
+    vec2 hit = mix(cur, prev, w);
+    float hitDepth = mix(surf, prevSurf, w);
+
+    cavity = mix(1.0, mix(1.0 - POM_CAVITY, 1.0, 1.0 - clamp(hitDepth, 0.0, 1.0)), fade);
+
+    return originUv + clamp(fract(hit), halfTexel, 1.0 - halfTexel) * tileUv;
 }
 
 #endif

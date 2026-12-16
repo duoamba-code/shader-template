@@ -23,15 +23,23 @@ SAMPLER2D(s_RasterizedColor);
 
 #include "lib/common.glsl"
 
-// Values below TONEMAP_KNEE are left untouched (no added contrast).
-// Only highlights above it are rolled off smoothly towards 1.0.
-#define TONEMAP_KNEE 0.7
+// Uncharted 2 filmic curve (Hable). Soft toe (shadows keep depth instead of looking lifted),
+// long gentle shoulder (highlights roll off warm instead of clipping), per channel so bright
+// colours desaturate naturally.
+vec3 hableCurve(vec3 x) {
+    const float A = 0.15;
+    const float B = 0.50;
+    const float C = 0.10;
+    const float D = 0.20;
+    const float E = 0.02;
+    const float F = 0.30;
+    return ((x * (A * x + C * B) + D * E) / (x * (A * x + B) + D * F)) - E / F;
+}
 
-vec3 softShoulder(vec3 x) {
-    float range = 1.0 - TONEMAP_KNEE;
-    vec3 over = max(x - TONEMAP_KNEE, vec3(0.0));
-    vec3 rolled = TONEMAP_KNEE + range * (1.0 - exp(-over / range));
-    return mix(x, rolled, step(vec3(TONEMAP_KNEE), x));
+vec3 tonemapNatural(vec3 color) {
+    const vec3 whitePoint = vec3(11.2);
+    vec3 mapped = hableCurve(color * TONEMAP_EXPOSURE_BIAS) / hableCurve(whitePoint);
+    return saturation(mapped, TONEMAP_SATURATION);
 }
 
 in vec2 v_texcoord0;
@@ -39,9 +47,17 @@ out vec4 fragColor;
 
 void main() {
     vec3 color = texture(s_ColorTexture, v_texcoord0).rgb;
-    color = unExposeLighting(color, texture(s_PreExposureLuminance, vec2(0.5)).r);
+    float avgLum = texture(s_PreExposureLuminance, vec2(0.5)).r;
+    color = unExposeLighting(color, avgLum);   // back to scene-referred light
 
-    color = softShoulder(max(color, vec3(0.0)));
+#if AUTO_EXPOSURE
+    // Eye adaptation: avgLum is the engine's (temporally smoothed) average scene luminance.
+    float ev = clamp(EXPOSURE_TARGET / max(avgLum, EPS_4), EXPOSURE_MIN, EXPOSURE_MAX);
+    color *= pow(ev, EXPOSURE_ADAPT);
+#endif
+
+    color *= WARM_WHITE_BALANCE;
+    color = tonemapNatural(max(color, vec3(0.0)));
     color = fromLinear(color);
 
     vec4 overlay = texture(s_RasterizedColor, v_texcoord0);

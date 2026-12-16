@@ -30,6 +30,28 @@
 #define SHADOW_LAMBERT_STRENGTH 0.55 // sky ambient inside shadow is multiplied by Lambert (0 = off)
 #define HEMI_AMBIENT_STRENGTH 0.45   // normal-based sky ambient (replaces vanilla face shading)
 
+// ---- Light balance / exposure / look ------------------------------------
+// Scene-referred (HDR) light levels. The sun is ~10x stronger than the sky ambient, so shadows are
+// genuinely darker than lit areas and the auto exposure decides how bright the picture ends up.
+#define SUN_INTENSITY 3.0            // peak sun illuminance (linear, ambient is ~0.3)
+#define ENGINE_AMBIENT_FLOOR 0.15    // share of AmbientLightParams.a kept as minimum ambient
+#define SKY_INTENSITY 1.7            // sky / aerial fog radiance (compensates the tonemap)
+#define SUNMOON_DISC_INTENSITY 3.0   // sun and moon textures
+#define STARS_INTENSITY 2.0
+
+// Auto exposure (eye adaptation) from the engine's average luminance of the previous frame:
+// bright sunlit view -> exposure goes down, view into shadow / dark -> exposure goes up.
+#define AUTO_EXPOSURE 1
+#define EXPOSURE_TARGET 0.35         // luminance that is left unchanged (higher = darker image)
+#define EXPOSURE_ADAPT 0.55          // 0 = off, 1 = full normalisation
+#define EXPOSURE_MIN 0.6
+#define EXPOSURE_MAX 3.0
+
+// Tonemap: Uncharted-2 (Hable) filmic curve, warm white balance.
+#define TONEMAP_EXPOSURE_BIAS 2.0    // image brightness
+#define TONEMAP_SATURATION 1.06
+#define WARM_WHITE_BALANCE vec3(1.05, 1.0, 0.90)
+
 // Debug: 1 = tint the ambient pass by detected dimension branch
 // (overworld = none, nether = red, end = magenta). If the screen flashes red/magenta at night
 // while moving, the dimension detection (FogSkyBlend.g) is the flicker source.

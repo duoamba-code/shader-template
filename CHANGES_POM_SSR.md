@@ -89,3 +89,17 @@ deferred_water.glsl, deferred_mixed_resolution.glsl (only the traceSSR call).
   dark the pixel is (sky ambient x skyLightmap^2) and on how weak the block light is (soft knee), so: daylight outdoors
   = unchanged, night outdoors / caves / deep shade = weak torch light is lifted (ADAPT_BLOCK_BOOST), the area right
   next to a torch is not blown out. The engine ambient floor still drops at night (NIGHT_AMBIENT_FLOOR_KEEP).
+
+## v9d
+- Water glint: stretch 8 -> 4, the lobe also widens with the stretch (width ~ stretch^0.4: soft streak, not a thin line),
+  WATER_SUN_RADIUS 0.08, WATER_GLINT_KEEP 0.6, and the stretch only applies where the view is grazing (looking steeply
+  down the glint stays round, no streak running to your feet).
+- Adaptive POM (materials.glsl): the height source is chosen per texture:
+  1. heightmap flag, or a GREY texel in the normal slot (tolerant test, POM_GREY_TOLERANCE; the old exact r==g==b failed
+     with 1-2/255 rounding). The same grey test now also fixes normal mapping of grey "normal" textures.
+  2. RGB normal map -> height rebuilt from slopes (unchanged).
+  3. no PBR data at all (plain 16x packs, pbrTextureId invalid) -> height from the brightness of the colour texture
+     (POM_ALBEDO_FALLBACK, _GAIN, _DEPTH). Set POM_ALBEDO_FALLBACK 0 to turn it off.
+  Colour-encoded edge normals (hasEnc, not grey) still have no usable height: no POM there.
+- Low-res tiles get more depth in blocks (POM_LOWRES_DEPTH_MUL 1.6 at 16px, fading to x1 at POM_LOWRES_PX_FULL 64px),
+  so the relief is as visible in texels; hi-res (>= 64px) is unchanged.

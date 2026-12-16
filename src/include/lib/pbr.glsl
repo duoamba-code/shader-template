@@ -90,9 +90,12 @@ vec3 specularGGXStretched(
     float tDotH = dot(t, h);
     float bDotH = dot(b, h);
 
+    // The lobe gets longer AND a bit wider with the stretch (width ~ stretch^0.4): a long streak with a soft
+    // body, not a thin hard-edged line.
     float a = roughness * roughness;
-    float aAcross = clamp(a + sourceRadius * 0.5, 0.002, 1.0);
-    float aAlong = clamp(aAcross * stretch, 0.002, 1.0);
+    float aBase = a + sourceRadius * 0.5;
+    float aAcross = clamp(aBase * pow(stretch, 0.4), 0.002, 1.0);
+    float aAlong = clamp(aBase * stretch, 0.002, 1.0);
 
     float q = (tDotH * tDotH) / (aAlong * aAlong) + (bDotH * bDotH) / (aAcross * aAcross) + nDotH * nDotH;
     float D = 1.0 / (PI * aAlong * aAcross * q * q + EPS_6);

@@ -24,6 +24,20 @@
 #define POM_TAA_JITTER 0        // 1 = per pixel noise on the ray start (not needed with the refine steps)
 #define POM_HEIGHT_INVERT 0     // 1 if your heightmaps are black = high
 
+// ---- Adaptive POM: it looks at the texture and picks the source of the height by itself ----------
+//   1. heightmap (grey)  : a heightmap flag, OR a grey texture in the normal slot (tolerant grey test)
+//   2. RGB normal map    : the height is rebuilt from the slopes (POM_NORMAL_*)
+//   3. nothing at all    : height from the brightness of the colour texture (POM_ALBEDO_FALLBACK), so plain 16x packs
+//                          without any PBR data still get relief (dark mortar / cracks = deep, bright = raised)
+#define POM_ALBEDO_FALLBACK 1
+#define POM_ALBEDO_GAIN 8.0         // brightness difference -> depth contrast
+#define POM_ALBEDO_DEPTH 0.8        // depth multiplier of the brightness height (x POM_DEPTH)
+#define POM_GREY_TOLERANCE 0.012    // max channel difference (~3/255) that still counts as a grey texel
+// Low resolution tiles need more depth (in blocks) to show the same relief in texels: 16px -> x1.6,
+// 64px and above -> x1 (hi-res look unchanged).
+#define POM_LOWRES_DEPTH_MUL 1.6
+#define POM_LOWRES_PX_FULL 64.0
+
 // ---- RGB normal map without a heightmap (pebbles, cobble, rounded stones...) ----------------
 // The height is rebuilt by INTEGRATING the slopes of the normal map along several rays (not by
 // looking for dents), so a pebble becomes a real rounded dome: round top, steep flanks, deep gaps.
@@ -55,6 +69,12 @@ const int kPBRHasSubsurfaceChannel = 2;
 const int kPBRHasNormalTexture     = 4;
 const int kPBRHasHeightMapTexture  = 8;
 const int kPBRHasEncNormalTexture  = 16;
+
+// Grey test with a tolerance: compression / sRGB rounding leaves a heightmap 1-2/255 off grey, and the old exact
+// r == g == b test then treated it as a normal map (no POM, garbage normals).
+bool pomIsGrey(vec3 c) {
+    return max(abs(c.r - c.g), abs(c.g - c.b)) < POM_GREY_TOLERANCE;
+}
 
 vec2 octWrap(vec2 v) {
     return (1.0 - abs(v.yx)) * ((2.0 * step(0.0, v)) - 1.0);
@@ -227,14 +247,20 @@ void texturePBRMaterialsGrad(
     vec3 tNormal = vec3(0.0, 0.0, 1.0);
 
     if (hasNormalTex) {
-        tNormal = textureGrad(matTexture, normalUV, gradX * normalUVScale,
-            gradY * normalUVScale).rgb * 2.0 - 1.0;
+        vec3 nTex = textureGrad(matTexture, normalUV, gradX * normalUVScale,
+            gradY * normalUVScale).rgb;
+        if (pomIsGrey(nTex)) {                 // grayscale in the normal slot = heightmap
+            tNormal = calcNormalFromHeightmap(matTexture, normalUV);
+            tNormal.xy *= mipFade;
+        } else {
+            tNormal = nTex * 2.0 - 1.0;
+        }
     } else if (hasHeightmapTex) {
         tNormal = calcNormalFromHeightmap(matTexture, normalUV);
         tNormal.xy *= mipFade;
     } else if (hasEncNormalTex) {
         vec4 normalTex = textureLod(matTexture, normalUV, 0.0);
-        if (normalTex.r == normalTex.g && normalTex.g == normalTex.b)
+        if (pomIsGrey(normalTex.rgb))
             tNormal = calcNormalFromHeightmap(matTexture, normalUV);
         else
             tNormal = calcNormalFromEncTexture(matTexture, normalTex, normalUV);
@@ -309,7 +335,9 @@ struct PomTile {
     vec2 nBias;
     vec2 nOrigin;    // origin * nScale + nBias        (tile-local -> height / normal texture uv in ONE affine map)
     mat2 nJ;         // diag(nScale) * J
-    bool fromNormal;
+    bool fromNormal;   // height rebuilt from an RGB normal map (expensive: DIRS * SAMPLES taps)
+    bool fromAlbedo;   // height from the brightness of the colour texture
+    float lumMean;     // mean brightness of the tile (the "surface level" of the albedo height)
 };
 
 vec2 pomTileUv(PomTile t, vec2 local) {
@@ -359,6 +387,11 @@ float pomHeightFromNormals(sampler2D tex, PomTile t, vec2 local) {
 
 // Depth 0 (top) .. 1 (deepest) at a tile local position.
 float pomDepthAt(sampler2D tex, PomTile t, vec2 local) {
+    if (t.fromAlbedo) {
+        vec3 c = textureLod(tex, pomTileUvN(t, local), t.hLod).rgb;
+        float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        return 1.0 / (1.0 + exp(clamp((l - t.lumMean) * POM_ALBEDO_GAIN, -12.0, 12.0)));
+    }
     if (!t.fromNormal) {
         float h = textureLod(tex, pomTileUvN(t, local), t.hLod).r;
 #if POM_HEIGHT_INVERT
@@ -398,20 +431,24 @@ vec2 pomParallax(
     vec3 dbx = dFdx(blockPos);
     vec3 dby = dFdy(blockPos);
 
-    if (pbrTextureId == kInvalidPBRTexture) return uv;
     // stairs, slabs sides, walls, bars...: the face covers only part of a block and its uv does not
     // follow the block grid, so the tile frame is wrong -> no parallax (it showed up as blue lines)
     if (partialFace > 0.001) return uv;
 
-    PBRTextureData d = s_PBRData1._data[pbrTextureId];
-    bool hasHeight = (d.flags & kPBRHasHeightMapTexture) == kPBRHasHeightMapTexture;
-    bool hasEnc = (d.flags & kPBRHasEncNormalTexture) == kPBRHasEncNormalTexture;
-    bool hasNormal = (d.flags & kPBRHasNormalTexture) == kPBRHasNormalTexture;
-    if (!hasHeight && !hasEnc && !hasNormal) return uv;
-    bool fromNormal = hasNormal && !hasHeight;
-#if !POM_NORMAL_ONLY
-    if (fromNormal) return uv;
-#endif
+    // what PBR data does this block have (none at all is fine: the colour texture is the fallback)
+    bool hasHeight = false;
+    bool hasEnc = false;
+    bool hasNormal = false;
+    vec2 nScale = vec2(1.0);
+    vec2 nBias = vec2(0.0);
+    if (pbrTextureId != kInvalidPBRTexture) {
+        PBRTextureData d = s_PBRData1._data[pbrTextureId];
+        hasHeight = (d.flags & kPBRHasHeightMapTexture) == kPBRHasHeightMapTexture;
+        hasEnc = (d.flags & kPBRHasEncNormalTexture) == kPBRHasEncNormalTexture;
+        hasNormal = (d.flags & kPBRHasNormalTexture) == kPBRHasNormalTexture;
+        nScale = vec2(d.colourToNormalUvScale0, d.colourToNormalUvScale1);
+        nBias = vec2(d.colourToNormalUvBias0, d.colourToNormalUvBias1);
+    }
 
     float dist = length(worldPos);
     float fade = 1.0 - smoothstep(POM_FADE_START, POM_FADE_END, dist);
@@ -429,14 +466,26 @@ vec2 pomParallax(
     float vn = abs(V[axN]);
     if (vn < POM_MIN_VN) return uv;
 
-    vec2 nScale = vec2(d.colourToNormalUvScale0, d.colourToNormalUvScale1);
-    vec2 nBias = vec2(d.colourToNormalUvBias0, d.colourToNormalUvBias1);
-
-    // an encoded normal texture is only a heightmap where it is grey
-    if (!hasHeight && !fromNormal) {
-        vec4 t = textureLod(matTexture, uv * nScale + nBias, 0.0);
-        if (!(t.r == t.g && t.g == t.b)) return uv;
+    // --- which height source? (adaptive) ---
+    // A texture in the normal slot that is GREY is a heightmap; a coloured one is an RGB normal map. A flat
+    // RGB normal texel is (0.5, 0.5, 1.0), never grey, so one texel is enough to tell them apart.
+    bool greyTex = false;
+    if (!hasHeight && (hasNormal || hasEnc)) {
+        greyTex = pomIsGrey(textureLod(matTexture, uv * nScale + nBias, 0.0).rgb);
     }
+    bool fromNormal = hasNormal && !hasHeight && !greyTex;
+    bool fromAlbedo = false;
+    if (!hasHeight && !greyTex && !fromNormal) {
+        if (hasEnc) return uv;                 // colour-encoded edge normals carry no usable height
+#if POM_ALBEDO_FALLBACK
+        fromAlbedo = true;                     // no height data: use the brightness of the colour texture
+#else
+        return uv;
+#endif
+    }
+#if !POM_NORMAL_ONLY
+    if (fromNormal) return uv;
+#endif
 
     // --- tile frame: tile-local = fract(block position); J = d(uv) / d(tile-local) ---
     vec2 local0 = vec2(blockPos[axA], blockPos[axB]);
@@ -473,6 +522,11 @@ vec2 pomParallax(
     tile.nOrigin = tile.origin * nScale + nBias;
     tile.nJ = mat2(J[0] * nScale, J[1] * nScale);
     tile.fromNormal = fromNormal;
+    tile.fromAlbedo = fromAlbedo;
+    tile.lumMean = fromAlbedo
+        ? dot(textureLod(matTexture, tile.origin + J * vec2(0.5), log2(max(tile.tilePx.x, 1.0))).rgb,
+            vec3(0.2126, 0.7152, 0.0722))
+        : 0.5;
     // keep bilinear / mip footprints inside the tile
     float lod = max(log2(max(max(length(dux), length(duy)) * max(atlasSize.x, atlasSize.y), 1e-4)), 0.0);
     tile.hLod = clamp(log2(tile.tilePx.x / 32.0), 0.0, 2.0) * POM_HIRES_BLUR;
@@ -484,7 +538,9 @@ vec2 pomParallax(
     // --- ray: total shift (tile units) between the top and the bottom of the surface ---
     // The eye ray moves along -V; in tile-local axes the in-plane part is -V_plane / vn per block.
     vec2 shiftDir = -vec2(V[axA], V[axB]) / vn;
-    float depthScale = POM_DEPTH * fade * (fromNormal ? POM_NORMAL_ONLY_DEPTH : 1.0);
+    float lowRes = mix(POM_LOWRES_DEPTH_MUL, 1.0, smoothstep(16.0, POM_LOWRES_PX_FULL, tile.tilePx.x));
+    float depthScale = POM_DEPTH * fade * lowRes
+        * (fromNormal ? POM_NORMAL_ONLY_DEPTH : 1.0) * (fromAlbedo ? POM_ALBEDO_DEPTH : 1.0);
     vec2 dTot = shiftDir * depthScale;
     float len = length(dTot);
     if (len > POM_MAX_SHIFT) dTot *= POM_MAX_SHIFT / len;   // scale, do not clamp: no smearing
@@ -526,7 +582,8 @@ vec2 pomParallax(
     // normalised depth of the hit (0 = top, 1 = deepest possible)
     float hitDepth = clamp(hiSurf, 0.0, 1.0);
     // normal-only textures: the mean level is at 0.5, only what lies below it is a crevice
-    float occl = fromNormal ? clamp((hitDepth - 0.30) / 0.60, 0.0, 1.0) : hitDepth;
+    float occl = fromNormal ? clamp((hitDepth - 0.30) / 0.60, 0.0, 1.0)
+        : (fromAlbedo ? clamp((hitDepth - 0.50) / 0.50, 0.0, 1.0) : hitDepth);
     cavity = mix(1.0, 1.0 - POM_AO * smoothstep(0.0, 1.0, occl), fade);
 #if POM_DEBUG_HEIGHT
     cavity = 1.0 - hitDepth;

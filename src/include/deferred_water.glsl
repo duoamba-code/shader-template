@@ -74,10 +74,10 @@ uniform vec4 MoonDir;
 
 // ---- water BRDF (flat surface for now; roughness is what the waves will drive later) ----
 #define WATER_ROUGHNESS 0.14          // perceptual roughness of the surface (lobe width of reflection + glint)
-#define WATER_SUN_RADIUS 0.05         // angular radius of the sun / moon for the glint (round disc, not a needle)
-#define WATER_GLINT_STRETCH 8.0       // how much longer than wide the glint becomes when the sun is low
+#define WATER_SUN_RADIUS 0.08         // angular radius of the sun / moon for the glint (round disc, not a needle)
+#define WATER_GLINT_STRETCH 4.0       // how much longer than wide the glint becomes when the sun is low (and the view is grazing)
 #define WATER_GLINT_STRETCH_ELEV 0.65 // sun height (sin of elevation) at and above which the glint is round
-#define WATER_GLINT_KEEP 0.85         // 0 = longer glint gets dimmer, 1 = keeps its peak brightness
+#define WATER_GLINT_KEEP 0.6          // 0 = longer glint gets dimmer, 1 = keeps its peak brightness
 #define WATER_SPEC_MAX 14.0           // cap of the glint (HDR; the bloom takes the rest)
 #define WATER_SPEC_INTENSITY 1.0
 
@@ -175,7 +175,10 @@ void main() {
                 float shadow = calcDirectionalShadow(worldPos, normal, lightDir, skyLight);
                 // low sun -> long glint (not a small one): the stretch grows as the sun goes down
                 float lowSun = pow(1.0 - clamp01(lightDir.y / WATER_GLINT_STRETCH_ELEV), 1.5);
-                float stretch = 1.0 + (WATER_GLINT_STRETCH - 1.0) * lowSun;
+                // only where the view is grazing: looking steeply down at the water the glint stays round, so the
+                // streak does not run all the way to your feet
+                float graze = 1.0 - smoothstep(0.2, 0.7, nDotV);
+                float stretch = 1.0 + (WATER_GLINT_STRETCH - 1.0) * lowSun * graze;
                 sunSpec = v_absorbColor * shadow * lightUp * WATER_SPEC_INTENSITY
                     * specularGGXStretched(normal, -viewDir, lightDir, WATER_ROUGHNESS, WATER_F0,
                         stretch, WATER_SUN_RADIUS, WATER_GLINT_KEEP, WATER_SPEC_MAX);

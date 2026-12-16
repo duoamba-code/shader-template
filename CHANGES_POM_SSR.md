@@ -1,0 +1,18 @@
+# POM v2 + SSR v2
+
+Files changed: lib/materials.glsl, renderchunk_prepass.glsl, lib/ssr.glsl,
+deferred_water.glsl, deferred_mixed_resolution.glsl (only the traceSSR call).
+
+## POM
+- Tile frame from geometry (vertex passes chunk-local block position): no atlas-grid guessing,
+  no blue edge lines, tileable by construction (fract wrap inside the block's own tile).
+- Linear search + binary refine (exact hit, no layer banding, noise off by default).
+- Grazing angles: shift is scaled down, not clamped (no smearing).
+- Depth of the hit -> AO (vanillaAO) + light albedo darkening.
+- RGB-normal-only textures: wide low-pass + soft saturation, shallow depth (no needles).
+- Debug: POM_DEBUG_TILE 1 shows fract(block position); the gradient must restart at each block edge.
+
+## SSR
+- Screen-space march (even pixel stride, perspective-correct depth) instead of growing world steps.
+- Point-sampled depth, bias against self intersection, thickness scaled by distance,
+  silhouette rejection, back-face rejection with the G-buffer normal.

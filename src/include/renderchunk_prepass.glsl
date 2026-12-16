@@ -37,6 +37,7 @@ layout(location = 7) out vec2 v_lightmapUV;
 #if SEASONS__OFF
 layout(location = 8) out vec2 v_ditheringAndMaskTinting;
 #endif
+layout(location = 10) out vec3 v_blockPos;   // chunk-local block position (POM tile frame)
 #endif
 #if GEOMETRY_PREPASS_PASS || GEOMETRY_PREPASS_ALPHA_TEST_PASS || DEPTH_ONLY_ALPHA_TEST_PASS
 layout(location = 9) out vec2 v_texcoord0;
@@ -69,6 +70,7 @@ void main() {
     v_lightmapUV = data.lightmapUV;
     v_pbrTextureId = int(a_texcoord4) & 0xFFFF;
     v_worldPos = worldPos;
+    v_blockPos = a_position;
     v_color0 = color;
     v_normal = (u_model[0] * vec4(a_normal.xyz, 0.0)).xyz;
     v_tangent = (u_model[0] * vec4(a_tangent.xyz, 0.0)).xyz;
@@ -120,6 +122,7 @@ layout(location = 5) in vec3 v_worldPos;
 layout(location = 6) in vec3 v_lightColor;
 layout(location = 7) in vec2 v_lightmapUV;
 layout(location = 9) in vec2 v_texcoord0;
+layout(location = 10) in vec3 v_blockPos;
 #if SEASONS__OFF
 layout(location = 8) in vec2 v_ditheringAndMaskTinting;
 #endif
@@ -135,19 +138,22 @@ void main() {
     vec3 normal = fNormal;
     vec4 mers = vec4(0.0, 0.0, 1.0, 0.0);
 
-    // Parallax occlusion mapping: moves the uv along the view ray (wrapped inside the tile).
+    // Parallax occlusion mapping: moves the uv along the view ray inside the block's own tile.
     // The original uv derivatives are kept for texture filtering.
     vec2 uv = v_texcoord0;
     vec2 gradX = dFdx(v_texcoord0);
     vec2 gradY = dFdy(v_texcoord0);
     float pomCavity = 1.0;
-#if POM_ENABLED
+#if POM_ENABLED && !defined(MATERIAL_RENDERCHUNK_PREPASS_BILLBOARD)
     uv = pomParallax(
         s_MatTexture,
         v_pbrTextureId,
         v_texcoord0,
         v_worldPos,
+        v_blockPos,
         fNormal,
+        gradX,
+        gradY,
         pomNoise(gl_FragCoord.xy, SubPixelOffset),
         pomCavity
     );
@@ -166,7 +172,10 @@ void main() {
     );
 
     vec4 albedo = textureGrad(s_MatTexture, uv, gradX, gradY);
-    albedo.rgb *= pomCavity;
+    albedo.rgb *= mix(1.0, pomCavity, POM_ALBEDO_DARKEN);
+#if POM_DEBUG_TILE
+    albedo.rgb = vec3(fract(v_blockPos));   // gradient must restart at every block edge
+#endif
 
 #if GEOMETRY_PREPASS_ALPHA_TEST_PASS
     if (albedo.a < 0.5) discard;
@@ -189,6 +198,8 @@ void main() {
         }
     }
 #endif
+
+    vanillaAO *= pomCavity;   // deep texels also get less ambient light
 
     uvec2 packedLight = packLight(swLightColor(v_lightColor, v_lightmapUV.r));
 

@@ -139,7 +139,7 @@ void main() {
 
         vec2 hitUv;
         float hitDist;
-        float confidence = traceSSR(s_SceneDepth,
+        float confidence = traceSSR(s_SceneDepth, s_Normal,
             worldPos + normal * (0.02 + dist * 0.002), R, hitUv, hitDist);
         if (confidence > 0.0) {
             vec3 hitColor = shadeHit(hitUv, reflection);

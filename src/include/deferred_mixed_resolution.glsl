@@ -297,7 +297,7 @@ void main() {
 
             float hitDist;
             vec2 hitUv;
-            float confidence = traceSSR(s_SceneDepth,
+            float confidence = traceSSR(s_SceneDepth, s_Normal,
                 worldPos + normal * (0.02 + dist * 0.002), R, hitUv, hitDist);
 
             // rays that hit nothing see the sky, if this surface is open to it

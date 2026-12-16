@@ -9,16 +9,23 @@
 #ifndef POM_ENABLED
 #define POM_ENABLED 1
 #endif
-#define POM_DEPTH 0.25          // depth of the surface in blocks (1.0 = a full block)
-#define POM_STEPS 24            // ray-march layers (cost). TAA hides the rest, see POM_TAA_JITTER
-#define POM_FADE_START 24.0     // blocks: full effect up to here
-#define POM_FADE_END 40.0       // blocks: off beyond here
-#define POM_MAX_SHIFT 1.0       // max parallax shift in tiles (limits grazing angle stretching)
-#define POM_CAVITY 0.55         // darkening of deep texels (adds to the sense of depth)
-#define POM_TAA_JITTER 1        // 1 = per pixel, per frame start offset; the engine TAA averages it
-#define POM_NORMAL_DEPTH_SCALE 1.4 // depth derived from RGB normal maps (higher = deeper)
-#define POM_NORMAL_FLIP_Y 0     // 1 if horizontal grooves look raised instead of sunken
+#define POM_DEPTH 0.16          // depth of the surface in blocks (1.0 = a full block)
+#define POM_MIN_STEPS 8         // ray-march layers when looking straight at the face
+#define POM_MAX_STEPS 28        // ray-march layers at grazing angles
+#define POM_REFINE_STEPS 5      // binary search steps after the linear search (exact hit, no banding)
+#define POM_FADE_START 14.0     // blocks: full effect up to here
+#define POM_FADE_END 30.0       // blocks: off beyond here
+#define POM_MAX_SHIFT 0.45      // max parallax shift in tiles; the depth is scaled down at grazing angles
+#define POM_MIN_VN 0.10         // no parallax below this cos(view, normal)
+#define POM_AO 0.60             // ambient occlusion from the depth of the hit (0 = off)
+#define POM_ALBEDO_DARKEN 0.25  // extra albedo darkening in deep texels
+#define POM_TAA_JITTER 0        // 1 = per pixel noise on the ray start (not needed with the refine steps)
+#define POM_NORMAL_ONLY 1       // 1 = also fake depth for textures that only have an RGB normal map
+#define POM_NORMAL_ONLY_DEPTH 0.55 // depth multiplier for those textures (derived height is less reliable)
+#define POM_NORMAL_GAIN 2.2     // slope -> depth gain for RGB normal maps (soft saturation)
+#define POM_NORMAL_FLIP_Y 0     // 1 if grooves of RGB normal maps look raised instead of sunken
 #define POM_HEIGHT_INVERT 0     // 1 if your heightmaps are black = high
+#define POM_DEBUG_TILE 0        // 1 = show fract(block position) as colour, to check the tile frame
 
 const int kInvalidPBRTexture       = 0xFFFF;
 const int kPBRHasMaterialTexture   = 1;
@@ -234,24 +241,30 @@ void texturePBRMaterials(
 }
 
 // ---------------------------------------------------------------------------------------------
-// Parallax occlusion mapping
+// Parallax occlusion mapping (v2)
 //
-// Ray-marches the heightmap (white = top of the surface, black = POM_DEPTH blocks deep) along the
-// view ray and returns the colour-atlas uv where the ray hits. Use that uv for the albedo, MER and
-// normal lookups. Must run in uniform control flow (uses derivatives).
+// Heightmap: white = top of the surface, black = POM_DEPTH blocks deep.
 //
-//  * Tileable: the atlas tile of the face is found from the derivatives (one face = one block =
-//    one tile, resolution detected per fragment), the ray is marched in tile local coordinates and
-//    wrapped with fract(), so it never leaves into a neighbouring atlas tile. This assumes the
-//    atlas tiles sit on a grid of their own size.
-//  * Cotangent frame from the uv derivatives: no dependence on the engine's tangent conventions.
-//  * TAA: the ray start is offset by interleaved gradient noise that changes every frame
-//    (seeded from the TAA sub pixel jitter), so POM_STEPS can stay low; the engine's TAA averages
-//    the layer banding away.
-//  * Textures that only have an RGB normal map (no heightmap) are left untouched.
+// How the tile is found (this is what removed the blue lines at the block edges):
+//  * The vertex shader passes the chunk-local block position (`blockPos`, integer at block corners).
+//    fract(blockPos) on the two in-plane axes is the exact tile-local coordinate of the fragment.
+//  * The uv Jacobian J (uv change per block, from derivatives, snapped to an axis-aligned +-S
+//    matrix) maps tile-local -> atlas uv, so the tile origin is origin = uv - J * local.
+//    Nothing is guessed from a power-of-two grid, so atlas padding / odd packing cannot leak
+//    neighbouring atlas tiles (normal / MER tiles are blue) into the edge pixels.
+//  * Everything is marched in tile-local space and wrapped with fract(): tileable by construction.
+//  * Near the tile edge the wrapped coordinate is kept a few texels inside the tile (more at higher
+//    mip levels) so bilinear + mip filtering never reaches into the next atlas tile.
 //
-// geoNormal : any normal of the face (orientation does not matter)
-// cavity    : out, 1 = nothing, < 1 darkens deep texels
+// How depth / occlusion is handled:
+//  * Linear search along the view ray (more layers at grazing angles) then a binary search, so the
+//    hit is exact; no layer banding, no need for noise.
+//  * The parallax shift is scaled down at grazing angles instead of being clamped, so nothing
+//    smears.
+//  * The depth of the hit gives an ambient occlusion factor (`cavity`) for deep crevices.
+//
+// RGB normal maps without a heightmap: the depth is estimated from the slope field, smoothed with
+// a wide bilinear kernel and soft saturated. Pebbles become gentle dents, not spikes.
 // ---------------------------------------------------------------------------------------------
 float pomNoise(vec2 fragCoord, vec4 subPixelOffset) {
     float frame = 0.0;
@@ -262,48 +275,72 @@ float pomNoise(vec2 fragCoord, vec4 subPixelOffset) {
     return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
 }
 
-float pomHeightAt(sampler2D tex, vec2 colourUv, vec2 nScale, vec2 nBias) {
-    float h = textureLod(tex, colourUv * nScale + nBias, 0.0).r;
-#if POM_HEIGHT_INVERT
-    h = 1.0 - h;
-#endif
-    return h;
+struct PomTile {
+    vec2 origin;     // atlas uv of tile-local (0,0)
+    mat2 J;          // atlas uv per unit of tile-local (columns: local x, local y)
+    vec2 tilePx;     // tile size in texels of the colour atlas
+    float inset;     // tile-local inset that keeps filtering inside the tile
+    vec2 nScale;
+    vec2 nBias;
+    bool fromNormal;
+};
+
+vec2 pomTileUv(PomTile t, vec2 local) {
+    vec2 l = fract(local);
+    l = clamp(l, vec2(t.inset), vec2(1.0 - t.inset));
+    return t.origin + t.J * l;
 }
 
 // Depth 0 (top) .. 1 (deepest) at a tile local position.
-// Heightmap textures read it directly. RGB normal maps have no height, so it is derived from the
-// slopes around the texel: where the neighbouring normals lean towards it, it is a groove.
-float pomDepthAt(sampler2D tex, vec2 local, vec2 originUv, vec2 tilePx, vec2 tileUv,
-    vec2 nScale, vec2 nBias, bool fromNormal) {
-    vec2 halfTexel = 0.5 / tilePx;
-    if (!fromNormal) {
-        vec2 p = originUv + clamp(fract(local), halfTexel, 1.0 - halfTexel) * tileUv;
-        return 1.0 - pomHeightAt(tex, p, nScale, nBias);
+float pomDepthAt(sampler2D tex, PomTile t, vec2 local) {
+    if (!t.fromNormal) {
+        float h = textureLod(tex, pomTileUv(t, local) * t.nScale + t.nBias, 0.0).r;
+#if POM_HEIGHT_INVERT
+        h = 1.0 - h;
+#endif
+        return 1.0 - h;
     }
+    // RGB normal map: the slopes around the texel point towards it when it is a groove.
+    // Wide bilinear taps (1.5 texel) low-pass the result so single pebbles do not become needles.
     float rel = 0.0;
+    vec2 step1 = vec2(1.5) / t.tilePx;
     for (int k = 0; k < 4; k++) {
         vec2 dir = k == 0 ? vec2(1.0, 0.0) : k == 1 ? vec2(-1.0, 0.0)
             : k == 2 ? vec2(0.0, 1.0) : vec2(0.0, -1.0);
-        vec2 q = clamp(fract(local + dir * 1.5 / tilePx), halfTexel, 1.0 - halfTexel);
-        vec3 n = textureLod(tex, (originUv + q * tileUv) * nScale + nBias, 0.0).rgb * 2.0 - 1.0;
+        vec3 n = textureLod(tex, pomTileUv(t, local + dir * step1) * t.nScale + t.nBias, 0.0).rgb
+            * 2.0 - 1.0;
 #if POM_NORMAL_FLIP_Y
         n.y = -n.y;
 #endif
         rel += dot(n.xy / max(n.z, 0.35), dir);
     }
-    return clamp(-rel * POM_NORMAL_DEPTH_SCALE, 0.0, 1.0);
+    return (1.0 - exp(-max(rel, 0.0) * 0.25 * POM_NORMAL_GAIN)) * POM_NORMAL_ONLY_DEPTH;
 }
 
+// geoNormal : geometric normal of the face (chunk space, orientation does not matter)
+// blockPos  : chunk-local position of the fragment (varying from the vertex shader)
+// gradX/Y   : derivatives of the ORIGINAL uv (for the mip level)
+// cavity    : out, 1 = nothing, < 1 = occluded (deep texels)
 vec2 pomParallax(
     sampler2D matTexture,
     int pbrTextureId,
     vec2 uv,
     vec3 worldPos,
+    vec3 blockPos,
     vec3 geoNormal,
+    vec2 gradX,
+    vec2 gradY,
     float noise,
     out float cavity
 ) {
     cavity = 1.0;
+
+    // derivatives first: they must run in uniform control flow
+    vec2 dux = gradX;
+    vec2 duy = gradY;
+    vec3 dbx = dFdx(blockPos);
+    vec3 dby = dFdy(blockPos);
+
     if (pbrTextureId == kInvalidPBRTexture) return uv;
 
     PBRTextureData d = s_PBRData1._data[pbrTextureId];
@@ -312,16 +349,23 @@ vec2 pomParallax(
     bool hasNormal = (d.flags & kPBRHasNormalTexture) == kPBRHasNormalTexture;
     if (!hasHeight && !hasEnc && !hasNormal) return uv;
     bool fromNormal = hasNormal && !hasHeight;
+#if !POM_NORMAL_ONLY
+    if (fromNormal) return uv;
+#endif
 
     float dist = length(worldPos);
     float fade = 1.0 - smoothstep(POM_FADE_START, POM_FADE_END, dist);
     if (fade <= 0.0) return uv;
 
     vec3 V = -worldPos / max(dist, 1e-4);
-    vec3 N = normalize(geoNormal);
-    if (dot(N, V) < 0.0) N = -N;
-    float vn = dot(N, V);
-    if (vn < 0.04) return uv;
+
+    // in-plane axes of the face (block aligned), dominant axis of the normal is the plane normal
+    vec3 an = abs(geoNormal);
+    int axN = (an.x > an.y && an.x > an.z) ? 0 : (an.y > an.z ? 1 : 2);
+    int axA = axN == 0 ? 1 : 0;
+    int axB = axN == 2 ? 1 : 2;
+    float vn = abs(V[axN]);
+    if (vn < POM_MIN_VN) return uv;
 
     vec2 nScale = vec2(d.colourToNormalUvScale0, d.colourToNormalUvScale1);
     vec2 nBias = vec2(d.colourToNormalUvBias0, d.colourToNormalUvBias1);
@@ -332,71 +376,85 @@ vec2 pomParallax(
         if (!(t.r == t.g && t.g == t.b)) return uv;
     }
 
-    // --- surface frame from derivatives ---
-    vec3 dpx = dFdx(worldPos);
-    vec3 dpy = dFdy(worldPos);
-    vec2 dux = dFdx(uv);
-    vec2 duy = dFdy(uv);
+    // --- tile frame: tile-local = fract(block position); J = d(uv) / d(tile-local) ---
+    vec2 local0 = vec2(blockPos[axA], blockPos[axB]);
+    vec2 dQx = vec2(dbx[axA], dbx[axB]);
+    vec2 dQy = vec2(dby[axA], dby[axB]);
+    float det = dQx.x * dQy.y - dQx.y * dQy.x;
+    if (!(abs(det) > 1e-12)) return uv;
+    // inverse of Q = [dQx dQy]
+    mat2 Qinv = mat2(dQy.y, -dQx.y, -dQy.x, dQx.x) / det;
+    mat2 J = mat2(dux, duy) * Qinv;
 
-    vec3 dp2perp = cross(dpy, N);
-    vec3 dp1perp = cross(N, dpx);
-    vec3 T = dp2perp * dux.x + dp1perp * duy.x;   // direction of +u
-    vec3 B = dp2perp * dux.y + dp1perp * duy.y;   // direction of +v
-    float tl = length(T);
-    float bl = length(B);
-    if (!(tl > 1e-12) || !(bl > 1e-12)) return uv;
-    T /= tl;
-    B /= bl;
+    // snap to an axis-aligned +-S matrix (tiles are never skewed): removes derivative noise
+    float S = 0.5 * (length(J[0]) + length(J[1]));
+    if (!(S > 1e-8)) return uv;
+    vec2 c0 = J[0];
+    vec2 c1 = J[1];
+    c0 = abs(c0.x) > abs(c0.y) ? vec2(sign(c0.x) * S, 0.0) : vec2(0.0, sign(c0.y) * S);
+    c1 = abs(c1.x) > abs(c1.y) ? vec2(sign(c1.x) * S, 0.0) : vec2(0.0, sign(c1.y) * S);
+    J = mat2(c0, c1);
 
-    // uv per block (one block = one tile) and the atlas tile of this fragment
-    float uvPerBlock = sqrt((dot(dux, dux) + dot(duy, duy))
-        / max(dot(dpx, dpx) + dot(dpy, dpy), 1e-12));
     vec2 atlasSize = vec2(textureSize(matTexture, 0));
-    vec2 tilePx = exp2(floor(log2(max(vec2(uvPerBlock) * atlasSize, vec2(1.0))) + 0.5));
-    vec2 uvPx = uv * atlasSize;
-    vec2 originPx = floor((uvPx + 1e-3) / tilePx) * tilePx;
-    vec2 local0 = (uvPx - originPx) / tilePx;
+    vec2 localF = local0 - floor(local0);          // 0..1 inside the block face
+    PomTile tile;
+    tile.J = J;
+    tile.origin = uv - J * localF;
+    tile.tilePx = vec2(S) * atlasSize;
+    tile.nScale = nScale;
+    tile.nBias = nBias;
+    tile.fromNormal = fromNormal;
+    // keep bilinear / mip footprints inside the tile
+    float lod = max(log2(max(max(length(dux), length(duy)) * max(atlasSize.x, atlasSize.y), 1e-4)), 0.0);
+    float insetPx = min(0.5 * exp2(lod), 0.25 * tile.tilePx.x);
+    tile.inset = insetPx / tile.tilePx.x;
 
     // --- ray: total shift (tile units) between the top and the bottom of the surface ---
-    vec3 Vp = V - N * vn;
-    vec3 shiftWorld = -Vp / vn * (POM_DEPTH * fade);       // blocks
-    vec2 dTot = vec2(dot(shiftWorld, T), dot(shiftWorld, B)) * uvPerBlock * atlasSize / tilePx;
+    // The eye ray moves along -V; in tile-local axes the in-plane part is -V_plane / vn per block.
+    vec2 shiftDir = -vec2(V[axA], V[axB]) / vn;
+    float depthScale = POM_DEPTH * fade;
+    vec2 dTot = shiftDir * depthScale;
     float len = length(dTot);
-    if (len > POM_MAX_SHIFT) dTot *= POM_MAX_SHIFT / len;
+    if (len > POM_MAX_SHIFT) dTot *= POM_MAX_SHIFT / len;   // scale, do not clamp: no smearing
 
-    vec2 tileUv = tilePx / atlasSize;
-    vec2 originUv = originPx / atlasSize;
-    vec2 halfTexel = 0.5 / tilePx;
-
-    // --- linear search (layers) + interpolation ---
-    float layer = 1.0 / float(POM_STEPS);
-    float depthRay = noise * layer;
-    vec2 cur = local0 + dTot * depthRay;
-    float surf = pomDepthAt(matTexture, cur, originUv, tilePx, tileUv, nScale, nBias, fromNormal);
-    vec2 prev = cur;
+    // --- linear search along the ray ---
+    int steps = int(mix(float(POM_MIN_STEPS), float(POM_MAX_STEPS), 1.0 - vn) + 0.5);
+    float layer = 1.0 / float(steps);
+    float rayD = noise * layer;                    // 0 unless POM_TAA_JITTER
+    float surf = pomDepthAt(matTexture, tile, localF + dTot * rayD);
+    float prevD = rayD;
     float prevSurf = surf;
-    float prevDepth = depthRay;
-
-    for (int i = 0; i < POM_STEPS; i++) {
-        if (depthRay >= surf) break;
-        prev = cur;
+    for (int i = 0; i < POM_MAX_STEPS; i++) {
+        if (i >= steps || rayD >= surf) break;
+        prevD = rayD;
         prevSurf = surf;
-        prevDepth = depthRay;
-        depthRay += layer;
-        cur = local0 + dTot * depthRay;
-        surf = pomDepthAt(matTexture, cur, originUv, tilePx, tileUv, nScale, nBias, fromNormal);
+        rayD += layer;
+        surf = pomDepthAt(matTexture, tile, localF + dTot * rayD);
     }
 
-    float after = surf - depthRay;
-    float before = prevSurf - prevDepth;
-    float den = after - before;
-    float w = abs(den) > 1e-5 ? clamp(after / den, 0.0, 1.0) : 0.0;
-    vec2 hit = mix(cur, prev, w);
-    float hitDepth = mix(surf, prevSurf, w);
+    // --- binary search between the last point above and the first point below the surface ---
+    float hiD = rayD;
+    float hiSurf = surf;
+    if (rayD >= surf) {
+        float loD = prevD;
+        for (int j = 0; j < POM_REFINE_STEPS; j++) {
+            float mid = 0.5 * (loD + hiD);
+            float s = pomDepthAt(matTexture, tile, localF + dTot * mid);
+            if (mid >= s) { hiD = mid; hiSurf = s; }
+            else loD = mid;
+        }
+    } else {
+        hiD = 1.0;                                 // ray never went below the surface
+        hiSurf = surf;
+    }
 
-    cavity = mix(1.0, mix(1.0 - POM_CAVITY, 1.0, 1.0 - clamp(hitDepth, 0.0, 1.0)), fade);
+    // normalised depth of the hit (0 = top, 1 = deepest possible)
+    float hitDepth = clamp(hiSurf, 0.0, 1.0);
+    if (fromNormal) hitDepth /= max(POM_NORMAL_ONLY_DEPTH, 1e-3);
+    float occl = clamp(hitDepth, 0.0, 1.0);
+    cavity = mix(1.0, 1.0 - POM_AO * smoothstep(0.0, 1.0, occl), fade);
 
-    return originUv + clamp(fract(hit), halfTexel, 1.0 - halfTexel) * tileUv;
+    return pomTileUv(tile, localF + dTot * hiD);
 }
 
 #endif

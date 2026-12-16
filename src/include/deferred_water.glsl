@@ -53,10 +53,20 @@ uniform vec4 SunColor;
 
 SAMPLER2D(s_SceneDepth);
 SAMPLER2D(s_PreviousFrameAverageLuminance);
+SAMPLER2D(s_ColorMetalnessSubsurface);
+SAMPLER2D(s_Normal);
+USAMPLER2D(s_EmissiveAmbientLinearRoughness);
+uniform vec4 FogSkyBlend;
+uniform vec4 AmbientLightParams;
+uniform vec4 DirectionalLightSourceWorldSpaceDirection;
+uniform vec4 MoonDir;
 
 #include "lib/common.glsl"
 #include "lib/space_transf.glsl"
 #include "lib/fog.glsl"
+#include "lib/materials.glsl"
+#include "lib/ssr.glsl"
+#include "lib/direct_light.glsl"
 
 // Flat water tint. Replace with your own water shading.
 #define WATER_TINT vec3(0.02, 0.07, 0.14)
@@ -69,17 +79,84 @@ layout(location = 3) in vec2 v_projPos;
 
 out vec4 fragColor;
 
+// This pass has no lit scene colour, so the reflected block is lit again from the G-buffer
+// (albedo, normal, lightmap, sun shadow map), the same data plain36 unpacks. No point lights.
+vec3 shadeHit(vec2 uv, vec3 fallback) {
+    vec4 data = texelFetch(s_ColorMetalnessSubsurface,
+        ivec2(uv * vec2(textureSize(s_ColorMetalnessSubsurface, 0))), 0);
+    if (dot(data.rgb, data.rgb) < 1e-5) return fallback;
+
+    uvec4 data16 = texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(
+        uv * vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0))), 0) & 0xFFFFu;
+    float skyLight = float(data16.a & 0xFFu) / 255.0;
+    vec3 blockLight = vec3(data16.g >> 8, data16.g & 0xFFu, data16.b >> 8) / 255.0
+        * (float(data16.b & 0xFFu) / 255.0);
+    float emissive = float(data16.r & 0xFFu) / 255.0;
+
+    vec3 albedo = toLinear(data.rgb) * (1.0 - unpackMetalness(data.a));
+    vec3 n = octToNdirSnorm(texelFetch(s_Normal,
+        ivec2(uv * vec2(textureSize(s_Normal, 0))), 0).rg);
+    vec3 lightDir = DirectionalLightSourceWorldSpaceDirection.xyz;
+
+    // position of the reflected surface, for the shadow map
+    vec3 ndc = vec3(uv * 2.0 - 1.0, sampleDepth(s_SceneDepth, uv));
+#if !TRANSPILE_TARGET__GLSL
+    ndc.y = -ndc.y;
+#endif
+    vec3 hitPos = projToWorld(ndc, u_invViewProj);
+
+    float NdL = clamp01(dot(n, lightDir));
+    float shadow = NdL > 0.0 ? calcDirectionalShadow(hitPos, n, lightDir, skyLight) : 0.0;
+
+    vec3 sun = v_absorbColor * NdL * shadow;
+    vec3 sky = v_scatterColor * skyLight * skyLight * mix(0.55, 1.0, n.y * 0.5 + 0.5);
+    return albedo * (sun + sky + blockLight + emissive * EMISSIVE_MATERIAL_INTENSITY);
+}
+
 void main() {
     float depth = sampleDepth(s_SceneDepth, v_texcoord0);
     vec3 worldPos = projToWorld(vec3(v_projPos, depth), u_invViewProj);
 
+    float dist = length(worldPos);
+    vec3 viewDir = worldPos / max(dist, EPS_4);
+    initAtmosphere();
+
     vec3 outColor = WATER_TINT * luminance(v_absorbColor * 0.2 + v_scatterColor);
+    float alpha = WATER_ALPHA;
+
+    if (!isUnderwaterFog()) {
+        vec3 normal = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
+        if (dot(normal, viewDir) > 0.0) normal = -normal;
+        vec3 R = reflect(viewDir, normal);
+        float fresnel = 0.02 + 0.98 * pow(1.0 - clamp01(dot(normal, -viewDir)), 5.0);
+
+        // sky for rays that hit nothing, only where the water itself is open to the sky
+        uvec4 water16 = texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(
+            v_texcoord0 * vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0))), 0) & 0xFFFFu;
+        float skyVisible = isOverworld(FogSkyBlend.g)
+            ? smoothstep(0.5, 1.0, float(water16.a & 0xFFu) / 255.0) : 0.0;
+        vec3 reflection = mix(outColor, calcAerialColor(R), skyVisible);
+
+        vec2 hitUv;
+        float hitDist;
+        float confidence = traceSSR(s_SceneDepth,
+            worldPos + normal * (0.02 + dist * 0.002), R, hitUv, hitDist);
+        if (confidence > 0.0) {
+            vec3 hitColor = shadeHit(hitUv, reflection);
+            hitColor = mix(hitColor, calcAerialColor(R), calcFogAmount(hitDist, R));
+            reflection = mix(reflection, hitColor, confidence);
+        }
+
+        outColor = mix(outColor, reflection, fresnel);
+        alpha = mix(WATER_ALPHA, 1.0, fresnel);
+    }
+
     outColor = applyAerialFog(outColor, worldPos);
 
     outColor = preExposeLighting(outColor,
         texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
 
-    fragColor = vec4(outColor, WATER_ALPHA);
+    fragColor = vec4(outColor, alpha);
 }
 #endif
 #endif //SHADER_STAGE__FRAGMENT

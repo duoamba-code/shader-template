@@ -12,10 +12,10 @@
 // Distant geometry is blended towards the colour of the atmosphere in the direction it is seen
 // in, so terrain melts into the sky instead of into one flat fog colour.
 
-// Extinction per block. The game's own fog (render distance edge) is always added on top, so
-// chunks still fade out completely at the end of the render distance.
-#define AERIAL_FOG_DENSITY 0.0022
+// Extinction per block.
+#define AERIAL_FOG_DENSITY 0.0012
 #define AERIAL_FOG_DENSITY_RAIN 0.0065
+#define AERIAL_FOG_START 24.0        // blocks without haze in clear weather
 
 bool isUnderwaterFog() {
     return FogAndDistanceControl.r < EPS_4;
@@ -46,15 +46,15 @@ vec3 applyDistanceFog(vec3 color, float worldDist) {
 
 // 0 = no fog, 1 = fully fogged.
 float calcFogAmount(float worldDist, vec3 viewDir) {
-    float vanilla = calcVanillaFogFactor(worldDist);
+    // the game's distance fog is only kept underwater; elsewhere aerial fog is the only fog
     if (isUnderwaterFog()) {
-        return vanilla;
+        return calcVanillaFogFactor(worldDist);
     }
     // thicker haze along the ground than when looking up through the atmosphere
     float density = mix(AERIAL_FOG_DENSITY, AERIAL_FOG_DENSITY_RAIN, gWet)
         / (1.0 + max(viewDir.y, 0.0) * 3.0);
-    float aerial = 1.0 - exp(-worldDist * density);
-    return 1.0 - (1.0 - aerial) * (1.0 - vanilla);
+    float aerial = 1.0 - exp(-max(worldDist - AERIAL_FOG_START * (1.0 - gWet), 0.0) * density);
+    return aerial;
 }
 
 // Colour of the haze: the sky seen along the (horizon clamped) view direction.

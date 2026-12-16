@@ -9,13 +9,15 @@
 #ifndef POM_ENABLED
 #define POM_ENABLED 1
 #endif
-#define POM_DEPTH 0.10          // depth of the surface in blocks (1.0 = a full block)
-#define POM_STEPS 12            // ray-march layers (cost). TAA hides the rest, see POM_TAA_JITTER
-#define POM_FADE_START 14.0     // blocks: full effect up to here
-#define POM_FADE_END 28.0       // blocks: off beyond here
-#define POM_MAX_SHIFT 0.5       // max parallax shift in tiles (limits grazing angle stretching)
-#define POM_CAVITY 0.35         // darkening of deep texels (adds to the sense of depth)
+#define POM_DEPTH 0.25          // depth of the surface in blocks (1.0 = a full block)
+#define POM_STEPS 24            // ray-march layers (cost). TAA hides the rest, see POM_TAA_JITTER
+#define POM_FADE_START 24.0     // blocks: full effect up to here
+#define POM_FADE_END 40.0       // blocks: off beyond here
+#define POM_MAX_SHIFT 1.0       // max parallax shift in tiles (limits grazing angle stretching)
+#define POM_CAVITY 0.55         // darkening of deep texels (adds to the sense of depth)
 #define POM_TAA_JITTER 1        // 1 = per pixel, per frame start offset; the engine TAA averages it
+#define POM_NORMAL_DEPTH_SCALE 1.4 // depth derived from RGB normal maps (higher = deeper)
+#define POM_NORMAL_FLIP_Y 0     // 1 if horizontal grooves look raised instead of sunken
 #define POM_HEIGHT_INVERT 0     // 1 if your heightmaps are black = high
 
 const int kInvalidPBRTexture       = 0xFFFF;
@@ -268,6 +270,30 @@ float pomHeightAt(sampler2D tex, vec2 colourUv, vec2 nScale, vec2 nBias) {
     return h;
 }
 
+// Depth 0 (top) .. 1 (deepest) at a tile local position.
+// Heightmap textures read it directly. RGB normal maps have no height, so it is derived from the
+// slopes around the texel: where the neighbouring normals lean towards it, it is a groove.
+float pomDepthAt(sampler2D tex, vec2 local, vec2 originUv, vec2 tilePx, vec2 tileUv,
+    vec2 nScale, vec2 nBias, bool fromNormal) {
+    vec2 halfTexel = 0.5 / tilePx;
+    if (!fromNormal) {
+        vec2 p = originUv + clamp(fract(local), halfTexel, 1.0 - halfTexel) * tileUv;
+        return 1.0 - pomHeightAt(tex, p, nScale, nBias);
+    }
+    float rel = 0.0;
+    for (int k = 0; k < 4; k++) {
+        vec2 dir = k == 0 ? vec2(1.0, 0.0) : k == 1 ? vec2(-1.0, 0.0)
+            : k == 2 ? vec2(0.0, 1.0) : vec2(0.0, -1.0);
+        vec2 q = clamp(fract(local + dir * 1.5 / tilePx), halfTexel, 1.0 - halfTexel);
+        vec3 n = textureLod(tex, (originUv + q * tileUv) * nScale + nBias, 0.0).rgb * 2.0 - 1.0;
+#if POM_NORMAL_FLIP_Y
+        n.y = -n.y;
+#endif
+        rel += dot(n.xy / max(n.z, 0.35), dir);
+    }
+    return clamp(-rel * POM_NORMAL_DEPTH_SCALE, 0.0, 1.0);
+}
+
 vec2 pomParallax(
     sampler2D matTexture,
     int pbrTextureId,
@@ -283,7 +309,9 @@ vec2 pomParallax(
     PBRTextureData d = s_PBRData1._data[pbrTextureId];
     bool hasHeight = (d.flags & kPBRHasHeightMapTexture) == kPBRHasHeightMapTexture;
     bool hasEnc = (d.flags & kPBRHasEncNormalTexture) == kPBRHasEncNormalTexture;
-    if (!hasHeight && !hasEnc) return uv;
+    bool hasNormal = (d.flags & kPBRHasNormalTexture) == kPBRHasNormalTexture;
+    if (!hasHeight && !hasEnc && !hasNormal) return uv;
+    bool fromNormal = hasNormal && !hasHeight;
 
     float dist = length(worldPos);
     float fade = 1.0 - smoothstep(POM_FADE_START, POM_FADE_END, dist);
@@ -299,7 +327,7 @@ vec2 pomParallax(
     vec2 nBias = vec2(d.colourToNormalUvBias0, d.colourToNormalUvBias1);
 
     // an encoded normal texture is only a heightmap where it is grey
-    if (!hasHeight) {
+    if (!hasHeight && !fromNormal) {
         vec4 t = textureLod(matTexture, uv * nScale + nBias, 0.0);
         if (!(t.r == t.g && t.g == t.b)) return uv;
     }
@@ -344,8 +372,7 @@ vec2 pomParallax(
     float layer = 1.0 / float(POM_STEPS);
     float depthRay = noise * layer;
     vec2 cur = local0 + dTot * depthRay;
-    vec2 wrapped = originUv + clamp(fract(cur), halfTexel, 1.0 - halfTexel) * tileUv;
-    float surf = 1.0 - pomHeightAt(matTexture, wrapped, nScale, nBias);
+    float surf = pomDepthAt(matTexture, cur, originUv, tilePx, tileUv, nScale, nBias, fromNormal);
     vec2 prev = cur;
     float prevSurf = surf;
     float prevDepth = depthRay;
@@ -357,8 +384,7 @@ vec2 pomParallax(
         prevDepth = depthRay;
         depthRay += layer;
         cur = local0 + dTot * depthRay;
-        wrapped = originUv + clamp(fract(cur), halfTexel, 1.0 - halfTexel) * tileUv;
-        surf = 1.0 - pomHeightAt(matTexture, wrapped, nScale, nBias);
+        surf = pomDepthAt(matTexture, cur, originUv, tilePx, tileUv, nScale, nBias, fromNormal);
     }
 
     float after = surf - depthRay;

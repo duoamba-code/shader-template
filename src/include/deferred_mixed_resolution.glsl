@@ -249,11 +249,17 @@ uniform vec4 SunColor;
 SAMPLER2D(s_SceneDepth);
 SAMPLER2D(s_DiffuseLighting);
 SAMPLER2D(s_PreviousFrameAverageLuminance);
+SAMPLER2D(s_ColorMetalnessSubsurface);
+SAMPLER2D(s_Normal);
+USAMPLER2D(s_EmissiveAmbientLinearRoughness);
+uniform vec4 FogSkyBlend;
 
 #include "lib/common.glsl"
 #include "lib/space_transf.glsl"
 #include "lib/lighting.glsl"
 #include "lib/fog.glsl"
+#include "lib/materials.glsl"
+#include "lib/ssr.glsl"
 #include "lib/godrays.glsl"
 
 layout(location = 3) in vec2 v_projPos;
@@ -261,7 +267,7 @@ layout(location = 0) in vec2 v_texcoord0;
 
 out vec4 fragData0;
 
-// Final scene colour: lit surfaces with aerial fog, atmosphere sky, screen space sun bloom.
+// Final scene colour: lit surfaces with aerial fog, atmosphere sky, screen space light shafts.
 void main() {
     float depth = sampleDepth(s_SceneDepth, v_texcoord0);
     vec3 worldPos = projToWorld(vec3(v_projPos, depth), u_invViewProj);
@@ -274,25 +280,57 @@ void main() {
     float fogAmount = 1.0;
     if (depth < 1.0) {
         fogAmount = calcFogAmount(dist, viewDir);
-        outColor = mix(texture(s_DiffuseLighting, v_texcoord0).rgb, calcAerialColor(viewDir),
-            fogAmount);
+        outColor = texture(s_DiffuseLighting, v_texcoord0).rgb;
+
+        // mirror reflections on smooth surfaces
+        uvec4 data16 = texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(
+            v_texcoord0 * vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0))), 0) & 0xFFFFu;
+        float roughness = float(data16.r >> 8) / 255.0;
+        float smoothness = 1.0 - smoothstep(SSR_ROUGH_START, SSR_ROUGH_END, roughness);
+        if (smoothness > 0.0 && !isUnderwaterFog()) {
+            vec4 data = texture(s_ColorMetalnessSubsurface, v_texcoord0);
+            vec3 normal = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
+            vec3 f0 = mix(vec3(0.04), toLinear(data.rgb), unpackMetalness(data.a));
+            float NdV = clamp01(dot(normal, -viewDir));
+            vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - NdV, 5.0);
+            vec3 R = reflect(viewDir, normal);
+
+            float hitDist;
+            vec2 hitUv;
+            float confidence = traceSSR(s_SceneDepth,
+                worldPos + normal * (0.02 + dist * 0.002), R, hitUv, hitDist);
+
+            // rays that hit nothing see the sky, if this surface is open to it
+            float skyLight = float(data16.a & 0xFFu) / 255.0;
+            float skyVisible = isOverworld(FogSkyBlend.g) ? smoothstep(0.5, 1.0, skyLight) : 0.0;
+            vec3 skyRefl = skyVisible > 0.0 ? calcAerialColor(R) : vec3(0.0);
+            vec3 miss = mix(outColor, skyRefl, skyVisible);
+            vec3 hitColor = mix(textureLod(s_DiffuseLighting, hitUv, 0.0).rgb, calcAerialColor(R), calcFogAmount(hitDist, R));
+            vec3 reflection = mix(miss, hitColor, confidence);
+
+            outColor = mix(outColor, reflection, clamp(fresnel * smoothness, 0.0, 1.0));
+        }
+
+        outColor = mix(outColor, calcAerialColor(viewDir), fogAmount);
     } else {
         outColor = calcSkyOrFogColor(viewDir);
     }
 
-    // Screen space sun bloom (not volumetric): glow around the sun, hidden by terrain in front of
-    // it. Off underwater and when the sun is below the horizon.
+    // Screen space light shafts. Off underwater and when the sun is below the horizon.
     float sunAmount = smoothstep(-0.05, 0.12, SunDir.y);
     if (sunAmount > 0.0 && !isUnderwaterFog()) {
         vec3 absorbColor, scatterColor;
         calcBaseLighting(SunDir.xyz, MoonDir.xyz, SunColor.r, absorbColor, scatterColor);
-        outColor += calcSunBloom(
+        outColor += calcGodrays(
             s_SceneDepth,
+            v_texcoord0,
+            gl_FragCoord.xy,
             viewDir,
             normalize(SunDir.xyz),
             absorbColor / SUN_INTENSITY,
             sunAmount * (1.0 - 0.7 * gWet),
-            depth < 1.0 ? 0.0 : 1.0
+            dist,
+            depth >= 1.0
         );
     }
 

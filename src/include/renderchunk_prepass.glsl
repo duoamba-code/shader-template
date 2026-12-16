@@ -204,6 +204,9 @@ void main() {
 #if POM_DEBUG_TILE && POM_ACTIVE
     albedo.rgb = vec3(fract(v_blockPos));   // gradient must restart at every block edge
 #endif
+#if POM_DEBUG_HEIGHT && POM_ACTIVE
+    albedo.rgb = vec3(pomCavity);           // rebuilt height: raised = bright, deep = dark
+#endif
 
 #if GEOMETRY_PREPASS_ALPHA_TEST_PASS
     if (albedo.a < 0.5) discard;

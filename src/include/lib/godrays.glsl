@@ -16,8 +16,9 @@
 #define GODRAY_LENGTH 0.85           // share of the way to the sun that is marched
 #define GODRAY_SOURCE_FALLOFF 3.5    // higher = only sky very close to the sun emits light
 #define GODRAY_SKY_AMOUNT 0.9        // strength on sky pixels (terrain = 1): shafts continue into the sky
-#define GODRAY_BLUE vec3(0.80, 0.93, 1.20) // slight blue bias of the shafts (luminance is kept)
-#define GODRAY_SKY_TINT 0.6          // 0 = pure sun colour, 1 = shafts take the colour of the sky they are in
+#define GODRAY_BLUE vec3(1.0)        // colour bias of the shafts (luminance is kept); 1 = none. Was a blue bias.
+#define GODRAY_SKY_TINT 0.0          // 0 = pure sun colour (terrain AND sky), 1 = shafts take the colour of the sky
+#define GODRAY_SUN_SATURATION 1.25   // >1 keeps the warm sun colour from washing out to white over the blue sky
 
 vec3 calcGodrays(
     sampler2D depthTex,
@@ -60,11 +61,13 @@ vec3 calcGodrays(
     float phase = c * c * c;
     // nearby surfaces have little air in front of them
     float air = isSky ? GODRAY_SKY_AMOUNT : smoothstep(1.0, 20.0, dist);
-    // Shafts are sunlight scattered by the air, so they take the hue of the sky around them:
-    // keep the sun's brightness, blend its colour towards the chroma of the local sky.
+    // Shafts take the colour of the SUN (warm by day, orange at dusk), on terrain and in the sky alike.
+    // The sky colour is only blended in if GODRAY_SKY_TINT > 0 (it made the shafts blue before).
     float sunLum = dot(sunColor, vec3(0.2125, 0.7154, 0.0721));
+    vec3 sunTint = max(mix(vec3(sunLum), sunColor, GODRAY_SUN_SATURATION), vec3(0.0));
+    sunTint *= sunLum / max(dot(sunTint, vec3(0.2125, 0.7154, 0.0721)), 1e-4);   // keep the brightness
     vec3 skyChroma = skyHere / max(dot(skyHere, vec3(0.2125, 0.7154, 0.0721)), 1e-4);
-    vec3 shaftColor = mix(sunColor, skyChroma * sunLum, GODRAY_SKY_TINT);
+    vec3 shaftColor = mix(sunTint, skyChroma * sunLum, GODRAY_SKY_TINT);
     vec3 blue = GODRAY_BLUE / dot(GODRAY_BLUE, vec3(0.2125, 0.7154, 0.0721));
     shaftColor *= blue;
     return shaftColor * (light * phase * air * onScreen * amount * GODRAY_STRENGTH);

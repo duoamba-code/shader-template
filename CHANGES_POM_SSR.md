@@ -29,3 +29,15 @@ deferred_water.glsl, deferred_mixed_resolution.glsl (only the traceSSR call).
 - NaN/Inf guards: prepass (normal, albedo, MER, AO), GGX half vector, final colour of surface + water passes.
 - SSR on surfaces reflects a normal blended towards the flat face (SSR_NORMAL_SMOOTH) -> no sparkles on hi-res metals.
 - Godrays: slight blue bias (GODRAY_BLUE), GODRAY_SKY_AMOUNT 0.9 so shafts continue into the sky.
+
+## v7
+- POM, RGB normal-only textures (pebbles etc.): the height is now REBUILT by integrating the normal map's slopes
+  along POM_NORMAL_DIRS rays (tapered sum, radius POM_NORMAL_RADIUS) instead of detecting dents.
+  Pebbles become real half-round domes (round top, steep flanks, deep gaps) instead of flat embossed plateaus.
+  Directions are taken in texture space and mapped to the tile frame (J), so rotated faces integrate correctly.
+  Height -> depth uses a logistic curve (POM_NORMAL_GAIN): the tops are never cut flat.
+- POM_DEPTH 0.10 -> 0.14, POM_MAX_SHIFT 0.30 -> 0.34, fade 16..30 blocks, refine 6 steps, hi-res height blur 0.75 -> 0.5.
+- Debug: POM_DEBUG_HEIGHT 1 shows the rebuilt height (domes bright). Flags if the convention of your maps differs:
+  POM_NORMAL_INVERT (pebbles look like pits), POM_NORMAL_FLIP_Y (relief looks skewed / only works in one direction).
+- Godrays: shaft colour = SUN colour on terrain and in the sky (GODRAY_SKY_TINT 0, blue bias removed),
+  GODRAY_SUN_SATURATION 1.25 keeps it from washing out to white over the blue sky.

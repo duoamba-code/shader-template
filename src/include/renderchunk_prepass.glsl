@@ -50,6 +50,7 @@ layout(location = 8) out vec2 v_ditheringAndMaskTinting;
 #endif
 #if POM_ACTIVE
 layout(location = 10) out vec3 v_blockPos;   // chunk-local block position (POM tile frame)
+layout(location = 11) out float v_partialFace; // 1 = face does not cover whole blocks (no POM)
 #endif
 #endif
 #if GEOMETRY_PREPASS_PASS || GEOMETRY_PREPASS_ALPHA_TEST_PASS || DEPTH_ONLY_ALPHA_TEST_PASS
@@ -85,6 +86,14 @@ void main() {
     v_worldPos = worldPos;
 #if POM_ACTIVE
     v_blockPos = a_position;
+    {
+        // in-plane vertex coordinates that are not on the block grid -> partial face
+        vec3 an = abs(a_normal.xyz);
+        vec3 axis = vec3(step(max(an.y, an.z), an.x), step(max(an.x, an.z), an.y),
+            step(max(an.x, an.y), an.z));
+        vec3 fr = abs(a_position - floor(a_position + 0.5)) * (vec3(1.0) - axis);
+        v_partialFace = max(fr.x, max(fr.y, fr.z)) > 0.01 ? 1.0 : 0.0;
+    }
 #endif
     v_color0 = color;
     v_normal = (u_model[0] * vec4(a_normal.xyz, 0.0)).xyz;
@@ -139,6 +148,7 @@ layout(location = 7) in vec2 v_lightmapUV;
 layout(location = 9) in vec2 v_texcoord0;
 #if POM_ACTIVE
 layout(location = 10) in vec3 v_blockPos;
+layout(location = 11) in float v_partialFace;
 #endif
 #if SEASONS__OFF
 layout(location = 8) in vec2 v_ditheringAndMaskTinting;
@@ -169,6 +179,7 @@ void main() {
         v_worldPos,
         v_blockPos,
         fNormal,
+        v_partialFace,
         gradX,
         gradY,
         pomNoise(gl_FragCoord.xy, SubPixelOffset),
@@ -215,6 +226,14 @@ void main() {
         }
     }
 #endif
+
+    // NaN / Inf guards: one bad texel or a degenerate tangent frame must not reach the G-buffer
+    // (it shows up as bright coloured speckles after lighting and tone mapping)
+    if (!(dot(normal, normal) > 1e-8)) normal = fNormal;
+    normal = normalize(normal);
+    if (!(dot(albedo.rgb, albedo.rgb) < 1e6)) albedo.rgb = vec3(0.0);
+    if (!(dot(mers, mers) < 1e6)) mers = vec4(0.0, 0.0, 1.0, 0.0);
+    if (!(vanillaAO < 1e3)) vanillaAO = 1.0;
 
     vanillaAO *= pomCavity;   // deep texels also get less ambient light
 

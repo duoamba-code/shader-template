@@ -15,7 +15,8 @@
 #define GODRAY_SAMPLES 48
 #define GODRAY_LENGTH 0.85           // share of the way to the sun that is marched
 #define GODRAY_SOURCE_FALLOFF 3.5    // higher = only sky very close to the sun emits light
-#define GODRAY_SKY_AMOUNT 0.3        // strength on sky pixels (terrain = 1)
+#define GODRAY_SKY_AMOUNT 0.9        // strength on sky pixels (terrain = 1): shafts continue into the sky
+#define GODRAY_BLUE vec3(0.80, 0.93, 1.20) // slight blue bias of the shafts (luminance is kept)
 #define GODRAY_SKY_TINT 0.6          // 0 = pure sun colour, 1 = shafts take the colour of the sky they are in
 
 vec3 calcGodrays(
@@ -64,6 +65,8 @@ vec3 calcGodrays(
     float sunLum = dot(sunColor, vec3(0.2125, 0.7154, 0.0721));
     vec3 skyChroma = skyHere / max(dot(skyHere, vec3(0.2125, 0.7154, 0.0721)), 1e-4);
     vec3 shaftColor = mix(sunColor, skyChroma * sunLum, GODRAY_SKY_TINT);
+    vec3 blue = GODRAY_BLUE / dot(GODRAY_BLUE, vec3(0.2125, 0.7154, 0.0721));
+    shaftColor *= blue;
     return shaftColor * (light * phase * air * onScreen * amount * GODRAY_STRENGTH);
 }
 

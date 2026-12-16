@@ -332,6 +332,7 @@ vec2 pomParallax(
     vec3 worldPos,
     vec3 blockPos,
     vec3 geoNormal,
+    float partialFace,
     vec2 gradX,
     vec2 gradY,
     float noise,
@@ -346,6 +347,9 @@ vec2 pomParallax(
     vec3 dby = dFdy(blockPos);
 
     if (pbrTextureId == kInvalidPBRTexture) return uv;
+    // stairs, slabs sides, walls, bars...: the face covers only part of a block and its uv does not
+    // follow the block grid, so the tile frame is wrong -> no parallax (it showed up as blue lines)
+    if (partialFace > 0.001) return uv;
 
     PBRTextureData d = s_PBRData1._data[pbrTextureId];
     bool hasHeight = (d.flags & kPBRHasHeightMapTexture) == kPBRHasHeightMapTexture;

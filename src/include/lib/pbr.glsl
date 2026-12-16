@@ -36,7 +36,8 @@ float visibilitySmithGGX(float nDotL, float nDotV, float a) {
 vec3 specularGGX(vec3 n, vec3 v, vec3 l, float roughness, vec3 f0) {
     float nDotL = clamp(dot(n, l), 0.0, 1.0);
     float nDotV = max(dot(n, v), 1e-3);
-    vec3 h = normalize(v + l);
+    vec3 hv = v + l;
+    vec3 h = hv / max(length(hv), 1e-4);   // v == -l would give 0/0
     float nDotH = clamp(dot(n, h), 0.0, 1.0);
     float vDotH = clamp(dot(v, h), 0.0, 1.0);
 

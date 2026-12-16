@@ -23,3 +23,9 @@ deferred_water.glsl, deferred_mixed_resolution.glsl (only the traceSSR call).
   wider kernel for normal-derived height, depth 0.10, max shift 0.30.
 - Sky: SKY_SATURATION (common.glsl) replaces the +15% saturation boost; weaker warm sun tint.
 - Godrays: colour blended towards the chroma of the local sky (GODRAY_SKY_TINT).
+
+## v6
+- POM skipped on partial faces (stairs, slab sides, walls, bars): vertex flag from in-plane fractional positions.
+- NaN/Inf guards: prepass (normal, albedo, MER, AO), GGX half vector, final colour of surface + water passes.
+- SSR on surfaces reflects a normal blended towards the flat face (SSR_NORMAL_SMOOTH) -> no sparkles on hi-res metals.
+- Godrays: slight blue bias (GODRAY_BLUE), GODRAY_SKY_AMOUNT 0.9 so shafts continue into the sky.

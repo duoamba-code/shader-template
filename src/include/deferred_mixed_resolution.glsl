@@ -273,6 +273,7 @@ void main() {
     vec3 worldPos = projToWorld(vec3(v_projPos, depth), u_invViewProj);
     float dist = length(worldPos);
     vec3 viewDir = worldPos / max(dist, EPS_4);
+    vec3 ngRaw = cross(dFdx(worldPos), dFdy(worldPos));   // derivatives: uniform control flow
 
     initAtmosphere();
 
@@ -293,7 +294,8 @@ void main() {
             vec3 f0 = mix(vec3(0.04), toLinear(data.rgb), unpackMetalness(data.a));
             float NdV = clamp01(dot(normal, -viewDir));
             vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - NdV, 5.0);
-            vec3 R = reflect(viewDir, normal);
+            vec3 nRefl = ssrReflectionNormal(ngRaw, normal, viewDir);
+            vec3 R = reflect(viewDir, nRefl);
 
             float hitDist;
             vec2 hitUv;
@@ -338,6 +340,7 @@ void main() {
     outColor = preExposeLighting(outColor,
         texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
 
+    if (!(dot(outColor, outColor) < 1e8)) outColor = vec3(0.0);   // NaN / Inf guard
     fragData0 = vec4(outColor, 1.0);
 }
 #endif //SURFACE_RADIANCE_UPSCALE_PASS

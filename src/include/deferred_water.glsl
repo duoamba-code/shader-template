@@ -156,6 +156,7 @@ void main() {
     outColor = preExposeLighting(outColor,
         texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
 
+    if (!(dot(outColor, outColor) < 1e8)) outColor = vec3(0.0);   // NaN / Inf guard
     fragColor = vec4(outColor, alpha);
 }
 #endif

@@ -21,6 +21,20 @@
 #define SSR_ROUGH_START 0.30    // full mirror below this roughness
 #define SSR_ROUGH_END 0.60      // no reflection above this roughness
 
+#define SSR_NORMAL_SMOOTH 0.65  // 0 = reflect the mapped normal, 1 = reflect the flat face (no sparkles)
+
+// Normal used for the reflection ray. Hi-res normal maps have texel-level noise; reflecting that
+// makes sky/ground sparkles (blue flecks on metal). Blend towards the geometric normal.
+// `ngRaw` = cross(dFdx(worldPos), dFdy(worldPos)), computed by the caller in uniform control flow.
+vec3 ssrReflectionNormal(vec3 ngRaw, vec3 normal, vec3 viewDir) {
+    float len = length(ngRaw);
+    if (!(len > 1e-9)) return normal;
+    vec3 ng = ngRaw / len;
+    if (dot(ng, viewDir) > 0.0) ng = -ng;
+    float valid = smoothstep(0.55, 0.8, dot(ng, normal));
+    return normalize(mix(normal, ng, valid * SSR_NORMAL_SMOOTH));
+}
+
 vec2 ssrNdcToUv(vec2 ndc) {
     vec2 uv = ndc * 0.5 + 0.5;
 #if !TRANSPILE_TARGET__GLSL

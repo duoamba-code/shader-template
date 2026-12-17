@@ -55,9 +55,30 @@
 #define VOL_SKY_TINT vec3(0.65, 1.00, 1.60)   // zenith blue, about neutral in brightness
 #define VOL_SKY_MIX 0.65                      // 0 = sun colour only, 1 = zenith colour only
 
-vec3 volLightColor(vec3 sun) {
+#define VOL_SUN_WHITE 0.75       // shafts around the sun: 0 = sun colour, 1 = white
+#define VOL_SUN_CONE_LOW 0.55    // cos(angle to the light) where the white starts ...
+#define VOL_SUN_CONE_HIGH 0.95   // ... and where it is complete. Outside: the haze colour (sky tint)
+// shafts appear gradually with the height of the body that casts them (SunDir.y)
+#define VOL_SUN_FADE_START 0.02
+#define VOL_SUN_FADE_END 0.28
+#define VOL_MOON_FADE_START 0.30 // moon shafts only deep in the night, none are left at sunrise / sunset
+#define VOL_MOON_FADE_END 0.60
+#define VOL_CLOUD_VIEW_MIN 0.05  // share of the shafts that stays visible over an opaque cloud
+
+vec3 volLightColor(vec3 light, vec3 viewDir, vec3 lightDir) {
     float day = smoothstep(0.02, 0.5, gLig.y);
-    return mix(sun, VOL_SKY_TINT * luminance(sun), VOL_SKY_MIX * day);
+    float lum = luminance(light);
+    vec3 haze = mix(light, VOL_SKY_TINT * lum, VOL_SKY_MIX * day);
+    vec3 nearSun = mix(light, vec3(lum), VOL_SUN_WHITE * smoothstep(0.02, 0.25, gLig.y));
+    float w = smoothstep(VOL_SUN_CONE_LOW, VOL_SUN_CONE_HIGH, dot(viewDir, lightDir))
+        * step(0.0, dot(lightDir, gLig));   // the moon keeps its colour
+    return mix(haze, nearSun, w);
+}
+
+float volCelestialFade(vec3 lightDir) {
+    return dot(lightDir, gLig) > 0.0
+        ? smoothstep(VOL_SUN_FADE_START, VOL_SUN_FADE_END, gLig.y)
+        : smoothstep(VOL_MOON_FADE_START, VOL_MOON_FADE_END, -gLig.y);
 }
 
 // Henyey-Greenstein without the 1/4pi (VOL_STRENGTH absorbs it). c = dot(view ray, direction to the light).
@@ -157,7 +178,7 @@ vec3 calcVolumetricRays(
         transmittance *= exp(-dens * dt);
     }
     float night = mix(1.0, VOL_NIGHT_STRENGTH, nightFromSunHeight(gLig.y));
-    return volLightColor(lightCol) * (lit * phase * VOL_STRENGTH * amount * night);
+    return volLightColor(lightCol, rayDir, lightDir) * (lit * phase * VOL_STRENGTH * amount * night);
 }
 
 // Underwater shafts. Same idea as calcVolumetricRays, tuned for water:

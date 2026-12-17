@@ -33,7 +33,7 @@
 #define CLOUD_SOFT 0.14          // edge softness (was 0.05)
 #define CLOUD_REFL_STEPS 16      // cheaper march for reflections
 #define CLOUD_REFL_LSTEPS 2
-#define CLOUD_RAY_BLOCK 0.5      // how strongly clouds block the light shafts (0..1)
+#define CLOUD_RAY_BLOCK 0.9      // how strongly clouds block the light shafts (0..1)
 #define CLOUD_MAXDIST 8000.0
 #define CLOUD_COVERAGE 0.32
 #define CLOUD_DENSITY 0.1
@@ -96,6 +96,11 @@ uniform vec4 Time;
 // real time in seconds. A clock that the engine does not feed to this pass reads 0, so the sum is the fed one.
 float clTime() {
     return ViewPositionAndTime.w + Time.x;
+}
+
+// same clock as the water waves (ViewPositionAndTime.w), so caustics and waves run together
+float waterTime() {
+    return ViewPositionAndTime.w > 0.0 ? ViewPositionAndTime.w : Time.x;
 }
 
 // waktu perubahan bentuk
@@ -273,9 +278,13 @@ float cloudShafts(vec3 rd, vec3 ld, vec2 fragCoord, vec2 jitter, float maxDist) 
     return glow * lit / 6.0 * CLOUD_SHAFT_STRENGTH;
 }
 
+// How much of what lies behind stays visible through the clouds of the last applyClouds() ray (1 = no cloud).
+float gCloudViewT = 1.0;
+
 // Composites the clouds over `back`. origin = ray start in blocks relative to the camera. tScene = distance to the surface in blocks (huge for sky).
 vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, vec2 jitter,
     int steps, int lsteps) {
+    gCloudViewT = 1.0;
     vec3 ro = clLocal(origin);
 
     float ry = abs(rd.y) < 1e-4 ? 1e-4 : rd.y;
@@ -375,6 +384,7 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
     if (opacity <= 0.001) return back;
     float dC = dSum / opacity;
     float fade = max(1.0 - exp(-dC * CLOUD_AIR), smoothstep(0.65, 1.0, dC / CLOUD_MAXDIST));
+    gCloudViewT = mix(trans, 1.0, fade);
     return mix(back * trans + sum, back, fade);
 }
 

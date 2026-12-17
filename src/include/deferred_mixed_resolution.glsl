@@ -369,7 +369,7 @@ void main() {
             float facing = smoothstep(0.0, 0.3, dot(uwN, -uwRs));          // faces turned away from the light get none
             float belowSurf = smoothstep(0.05, 0.6, uwD);                   // not on the water surface itself
             float reach = volShadow(worldPos + uwN * 0.05);                // the shadow map: roofs, overhangs, trees
-            vec3 cau = waterCaustics(uwCu, clTime(), uwFw);
+            vec3 cau = waterCaustics(uwCu, waterTime(), uwFw);
             outColor *= mix(vec3(1.0), cau, UW_CAUSTIC_STRENGTH * CAUSTIC_DIRECT_SHARE * lUp * reach * facing * belowSurf);
         }
 #endif
@@ -406,7 +406,7 @@ void main() {
                     CLOUD_REFL_STEPS, CLOUD_REFL_LSTEPS);
             }
 #endif
-            skyRefl = san(skyRefl);
+            skyRefl = hdrLimit(skyRefl, HDR_REFL_MAX);
             vec3 miss = mix(outColor, skyRefl, skyVisible);
             vec3 hitColor = san(applyAerial(textureLod(s_DiffuseLighting, hitUv, 0.0).rgb, R, hitDist));
             vec3 reflection = mix(miss, hitColor, san(confidence));
@@ -440,13 +440,16 @@ void main() {
     if (isOverworld(FogSkyBlend.g)) {
         vec3 lightDir = DirectionalLightSourceWorldSpaceDirection.xyz;
         float lightLen = length(lightDir);
-        float lightUp = lightLen > 0.5 ? smoothstep(0.0, 0.07, lightDir.y / lightLen) : 0.0;
+        float lightUp = lightLen > 0.5
+            ? smoothstep(0.0, 0.07, lightDir.y / lightLen) * volCelestialFade(lightDir / lightLen) : 0.0;
         if (lightUp > 0.0) {
             vec3 absorbV, scatterV;
             calcBaseLighting(SunDir.xyz, MoonDir.xyz, SunColor.r, absorbV, scatterV);   // the light's own colour
+            float cloudVis = 1.0;   // clouds in front of the pixel hide the haze / shafts behind them
 #if CLOUD_ENABLED
             if (!isUnderwaterFog()) {
-                outColor += volLightColor(absorbV) * (lightUp * (1.0 - gWet))
+                cloudVis = mix(VOL_CLOUD_VIEW_MIN, 1.0, gCloudViewT);
+                outColor += volLightColor(absorbV, viewDir, lightDir / lightLen) * (lightUp * (1.0 - gWet) * cloudVis)
                     * cloudShafts(viewDir, lightDir / lightLen, gl_FragCoord.xy, SubPixelOffset.xy,
                         depth < 1.0 ? dist : 1e6);
             }
@@ -460,7 +463,7 @@ void main() {
                     depth < 1.0 ? dist : VOL_MAX_DIST,
                     lightDir / lightLen,
                     absorbV,
-                    lightUp * (1.0 - 0.7 * gWet),
+                    lightUp * (1.0 - 0.7 * gWet) * cloudVis,
                     gl_FragCoord.xy,
                     SubPixelOffset
                 );
@@ -475,7 +478,7 @@ void main() {
                     lightUp,
                     gl_FragCoord.xy,
                     SubPixelOffset,
-                    clTime()
+                    waterTime()
                 );
             }
 #endif

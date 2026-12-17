@@ -144,8 +144,22 @@ vec3 toLinear(vec3 color) {
     );
 }
 
+// HDR limiter: NaN / negative -> 0, and the brightest channel is capped while keeping the hue.
+// The sun peak of the atmosphere reaches ~1e5: stored in the HDR buffer one channel overflows to Inf
+// (seen as cyan / coloured spots where metal or glass mirrors the sun).
+#define HDR_MAX 60.0        // scene units, well above the point where the tonemap is white
+#define HDR_REFL_MAX 24.0   // reflected sky / sun (lower = fewer fireflies)
+vec3 hdrLimit(vec3 c, float maxValue) {
+    c = vec3(c.x > 0.0 ? min(c.x, 1e6) : 0.0,
+             c.y > 0.0 ? min(c.y, 1e6) : 0.0,
+             c.z > 0.0 ? min(c.z, 1e6) : 0.0);
+    float m = max(c.x, max(c.y, c.z));
+    return m > maxValue ? c * (maxValue / m) : c;
+}
+
+// every material writes its colour through here, so the limiter covers all passes
 vec3 preExposeLighting(vec3 color, float luminance) {
-    return color * (MIDDLE_GRAY / luminance + EPS_5);
+    return min(hdrLimit(color, HDR_MAX) * (MIDDLE_GRAY / max(luminance, 1e-4) + EPS_5), vec3(60000.0));
 }
 
 vec3 unExposeLighting(vec3 color, float luminance) {

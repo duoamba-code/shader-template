@@ -68,7 +68,7 @@ vec3 calcAerialColor(vec3 viewDir) {
     }
     vec3 d = viewDir;
     d.y = max(d.y, 0.0);
-    return calcSkyColor(d);
+    return hdrLimit(calcSkyColor(d), HDR_REFL_MAX);
 }
 
 // Aerial perspective on a surface at distance dist, seen in direction viewDir.

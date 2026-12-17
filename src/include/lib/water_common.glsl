@@ -17,6 +17,7 @@
 // Water surface height (absolute y) used when the camera is UNDER water: there is no water mask in those
 // passes, so the depth below the surface is taken from a fixed level. 62.9 = top of sea level water.
 #define WATER_SURFACE_Y 62.9
+#define WAVE_SPEED 1.0            // water waves AND caustics (preview slider "Kecepatan")
 #define WAVE_WIND 0.5236          // wind direction in radians (30 deg)
 
 SAMPLER2DARRAY(s_CausticsTexture);

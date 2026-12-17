@@ -8,7 +8,6 @@
 #define WAVE_ENABLED 1
 #define WAVE_LAYER 0              // layer of the caustics texture that holds the normal tiles
 #define WAVE_HEIGHT 0.7           // wave height (preview slider "Tinggi gelombang", 0.2 .. 1.5)
-#define WAVE_SPEED 1.0            // preview slider "Kecepatan"
 #define WAVE_SLOPE 0.32           // slope scale (preview: g *= h * 0.32)
 #define WAVE_FADE_START 70.0      // blocks: waves start to flatten
 #define WAVE_FADE_END 220.0       // blocks: flat water (no mip maps in the atlas, so far waves would sparkle)

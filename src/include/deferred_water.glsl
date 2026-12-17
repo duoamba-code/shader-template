@@ -298,7 +298,7 @@ void main() {
             sunLit = lUp * calcDirectionalShadow(bedR, vec3(0.0, 1.0, 0.0), lightDirC, 1.0);
         }
         vec2 cu = bedR.xz + WAVE_WORLD_SIGN * WorldOrigin.xz - rs.xz / (-rsY) * uD;
-        vec3 cau = waterCaustics(cu, clTime(), fw);
+        vec3 cau = waterCaustics(cu, waterTime(), fw);
         dbgCau = cau;
         vec3 cauMul = mix(vec3(1.0), cau, CAUSTIC_STRENGTH * CAUSTIC_DIRECT_SHARE * sunLit);
 
@@ -406,12 +406,12 @@ void main() {
     float rayLdLen = length(rayLd);
     if (isOverworld(FogSkyBlend.g) && rayLdLen > 0.5) {
         rayLd /= rayLdLen;
-        float rayUp = smoothstep(0.0, 0.07, rayLd.y);
+        float rayUp = smoothstep(0.0, 0.07, rayLd.y) * volCelestialFade(rayLd);
         if (rayUp > 0.0) {
             vec3 rayCol = v_absorbColor;
 #if CLOUD_ENABLED
             if (!isUnderwaterFog()) {
-                outColor += volLightColor(rayCol) * (rayUp * (1.0 - gWet))
+                outColor += volLightColor(rayCol, viewDir, rayLd) * (rayUp * (1.0 - gWet))
                     * cloudShafts(viewDir, rayLd, gl_FragCoord.xy, vec2(0.0), dist);
             }
             rayCol *= cloudSunTransmittance(vec3(0.0), rayLd);
@@ -423,7 +423,7 @@ void main() {
 #if VOL_UW_ENABLED
             else {
                 outColor += calcUnderwaterRays(viewDir, dist, rayLd, rayCol,
-                    rayUp, gl_FragCoord.xy, vec4(0.0), clTime());
+                    rayUp, gl_FragCoord.xy, vec4(0.0), waterTime());
             }
 #endif
         }

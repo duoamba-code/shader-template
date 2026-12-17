@@ -12,12 +12,20 @@
 #define CAUSTIC_LAYER_B 5
 #define CAUSTIC_SCALE_A 8.0        // blocks per tile of layer A
 #define CAUSTIC_SCALE_B 6.0
-#define CAUSTIC_SPEED 15.0         // drift speed of the patterns (0.6 was barely visible)
+// drift in blocks/s, the same as the two largest wave layers in water_waves.glsl (times WAVE_SPEED)
+#define CAUSTIC_SPEED_A 1.5
+#define CAUSTIC_SPEED_B 1.1
 #define CAUSTIC_DISPERSION 0.006   // uv offset between red and blue
 #define CAUSTIC_COLOR_KEEP 0.5     // 0 = white caustics, 1 = full colour dispersion (a strong colour split looks magenta / green)
 #define CAUSTIC_MAX 6.0
 #define CAUSTIC_CONTRAST 1.8       // 1 = as the atlas, higher = brighter lines on darker gaps
 #define CAUSTIC_MEAN 0.10          // mean of min(a,b)^2 for layers 2 + 5 (measured on the atlas)
+
+// layer B moves like wave layer 1 (direction WAVE_WIND + 0.45), expressed in its own rotated uv space
+vec2 causticDriftB(float t) {
+    vec2 dir = vec2(cos(WAVE_WIND + 0.45), sin(WAVE_WIND + 0.45));
+    return mat2(0.8, 0.6, -0.6, 0.8) * dir * (CAUSTIC_SPEED_B * WAVE_SPEED * t / CAUSTIC_SCALE_B);
+}
 
 // cu = position on the water surface the light passed through (absolute blocks), t = seconds,
 // fw = size of one pixel in blocks (distance fade: the atlas has no mip maps).
@@ -25,9 +33,9 @@ vec3 waterCaustics(vec2 cu, float t, float fw) {
     int tile = textureSize(s_CausticsTexture, 0).x;
     float ca = cos(WAVE_WIND);
     float sa = sin(WAVE_WIND);
-    vec2 qa = mat2(ca, -sa, sa, ca) * cu / CAUSTIC_SCALE_A - vec2(0.045, 0.020) * (t * CAUSTIC_SPEED);
+    vec2 qa = mat2(ca, -sa, sa, ca) * cu / CAUSTIC_SCALE_A - vec2(CAUSTIC_SPEED_A * WAVE_SPEED * t / CAUSTIC_SCALE_A, 0.0);
     vec2 qb = mat2(0.8, 0.6, -0.6, 0.8) * cu / CAUSTIC_SCALE_B + vec2(0.37, 0.61)
-            + vec2(0.030, -0.050) * (t * CAUSTIC_SPEED);
+            - causticDriftB(t);
     // three explicit taps (no dynamic vector indexing: that misbehaves on some mobile compilers)
     vec2 oR = vec2(-CAUSTIC_DISPERSION, 0.0);
     vec2 oB = vec2( CAUSTIC_DISPERSION, 0.0);
@@ -60,9 +68,9 @@ float waterCausticsLite(vec2 cu, float t, float fw) {
     int tile = textureSize(s_CausticsTexture, 0).x;
     float ca = cos(WAVE_WIND);
     float sa = sin(WAVE_WIND);
-    vec2 qa = mat2(ca, -sa, sa, ca) * cu / CAUSTIC_SCALE_A - vec2(0.045, 0.020) * (t * CAUSTIC_SPEED);
+    vec2 qa = mat2(ca, -sa, sa, ca) * cu / CAUSTIC_SCALE_A - vec2(CAUSTIC_SPEED_A * WAVE_SPEED * t / CAUSTIC_SCALE_A, 0.0);
     vec2 qb = mat2(0.8, 0.6, -0.6, 0.8) * cu / CAUSTIC_SCALE_B + vec2(0.37, 0.61)
-            + vec2(0.030, -0.050) * (t * CAUSTIC_SPEED);
+            - causticDriftB(t);
     float m = min(atlasBilinear(qa, CAUSTIC_LAYER_A, ivec2(0), tile).r,
                   atlasBilinear(qb, CAUSTIC_LAYER_B, ivec2(0), tile).r);
     float r = 0.25 + 0.75 * m * m / CAUSTIC_MEAN;

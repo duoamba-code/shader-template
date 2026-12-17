@@ -285,12 +285,14 @@ void main() {
     vec3 viewDir = worldPos / max(dist, EPS_4);
     vec3 ngRaw = cross(dFdx(worldPos), dFdy(worldPos));   // derivatives: uniform control flow
 
+    // depth of this pixel below the water level (used for the light that reaches it)
+    float uwD = max(WATER_SURFACE_Y - (worldPos.y + WAVE_WORLD_SIGN * WorldOrigin.y), 0.0);
+
 #if UW_CAUSTICS
     // caustic coordinates + pixel footprint, in uniform control flow (derivatives)
     vec3 uwLight = DirectionalLightSourceWorldSpaceDirection.xyz;
     float uwLightLen = length(uwLight);
     vec3 uwRs = sunRayInWater(uwLight / max(uwLightLen, 1e-4));
-    float uwD = max(WATER_SURFACE_Y - (worldPos.y + WAVE_WORLD_SIGN * WorldOrigin.y), 0.0);
     vec2 uwCu = worldPos.xz + WAVE_WORLD_SIGN * WorldOrigin.xz - uwRs.xz / (-uwRs.y) * uwD;
     float uwFw = min(max(length(dFdx(uwCu)), length(dFdy(uwCu))), 2.0);
 #endif
@@ -312,6 +314,9 @@ void main() {
             outColor *= mix(vec3(1.0), cau, UW_CAUSTIC_STRENGTH * CAUSTIC_DIRECT_SHARE * lUp * reach * facing * belowSurf);
         }
 #endif
+
+        // light that reaches a surface under water: same attenuation the water pass applies to the bed seen from above
+        if (isUnderwaterFog()) outColor *= waterLightAtten(uwD);
 
         // mirror reflections on smooth surfaces
         uvec4 data16 = texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(

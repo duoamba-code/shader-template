@@ -30,3 +30,46 @@
 - No water mask exists in these passes: the water level is the fixed `WATER_SURFACE_Y` (62.9, sea level) in `lib/water_common.glsl`.
   Lakes / pools at other heights need that value changed.
 - `ViewPositionAndTime` added to `src/vanilla/DeferredMixedResolutionSurfaceRadiance.material.json`.
+
+# Fix round (screenshots)
+
+- Underwater shafts: the phase and the caustic strands used the Snell-bent direction, which made a second, vertical light centre next to
+  the real (slanted) sun. `VOL_UW_BEND 0` now uses the real direction for both.
+- Refraction/caustics from above never ran: `worldPos` came from `SceneDepth`, which is probably the BED depth, so the water thickness was 0.
+  The water surface is now the nearer of `SceneDepth` / `WaterDepth`, the bed the farther.
+- `REFRACT_STRENGTH` (3.0) exaggerates the bend. `CAUSTIC_SPEED` 0.6 -> 3.0.
+- `WATER_DEBUG` in deferred_water.glsl: 1 = mask colours (R bed found, G pixel accepted, B final), 2 = clock test (grey must flash).
+
+# Water fog / fresnel / clouds (fix2)
+
+- Clouds: `CLOUD_STEPS` 28 -> 20 (`lib/clouds.glsl`).
+- Water fresnel up: `WATER_FRESNEL_F0` 0.05 and `WATER_FRESNEL_GAIN` 1.6 on the split-sum curve (`deferred_water.glsl`). The sun glint
+  still uses the physical `WATER_F0`.
+- New `lib/water_medium.glsl`: water as a participating medium (Beer-Lambert transmittance `WATER_SIGMA_A + WATER_SIGMA_S`, single
+  scattering in-scatter, medium light from the sun / sky / night). The game's distance fog is no longer used under water:
+  `fog.glsl` (`applyAerial`, `calcAerialColor`, `calcSkyOrFogColor`, `calcFogAmount`) uses the medium when `isUnderwaterFog()`.
+- 1:1 inside / outside: the water pass (camera outside, bed seen through the surface) calls `applyWaterFog(bed * waterLightAtten(depth), thickness, dir)`;
+  the final pass (camera inside) calls the same `applyWaterFog` through `applyAerial`, and the same `waterLightAtten` for terrain.
+  Same coefficients, same in-scatter light (it only depends on sun / rain, never on where the camera is).
+- Water surface seen from under water: total internal reflection with the exact Fresnel (`waterFresnelFromBelow`), SSR of the underwater
+  scene (hit = `DiffuseLighting` x `waterLightAtten`, fogged along the ray), the water medium where the ray misses. Alpha = Fresnel, so the
+  Snell window stays transparent.
+- Not done: biome water colour (the old vanilla fog colour carried it); sky seen through the Snell window.
+
+# Snell window, refraction check, cloud approach (fix3)
+
+- Snell window (`deferred_water.glsl`, camera under water): the view ray is refracted water -> air (wave normal included) and the sky
+  (`calcOpenSkyColor`, new in `lib/fog.glsl`: the above-water sky + sun / moon disc, independent of the under-water camera flag) with clouds
+  is shown inside the critical angle; beyond it the surface is the SSR / medium mirror (Fresnel 1). Where the sky is visible the surface is
+  opaque (mirror + window), elsewhere it is the mirror blended by the Fresnel term. The fog of the camera -> surface leg is applied after.
+- Refraction + caustics from outside: they only run when the bed depth is known. `WaterDepth` is an engine buffer (WaterExtinction uses it) but
+  it was ADDED to the DeferredWater material by hand; if the engine does not bind it for this pass it reads a constant and refraction silently
+  stays off. The pass now checks `wdOk`; without it it uses the single SceneDepth: a point under sea level (`WATER_SURFACE_Y`) is the bed and
+  the surface is the sea plane. `WATER_DEBUG 3`: R = WaterDepth valid, G = sea-plane fallback in use, B = refraction applied.
+- Clouds in the water reflection are only marched where SSR did not hit (the hit scene, e.g. a mountain, hides them) and the march is skipped
+  otherwise.
+- Clouds come closer faster: `CLOUD_REF_Y` 64, `CLOUD_REACH_Y` 200. The layer sinks by (k - 1) * (cameraY - REF) with
+  k = (BASE - REF) / (REACH - REF), so the cloud base is level with the player at y = REACH (and unchanged at ground level).
+  `CLOUD_REACH_Y = CLOUD_BASE_Y` turns it off. All cloud rays use the same `clLocal`, so light shafts / reflections stay consistent.
+- Terrain blocks clouds: the final pass marches each cloud ray only up to the depth buffer distance (`tScene`), so a mountain in front hides the
+  cloud behind it and cloud inside the mountain is not drawn.

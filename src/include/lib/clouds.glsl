@@ -8,9 +8,16 @@
 #define CLOUD_ENABLED 1
 #define CLOUD_LAYER 1.0          // 0 = first tile, 1 = second tile
 #define CLOUD_BASE_Y 320.0       // cloud base (world height, blocks)
+// Faster approach: the cloud layer sinks while the player climbs, so it comes to meet the player sooner.
+//   at CLOUD_REF_Y (ground level) the layer is exactly where CLOUD_BASE_Y says, nothing changes;
+//   at CLOUD_REACH_Y the cloud base is level with the player (the clouds sit around you).
+// Set CLOUD_REACH_Y = CLOUD_BASE_Y to turn it off. The whole layer moves, so it stays consistent for every ray.
+#define CLOUD_REF_Y 64.0
+#define CLOUD_REACH_Y 200.0
+#define CLOUD_SINK_MAX 500.0      // blocks the layer can sink at most
 #define CLOUD_UNITS 6.0          // cloud units per block: lower = bigger clouds
 #define CLOUD_THICK 1120.0       // thickness in cloud units (/ CLOUD_UNITS = blocks)
-#define CLOUD_STEPS 28
+#define CLOUD_STEPS 20
 #define CLOUD_LSTEPS 4
 #define CLOUD_REFL_STEPS 10      // cheaper march for reflections
 #define CLOUD_REFL_LSTEPS 2
@@ -73,10 +80,17 @@ float clShape(vec3 q, float hf, float detail) {
     return d * CLOUD_DENSITY;
 }
 
+// How far the layer has sunk because of the player's height (one value per frame: the camera height).
+float cloudSink() {
+    float camY = -WorldOrigin.y;                                   // absolute camera height (same convention as clLocal)
+    float k = (CLOUD_BASE_Y - CLOUD_REF_Y) / max(CLOUD_REACH_Y - CLOUD_REF_Y, 1.0);
+    return clamp((camY - CLOUD_REF_Y) * (k - 1.0), 0.0, CLOUD_SINK_MAX);
+}
+
 // block position relative to the camera -> cloud space (y = 0 at the cloud base), wind drift applied
 vec3 clLocal(vec3 relPos) {
     vec3 p = relPos - WorldOrigin.xyz;
-    p = vec3(p.x, p.y - CLOUD_BASE_Y, p.z) * CLOUD_UNITS;
+    p = vec3(p.x, p.y - (CLOUD_BASE_Y - cloudSink()), p.z) * CLOUD_UNITS;
     // no clock in these passes: the clouds drift with the sun, i.e. with the time of day
     p.x -= fract(atan(gLig.y, gLig.x) / (2.0 * PI)) * CL_W * CLOUD_DRIFT;
     return p;

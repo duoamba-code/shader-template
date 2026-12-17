@@ -12,7 +12,7 @@
 #define CAUSTIC_LAYER_B 5
 #define CAUSTIC_SCALE_A 8.0        // blocks per tile of layer A
 #define CAUSTIC_SCALE_B 6.0
-#define CAUSTIC_SPEED 0.6
+#define CAUSTIC_SPEED 3.0          // drift speed of the patterns (0.6 was barely visible)
 #define CAUSTIC_DISPERSION 0.006   // uv offset between red and blue
 #define CAUSTIC_MAX 4.0
 #define CAUSTIC_MEAN 0.10          // mean of min(a,b)^2 for layers 2 + 5 (measured on the atlas)

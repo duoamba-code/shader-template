@@ -3,6 +3,7 @@
 
 #include "common.glsl"
 #include "atmosphere.glsl"
+#include "water_medium.glsl"
 
 // Aerial perspective fog.
 //
@@ -42,16 +43,16 @@ float calcVanillaFogFactor(float worldDist) {
     );
 }
 
-// Plain distance fog, no atmosphere (used underwater).
+// Plain game distance fog (only for dimensions without an atmosphere; NOT used under water any more).
 vec3 applyDistanceFog(vec3 color, float worldDist) {
     return mix(color, calcFogColor(), calcVanillaFogFactor(worldDist));
 }
 
 // 0 = no fog, 1 = fully fogged.
 float calcFogAmount(float worldDist, vec3 viewDir) {
-    // the game's distance fog is only kept underwater; elsewhere aerial fog is the only fog
+    // under water: how much of the colour is lost to the medium (physically based, lib/water_medium.glsl)
     if (isUnderwaterFog()) {
-        return calcVanillaFogFactor(worldDist);
+        return 1.0 - waterAvg(waterTransmittance(worldDist));
     }
     // thicker haze along the ground than when looking up through the atmosphere
     float density = mix(AERIAL_FOG_DENSITY, AERIAL_FOG_DENSITY_RAIN, gWet)
@@ -63,7 +64,7 @@ float calcFogAmount(float worldDist, vec3 viewDir) {
 // Colour of the haze: the sky seen along the (horizon clamped) view direction.
 vec3 calcAerialColor(vec3 viewDir) {
     if (isUnderwaterFog()) {
-        return calcFogColor();
+        return waterFogColor(viewDir);
     }
     vec3 d = viewDir;
     d.y = max(d.y, 0.0);
@@ -73,17 +74,20 @@ vec3 calcAerialColor(vec3 viewDir) {
 // Aerial perspective on a surface at distance dist, seen in direction viewDir.
 vec3 applyAerial(vec3 color, vec3 viewDir, float dist) {
     if (isUnderwaterFog()) {
-        return mix(color, calcFogColor(), calcVanillaFogFactor(dist));
+        return applyWaterFog(color, dist, viewDir);      // same function the water pass uses from outside
     }
     vec3 w = atmAerialWeight(viewDir, AERIAL_DEPTH, calcFogAmount(dist, viewDir));
     return mix(color, vec3(SKY_INTENSITY), toLinear(w));   // aerial only, no fog at the render edge
 }
 
 // Sky for pixels with no geometry.
-vec3 calcSkyOrFogColor(vec3 viewDir) {
-    if (isUnderwaterFog()) {
-        return calcFogColor();
-    }
+// Sky + sun / moon disc exactly as seen from above the water (also used for the Snell window under water,
+// where the camera flag would otherwise switch the atmosphere to its under-water look).
+vec3 calcOpenSkyColor(vec3 viewDir) {
+    float uwSaved = gUw;
+    gUw = 0.0;
+    vec3 sky = calcSkyColor(viewDir);
+    gUw = uwSaved;
     // the glow is part of the atmosphere; the disc is only added to the sky itself (not to reflections,
     // those already have the specular glint). Clouds are composited over it.
     float c = dot(viewDir, gLig);
@@ -91,7 +95,15 @@ vec3 calcSkyOrFogColor(vec3 viewDir) {
     vec3 disc = atmSunlightColor(gLig) * SUN_DISC_BRIGHT * smoothstep(0.99950, 0.99970, c)
         + ATM_MOON_TINT * MOON_DISC_BRIGHT * smoothstep(0.99965, 0.99978, -c)
             * clamp(-gLig.y * 10.0, 0.0, 1.0);
-    return calcSkyColor(viewDir) + disc * above * (1.0 - gWet);
+    return sky + disc * above * (1.0 - gWet);
+}
+
+// Sky for pixels with no geometry.
+vec3 calcSkyOrFogColor(vec3 viewDir) {
+    if (isUnderwaterFog()) {
+        return waterFogColor(viewDir);
+    }
+    return calcOpenSkyColor(viewDir);
 }
 
 // worldPos is camera relative.

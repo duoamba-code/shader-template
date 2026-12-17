@@ -46,6 +46,7 @@
 #define VOL_UW_STRENGTH 0.08     // overall brightness of the underwater shafts
 #define VOL_UW_COLOR vec3(0.30, 0.78, 1.00)   // water absorbs red first: the shafts are blue-green
 #define VOL_UW_IOR 1.333
+#define VOL_UW_BEND 0.0          // 0 = shafts + phase use the REAL sun direction (one light centre), 1 = Snell bent direction (a second, more vertical centre appears)
 #define VOL_UW_CAUSTIC 1         // 1 = the shafts follow the caustic pattern (the light is focused into bright strands)
 #define VOL_UW_CAUSTIC_AMOUNT 1.0  // 0 = plain shafts, 1 = full caustic modulation
 #define VOL_UW_CAUSTIC_BLUR 0.05 // blocks of blur per block of depth below the surface: deep water = softer strands
@@ -171,13 +172,15 @@ vec3 calcUnderwaterRays(
     if (amount <= 0.0 || rayLen < 0.5) return vec3(0.0);
 
     vec3 bent = refract(-lightDir, vec3(0.0, 1.0, 0.0), 1.0 / VOL_UW_IOR);   // direction the light travels in water
-    vec3 phaseDir = dot(bent, bent) > 0.5 ? -normalize(bent) : lightDir;      // ... and back towards the light
+    vec3 travel = dot(bent, bent) > 0.5 ? normalize(mix(-lightDir, bent, VOL_UW_BEND)) : -lightDir;
+    vec3 phaseDir = -travel;                                                  // ... and back towards the light
     float phase = volPhase(dot(rayDir, phaseDir), VOL_UW_G);
 
     float jitter = volJitter(fragCoord, subPixelOffset);
 
 #if VOL_UW_CAUSTIC
-    vec3 rs = sunRayInWater(lightDir);
+    vec3 rs = travel;
+    rs.y = min(rs.y, -0.15);
     vec3 originAbs = WAVE_WORLD_SIGN * WorldOrigin.xyz;   // camera in absolute blocks
 #endif
     float shadowRange = ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.y;

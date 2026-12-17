@@ -440,11 +440,15 @@ void main() {
     if (isOverworld(FogSkyBlend.g)) {
         vec3 lightDir = DirectionalLightSourceWorldSpaceDirection.xyz;
         float lightLen = length(lightDir);
-        float lightUp = lightLen > 0.5 ? smoothstep(0.02, 0.15, lightDir.y / lightLen) : 0.0;
+        float lightUp = lightLen > 0.5 ? smoothstep(0.0, 0.07, lightDir.y / lightLen) : 0.0;
         if (lightUp > 0.0) {
             vec3 absorbV, scatterV;
             calcBaseLighting(SunDir.xyz, MoonDir.xyz, SunColor.r, absorbV, scatterV);   // the light's own colour
 #if CLOUD_ENABLED
+            if (!isUnderwaterFog()) {
+                outColor += absorbV * (lightUp * (1.0 - gWet))
+                    * cloudShafts(viewDir, lightDir / lightLen, gl_FragCoord.xy, SubPixelOffset.xy);
+            }
             // clouds block the shafts. Sampled at the camera only: one value for the whole screen,
             // so the cloud pattern cannot draw arcs / steps into the haze
             absorbV *= cloudSunTransmittance(vec3(0.0), lightDir / lightLen);

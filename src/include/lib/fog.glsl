@@ -77,7 +77,8 @@ vec3 applyAerial(vec3 color, vec3 viewDir, float dist) {
         return applyWaterFog(color, dist, viewDir);      // same function the water pass uses from outside
     }
     vec3 w = atmAerialWeight(viewDir, AERIAL_DEPTH, calcFogAmount(dist, viewDir));
-    return mix(color, vec3(SKY_INTENSITY), toLinear(w));   // aerial only, no fog at the render edge
+    vec3 haze = toLinear(w);
+    return color * (1.0 - haze) + skyToScene(haze);   // aerial only, no fog at the render edge
 }
 
 // Sky for pixels with no geometry.

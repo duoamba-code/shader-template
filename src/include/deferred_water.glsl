@@ -69,6 +69,7 @@ uniform vec4 MoonDir;
 #include "lib/direct_light.glsl"
 #include "lib/clouds.glsl"
 #include "lib/water_caustics.glsl"
+#include "lib/volumetric_rays.glsl"
 
 // Flat water tint. Replace with your own water shading.
 #define WATER_TINT vec3(0.02, 0.07, 0.14)
@@ -83,8 +84,9 @@ uniform vec4 MoonDir;
 #define WATER_SPEC_MAX 14.0           // cap of the glint (HDR; the bloom takes the rest)
 #define WATER_SPEC_INTENSITY 1.0
 // Reflection strength of the surface seen from above: a stronger Fresnel than the physical F0 = 0.02.
-#define WATER_FRESNEL_F0 0.05         // base reflectance looking straight down (physical water: 0.02)
-#define WATER_FRESNEL_GAIN 1.6        // multiplier on the whole curve (1.0 = plain split-sum BRDF with the F0 above)
+#define WATER_REFL_MAX 0.65           // ceiling of the reflection seen from above
+#define WATER_FRESNEL_F0 0.02         // base reflectance looking straight down (physical water: 0.02)
+#define WATER_FRESNEL_GAIN 1.0        // multiplier on the whole curve (1.0 = plain split-sum BRDF with the F0 above)
 
 // ---- refraction + caustics (the terrain under the water is re-drawn here) ----
 #define REFRACTION_ENABLED 0          // needs DiffuseLighting, which the vanilla DeferredWater pass does not bind
@@ -205,6 +207,7 @@ void main() {
         // Reflection weight: split-sum environment BRDF (Fresnel x roughness x geometry) instead of
         // plain Schlick, so the reflection of the sky / scene follows the same BRDF as the sun glint.
         float fresnel = clamp01(san(envBRDFApprox(vec3(WATER_FRESNEL_F0), WATER_ROUGHNESS, nDotV).g * WATER_FRESNEL_GAIN));
+        fresnel = min(fresnel, WATER_REFL_MAX);
 
         // sky for rays that hit nothing, only where the water itself is open to the sky
         uvec4 water16 = texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(
@@ -391,6 +394,37 @@ void main() {
     alpha = alphaFinal;
 
     outColor = applyAerialFog(outColor, worldPos);
+
+#if VOL_ENABLED
+    // The water surface is blended over the finished scene and would hide its shafts: march them again up to
+    // the surface, so open water gets the same rays as the terrain next to it.
+    vec3 rayLd = DirectionalLightSourceWorldSpaceDirection.xyz;
+    float rayLdLen = length(rayLd);
+    if (isOverworld(FogSkyBlend.g) && rayLdLen > 0.5) {
+        rayLd /= rayLdLen;
+        float rayUp = smoothstep(0.0, 0.07, rayLd.y);
+        if (rayUp > 0.0) {
+            vec3 rayCol = v_absorbColor;
+#if CLOUD_ENABLED
+            if (!isUnderwaterFog()) {
+                outColor += rayCol * (rayUp * (1.0 - gWet))
+                    * cloudShafts(viewDir, rayLd, gl_FragCoord.xy, vec2(0.0));
+            }
+            rayCol *= cloudSunTransmittance(vec3(0.0), rayLd);
+#endif
+            if (!isUnderwaterFog()) {
+                outColor += calcVolumetricRays(viewDir, dist, rayLd, rayCol,
+                    rayUp * (1.0 - 0.7 * gWet), gl_FragCoord.xy, vec4(0.0));
+            }
+#if VOL_UW_ENABLED
+            else {
+                outColor += calcUnderwaterRays(viewDir, dist, rayLd, rayCol,
+                    rayUp, gl_FragCoord.xy, vec4(0.0), ViewPositionAndTime.w);
+            }
+#endif
+        }
+    }
+#endif
 
     outColor = preExposeLighting(outColor,
         texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);

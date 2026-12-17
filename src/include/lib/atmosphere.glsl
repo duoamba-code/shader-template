@@ -164,9 +164,23 @@ vec3 atmScattering(vec3 rayDirection, vec3 lightDirection) {
     return result * 10.5;
 }
 
+// The atmosphere output (atmFixCol) is already a finished, tonemapped colour. The final pass tonemaps
+// again (Hable), which turned white into grey. This is the inverse of that curve, so the sky colour
+// comes out of the final pass the way the atmosphere made it.
+#define SKY_WHITE 0.96   // brightest sky value on screen (linear)
+vec3 skyToScene(vec3 display) {
+    // same constants as hableCurve: A .15, B .50, C .10, D .20, E .02, F .30, white 11.2
+    vec3 k = clamp(display, vec3(0.0), vec3(1.0)) * SKY_WHITE * 0.72513 + 0.066667;
+    vec3 a = 0.15 * (1.0 - k);
+    vec3 b = 0.50 * (0.10 - k);
+    vec3 c = 0.20 * (0.02 - k * 0.30);
+    vec3 x = (-b + sqrt(max(b * b - 4.0 * a * c, vec3(0.0)))) / (2.0 * a);
+    return x / TONEMAP_EXPOSURE_BIAS;
+}
+
 // Linear sky radiance for a world space view direction.
 vec3 calcSkyColor(vec3 dir) {
-    return toLinear(atmFixCol(atmScattering(normalize(dir), gLig))) * SKY_INTENSITY;
+    return skyToScene(toLinear(atmFixCol(atmScattering(normalize(dir), gLig))));
 }
 
 // phaseSunZenith without its Mie term: blend weight (display space) of the haze. len = 0..1 distance.

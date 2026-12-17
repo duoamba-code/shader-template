@@ -17,14 +17,17 @@
 #define CLOUD_SINK_MAX 500.0      // blocks the layer can sink at most
 #define CLOUD_UNITS 2.0          // cloud units per block: lower = bigger clouds
 #define CLOUD_THICK 1120.0       // thickness in cloud units (/ CLOUD_UNITS = blocks)
+#define CLOUD_DETAIL 0.45        // fbm erosion of the edges
+#define CLOUD_TEXTURE 0.55       // fbm light / dark variation on the cloud body (0 = flat)
+#define CLOUD_SHAFT_STRENGTH 0.05 // light beams between clouds (0 = off)
 #define CLOUD_STEPS 72           // safety limit only, the step count follows the ray length
 #define CLOUD_LSTEPS 3
 #define CLOUD_STEP_MIN 50.0      // finest step (cloud units); raise for more speed
 #define CLOUD_STEP_GROW 0.022    // step growth with distance
-#define CLOUD_SOFT 0.22          // edge softness (was 0.05)
+#define CLOUD_SOFT 0.14          // edge softness (was 0.05)
 #define CLOUD_REFL_STEPS 16      // cheaper march for reflections
 #define CLOUD_REFL_LSTEPS 2
-#define CLOUD_RAY_BLOCK 1.0      // how strongly clouds block the light shafts (0..1)
+#define CLOUD_RAY_BLOCK 0.5      // how strongly clouds block the light shafts (0..1)
 #define CLOUD_MAXDIST 8000.0
 #define CLOUD_COVERAGE 0.32
 #define CLOUD_DENSITY 0.1
@@ -76,6 +79,8 @@ vec3 clWarp(vec3 p) {
     return (clWorley(p + vec3(t * 0.7, t * 0.3, -t * 0.5), CL_S * 1.7) - 0.45).xzy * 840.0;
 }
 
+float gClFbm = 0.5;   // fbm value of the last detailed sample, used for shading
+
 // q = warped position, hf = height in the layer (0..1), soft = edge width
 float clBody(vec3 q, float hf, float soft, float detail) {
     if (hf <= 0.0 || hf >= 1.0) return 0.0;
@@ -93,9 +98,12 @@ float clBody(vec3 q, float hf, float soft, float detail) {
     float mid = 0.375;
     float d = smoothstep(mid - soft * 0.5, mid + soft * 0.5, sqrt(cover * prof) * (0.45 + base));
     // erosion only on the edges, where it is visible
-    if (detail > 0.0 && d > 0.0 && d < 0.95) {
+    if (detail > 0.0 && d > 0.0) {
         vec3 e = clWorley(q + vec3(t * 0.5, -t * 1.1, t * 0.3), CL_S * 0.3);
-        float er = 0.3 * detail * (1.0 - (e.r * 0.65 + e.g * 0.35));
+        vec3 e2 = clWorley(q + vec3(-t, t * 0.7, t), CL_S * 0.11);
+        float fbm = e.r * 0.4 + e.g * 0.25 + e.b * 0.1 + e2.r * 0.17 + e2.g * 0.08;
+        gClFbm = mix(0.5, fbm, detail);
+        float er = CLOUD_DETAIL * detail * (1.0 - fbm);
         d = clamp((d - er) / (1.0 - er), 0.0, 1.0);
     }
     return d * CLOUD_DENSITY;
@@ -136,6 +144,23 @@ float cloudSunTransmittance(vec3 relPos, vec3 ld) {
         od += clShape(q, hf, 0.0) * CLOUD_EXT * dt;
     }
     return mix(1.0, exp(-od), CLOUD_RAY_BLOCK);
+}
+
+// Beams in the haze: 6 points along the view ray look towards the light and check the cloud coverage there.
+float cloudShafts(vec3 rd, vec3 ld, vec2 fragCoord, vec2 jitter) {
+    float c = max(dot(rd, ld), 0.0);
+    float glow = c * c * c * c;
+    if (CLOUD_SHAFT_STRENGTH <= 0.0 || glow < 0.02 || ld.y < 0.01) return 0.0;
+    float rnd = fract(sin(dot(fragCoord + jitter * 61.0, vec2(12.9898, 78.233))) * 43758.5453);
+    float lit = 0.0;
+    for (int i = 0; i < 6; i++) {
+        vec3 p = clLocal(rd * (40.0 + 110.0 * (float(i) + rnd)));
+        vec3 q = p + ld * min(max(CLOUD_THICK * 0.2 - p.y, 0.0) / ld.y, 9000.0);
+        vec3 m = clWorley(vec3(q.x, clEvo() * 0.6, q.z) , CL_S * 2.0);
+        float cov = CLOUD_COVERAGE + 0.25 * gWet;
+        lit += 1.0 - smoothstep(0.75 - cov, 0.95 - cov, m.r * 0.75 + m.g * 0.25);
+    }
+    return glow * lit / 6.0 * CLOUD_SHAFT_STRENGTH;
 }
 
 // Composites the clouds over `back`. origin = ray start in blocks relative to the camera. tScene = distance to the surface in blocks (huge for sky).
@@ -180,8 +205,10 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
         vec3 p = ro + rd * ts;
         float hf = p.y / CLOUD_THICK;
         vec3 warp = (hf > 0.0 && hf < 1.0) ? clWarp(p) : vec3(0.0);
-        float soft = CLOUD_SOFT + min(dt * 0.0005, 0.15);
-        float dens = clBody(p + warp, hf, soft, 1.0 - smoothstep(2500.0, 5000.0, ts));
+        float soft = CLOUD_SOFT + min(dt * 0.00025, 0.08);
+        gClFbm = 0.5;
+        float dens = clBody(p + warp, hf, soft, 1.0 - smoothstep(4000.0, 7500.0, ts));
+        float tex = clamp(1.0 + CLOUD_TEXTURE * (gClFbm - 0.5) * 3.0, 0.45, 1.5);
         if (dens <= 0.001) {
             t += stride;
             if (fine && ++empty > 3) fine = false;
@@ -207,7 +234,7 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
 
         vec3 rad = lt * sunCol * max(phase * 2.0, 0.3) + (0.3 + 0.7 * hf) * zen * CLOUD_AMBIENT
             + bounced * clamp01(1.0 - lt) * CLOUD_BOUNCE * dens * 1.5;
-        rad *= vec3(0.95, 0.97, 1.0);
+        rad *= vec3(0.95, 0.97, 1.0) * tex;
         float st = exp(-dens * CLOUD_EXT * stride);
         float w = (1.0 - st) * trans;
         sum += rad * w;

@@ -34,7 +34,7 @@
 #define VOL_CORE_G 0.93          // tight lobe around the sun
 #define VOL_NIGHT_STRENGTH 0.25  // moon shafts relative to the sun shafts
 #define VOL_CORE_WEIGHT 0.0      // 0.25 = as in phaseSunZenith (very bright, narrow centre)
-#define VOL_STRENGTH 0.06        // overall brightness of the shafts
+#define VOL_STRENGTH 0.11        // overall brightness of the shafts
 #define VOL_TEMPORAL 1           // 1 = per frame jitter (needs TAA to be smooth)
 
 // ---- underwater rays: the same shadow map march, but through water ----

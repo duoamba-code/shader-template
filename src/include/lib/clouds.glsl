@@ -17,8 +17,8 @@
 #define CLOUD_SINK_MAX 500.0      // blocks the layer can sink at most
 #define CLOUD_UNITS 2.0          // cloud units per block: lower = bigger clouds
 #define CLOUD_THICK 1120.0       // thickness in cloud units (/ CLOUD_UNITS = blocks)
-#define CLOUD_STEPS 27
-#define CLOUD_LSTEPS 4
+#define CLOUD_STEPS 40
+#define CLOUD_LSTEPS 5
 #define CLOUD_REFL_STEPS 10      // cheaper march for reflections
 #define CLOUD_REFL_LSTEPS 2
 #define CLOUD_RAY_BLOCK 1.0      // how strongly clouds block the light shafts (0..1)
@@ -82,7 +82,7 @@ float clShape(vec3 p, float hf, float detail) {
     if (prof <= 0.0) return 0.0;
     vec3 n = clWorley(q + vec3(0.0, -t, 0.0), CL_S);
     float base = n.r * 0.6 + n.g * 0.28 + n.b * 0.12;
-    float d = smoothstep(0.33, 0.38, sqrt(cover * prof) * (0.45 + base));
+    float d = smoothstep(0.33, 0.42, sqrt(cover * prof) * (0.45 + base));
     if (detail > 0.5 && d > 0.0) {
         vec3 e = clWorley(q + vec3(t * 0.5, -t * 1.1, t * 0.3), CL_S * 0.3);
         float er = 0.32 * (1.0 - (e.r * 0.65 + e.g * 0.35));
@@ -147,21 +147,39 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
     float phase = mix(0.96 / (12.566 * pow(1.04 + 0.4 * c, 1.5)),
                       0.36 / (12.566 * pow(1.64 - 1.6 * c, 1.5)), 0.7);
 
-    float rnd = fract(52.9829189 * fract(dot(fragCoord + jitter * 61.0, vec2(0.06711056, 0.00583715))));
+    float rnd = 0.35 + 0.3 * fract(52.9829189 * fract(dot(fragCoord + jitter * 61.0, vec2(0.06711056, 0.00583715))));
     float dt = (t1 - t0) / float(steps);
     vec3 sum = vec3(0.0);
     float trans = 1.0;
     float dSum = 0.0;
 
-    for (int i = 0; i < steps; i++) {
-        float t = t0 + dt * (float(i) + rnd);
+    // langkah kasar di udara kosong; begitu kena awan mundur satu langkah lalu maju halus (dt/4).
+    // Tanpa ini tepi awan berlapis / bergaris karena simulasi meratakannya dengan 24 frame akumulasi.
+    float fineDt = dt * 0.25;
+    float t = t0 + dt * rnd;
+    float done = t0;
+    bool fine = false;
+    int empty = 0;
+
+    for (int i = 0; i < steps * 3; i++) {
+        if (t >= t1) break;
         vec3 p = ro + rd * t;
         float hf = p.y / CLOUD_THICK;
         float dens = clShape(p, hf, 1.0);
-        if (dens <= 0.001) continue;
+        if (dens <= 0.001) {
+            if (fine && ++empty > 5) fine = false;
+            t += fine ? fineDt : dt;
+            continue;
+        }
+        empty = 0;
+        if (!fine) {
+            fine = true;
+            float back2 = max(t - dt + fineDt, done);
+            if (back2 < t) { t = back2; continue; }
+        }
 
         float od = 0.0;
-        float sl = 90.0;          // 4 langkah x1.9 ~ jangkauan 8 langkah simulasi
+        float sl = 50.0;          // 5 langkah x1.9 ~ jangkauan 8 langkah simulasi
         float dist = 0.0;
         for (int j = 0; j < lsteps; j++) {
             dist += sl;
@@ -176,11 +194,13 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
         vec3 rad = lt * sunCol * max(phase * 2.0, 0.3) + (0.3 + 0.7 * hf) * zen * CLOUD_AMBIENT
             + bounced * clamp01(1.0 - lt) * CLOUD_BOUNCE * dens * 1.5;
         rad *= vec3(0.95, 0.97, 1.0);
-        float st = exp(-dens * CLOUD_EXT * dt);
+        float st = exp(-dens * CLOUD_EXT * fineDt);
         float w = (1.0 - st) * trans;
         sum += rad * w;
         dSum += t * w;
         trans *= st;
+        t += fineDt;
+        done = t;
         if (trans < 0.02) break;
     }
 

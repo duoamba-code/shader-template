@@ -115,3 +115,7 @@
 
 - `CAUSTIC_SPEED` 3 -> 9.
 - `clouds.glsl`: same shape, morph, wind and light formula as the simulation; `CLOUD_UNITS` 2.
+
+# Cloud banding / hatching (fix9)
+
+- Adaptive march (coarse, then dt/4 inside cloud), softer density edge, 5 light steps.

@@ -90,8 +90,12 @@ uniform vec4 MoonDir;
 
 // ---- refraction + caustics (the terrain under the water is re-drawn here) ----
 #define REFRACTION_ENABLED 0          // needs DiffuseLighting, which the vanilla DeferredWater pass does not bind
+// DeferredWater blend state is set by the engine. 1 = it adds the colour as is (premultiplied), so the
+// colour must be multiplied by alpha here; 0 = it multiplies by alpha itself. Test with WATER_DEBUG 6.
+#define WATER_PREMULTIPLY 1
 #define WATER_DEBUG 0                 // 1 = R: bed found, G: pixel accepted, B: final mask | 2 = fract(time * 0.5) as grey (flashes if the clock works)
                                       // 4 = caustic multiplier | 5 = reflected sky + clouds
+                                      // 6 = blend test: red with alpha 0. Water turns red = WATER_PREMULTIPLY 1, no change = 0
                                       // 3 = R: WaterDepth is bound and valid, G: sea-plane fallback in use, B: refraction applied
 #define CLOUD_HDR_MAX 24.0            // cap on the sky + cloud colour used by the water reflection / Snell window
 #define REFRACT_STRENGTH 3.0          // 1 = physical, higher = stronger bend
@@ -136,7 +140,7 @@ vec3 shadeHit(vec2 uv, vec3 fallback) {
     float shadow = NdL > 0.0 ? calcDirectionalShadow(hitPos, n, lightDir, skyLight) : 0.0;
 
     vec3 sun = v_absorbColor * NdL * shadow;
-    vec3 sky = v_scatterColor * skyLight * skyLight * mix(0.55, 1.0, n.y * 0.5 + 0.5);
+    vec3 sky = v_scatterColor * SKY_AMBIENT_MULTIPLIER * skyLight * skyLight * mix(0.55, 1.0, n.y * 0.5 + 0.5);
     return albedo * (sun + sky + blockLight + emissive * EMISSIVE_MATERIAL_INTENSITY);
 }
 
@@ -431,8 +435,13 @@ void main() {
 
     outColor = san(outColor);          // NaN / Inf guard, per channel
     alpha = clamp01(san(alpha));       // a NaN alpha poisons the blend (it was not guarded before)
+#if WATER_PREMULTIPLY
+    outColor *= alpha;
+#endif
     fragColor = vec4(outColor, alpha);
-#if WATER_DEBUG == 4
+#if WATER_DEBUG == 6
+    fragColor = vec4(1.0, 0.0, 0.0, 0.0);
+#elif WATER_DEBUG == 4
     fragColor = vec4(dbgCau * 0.5, 1.0);   // 4 = caustic multiplier only (x0.5): neutral = grey, magenta here = the caustic colour is the culprit
 #elif WATER_DEBUG == 5
     fragColor = vec4(dbgCloud * 0.5, 1.0); // 5 = reflected sky + clouds only (x0.5): magenta here = the cloud colour is the culprit

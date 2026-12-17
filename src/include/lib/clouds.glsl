@@ -27,6 +27,10 @@
 #define CLOUD_SHAFT_STRENGTH 0.05 // light beams between clouds (0 = off)
 #define CLOUD_STEPS 72           // safety limit only, the step count follows the ray length
 #define CLOUD_LSTEPS 3
+// Clock of the drift. 1 = sun angle (the engine does not reliably feed ViewPositionAndTime to the sky passes),
+// 0 = ViewPositionAndTime.w. With 1 the clouds stop if the daylight cycle is off.
+#define CLOUD_CLOCK 1
+#define CLOUD_DAY_LOOPS vec2(1.0, 0.0)   // whole cloud tiles per game day (integers = no jump). 1 = ~7 blocks/s
 #define CLOUD_STEP_MIN 50.0      // finest step (cloud units); raise for more speed
 #define CLOUD_STEP_GROW 0.022    // step growth with distance
 #define CLOUD_SOFT 0.14          // edge softness (was 0.05)
@@ -37,9 +41,10 @@
 #define CLOUD_COVERAGE 0.32
 #define CLOUD_DENSITY 0.1
 #define CLOUD_EXT 0.05
-#define CLOUD_SUN 19.0
-#define CLOUD_AMBIENT 0.75
-#define CLOUD_AIR 0.00008          // fade into the sky with distance
+#define CLOUD_SUN 24.0
+#define CLOUD_AMBIENT 0.62
+#define CLOUD_SHADOW 2.2           // self shadow strength: higher = darker shaded side
+#define CLOUD_AIR 0.000045         // fade into the sky with distance
 #define CLOUD_WIND vec2(2.4, 0.9)  // satuan awan per detik (T4_CL_WINDX / Z)
 #define CLOUD_EVO 30.5             // T4_WL_EVO
 #define CLOUD_EVO_SCALE 0.15       // pengali kecepatan perubahan bentuk
@@ -53,7 +58,7 @@
 #define CLOUD_BK_N 128             // px per slice (XZ)
 #define CLOUD_BK_NY 16             // slices over the cloud thickness
 #define CLOUD_BK_COLS 4            // slices per row: 512 / CLOUD_BK_N
-#define CLOUD_BK_LIGHT 1           // 1 = read the baked light (sun fixed at the baked direction), 0 = march the light through the baked density (follows the real sun, slower)
+#define CLOUD_BK_LIGHT 0           // 0 = march the light through the baked density (follows the real sun), 1 = baked light (fixed sun, faster, flat)
 #define CLOUD_BK_EROSION 1         // 1 = animated fbm erosion on the cloud edges (2 Worley reads where there is cloud), 0 = pure bake
 #define CLOUD_BK_TIME 0.0          // shape time (s) frozen into the bake
 #define CLOUD_BK_SUN_EL 60.0       // sun elevation (deg) of the baked light (read by the bake tool only)
@@ -90,6 +95,20 @@ vec3 clWorley(vec3 q, float sc) {
 // waktu perubahan bentuk
 float clEvo() {
     return ViewPositionAndTime.w * CLOUD_EVO * CLOUD_EVO_SCALE;
+}
+
+// 0..1 over one game day, from the sun angle (SunDir is declared by the including shader)
+float clDayPhase() {
+    if (dot(SunDir.xy, SunDir.xy) < 1e-6) return 0.0;
+    return fract(atan(SunDir.y, SunDir.x) * 0.15915494);
+}
+
+vec2 clWind() {
+#if CLOUD_CLOCK
+    return clDayPhase() * CL_W * CLOUD_DAY_LOOPS;
+#else
+    return CLOUD_WIND * ViewPositionAndTime.w;
+#endif
 }
 
 // domain warp: varies slowly, so one value is shared by a view sample and its light samples
@@ -172,9 +191,18 @@ float clBakedDensity(vec3 p, float hf, float detail) {
     float d = clBk(CLOUD_BK_LAYER_D, p.xz, hf);
 #if CLOUD_BK_EROSION
     if (detail > 0.0 && d > 0.0) {
+#if CLOUD_CLOCK
+        // whole vertical periods per day, so the edges evolve without a jump when the day wraps
+        float ph = clDayPhase();
+        vec3 o1 = vec3(0.0, -ph * 8.0 * CL_S * 0.3, 0.0);
+        vec3 o2 = vec3(0.0, ph * 20.0 * CL_S * 0.11, 0.0);
+#else
         float t = clEvo();
-        vec3 e = clWorley(p + vec3(t * 0.5, -t * 1.1, t * 0.3), CL_S * 0.3);
-        vec3 e2 = clWorley(p + vec3(-t, t * 0.7, t), CL_S * 0.11);
+        vec3 o1 = vec3(t * 0.5, -t * 1.1, t * 0.3);
+        vec3 o2 = vec3(-t, t * 0.7, t);
+#endif
+        vec3 e = clWorley(p + o1, CL_S * 0.3);
+        vec3 e2 = clWorley(p + o2, CL_S * 0.11);
         float fbm = e.r * 0.4 + e.g * 0.25 + e.b * 0.1 + e2.r * 0.17 + e2.g * 0.08;
         gClFbm = mix(0.5, fbm, detail);
         float er = CLOUD_DETAIL * detail * (1.0 - fbm);
@@ -213,7 +241,7 @@ float cloudSink() {
 vec3 clLocal(vec3 relPos) {
     vec3 p = relPos - WorldOrigin.xyz;
     p = vec3(p.x, p.y - (CLOUD_BASE_Y - cloudSink()), p.z) * CLOUD_UNITS;
-    p.xz -= CLOUD_WIND * ViewPositionAndTime.w;
+    p.xz -= clWind();
     return p;
 }
 
@@ -315,7 +343,7 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
         float lt = clamp(clBk(CLOUD_BK_LAYER_L, p.xz, hf) * 2.0, 0.0, 2.0);
 #else
         float od = 0.0;
-        float sl = 100.0;
+        float sl = 90.0;
         float dist = 0.0;
         for (int j = 0; j < lsteps; j++) {
             vec3 lp = p + ld * (dist + sl * 0.5);
@@ -329,11 +357,12 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
             dist += sl;
             sl *= 2.6;
         }
-        float tr = exp(-od);
-        float lt = mix(tr * 2.0, tr * (2.0 - exp(-od * 2.0)), 0.5);
+        od *= CLOUD_SHADOW;
+        // direct light + a weak, deeper reaching multiple scattering term
+        float lt = 1.5 * exp(-od) + 0.4 * exp(-od * 0.2);
 #endif
 
-        vec3 rad = lt * sunCol * max(phase * 2.0, 0.3) + (0.3 + 0.7 * hf) * zen * CLOUD_AMBIENT
+        vec3 rad = lt * sunCol * max(phase * 2.0, 0.3) + mix(0.3, 1.0, smoothstep(0.0, 0.7, hf)) * zen * CLOUD_AMBIENT
             + bounced * clamp01(1.0 - lt) * CLOUD_BOUNCE * dens * 1.5;
         rad *= vec3(0.95, 0.97, 1.0) * tex;
         float st = exp(-dens * CLOUD_EXT * stride);

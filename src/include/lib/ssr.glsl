@@ -43,6 +43,21 @@ vec2 ssrNdcToUv(vec2 ndc) {
     return uv;
 }
 
+vec2 ssrUvToNdc(vec2 uv) {
+    vec2 n = uv * 2.0 - 1.0;
+#if !TRANSPILE_TARGET__GLSL
+    n.y = -n.y;
+#endif
+    return n;
+}
+
+// World position (camera relative) -> screen uv. false = behind the camera or off screen.
+bool ssrProject(vec3 p, out vec2 uv) {
+    vec4 c = u_viewProj * vec4(p, 1.0);
+    uv = ssrNdcToUv(c.xy / max(c.w, 1e-4));
+    return c.w > 0.05 && all(greaterThan(uv, vec2(0.002))) && all(lessThan(uv, vec2(0.998)));
+}
+
 // Exact (point sampled) depth: bilinear depth blends a near and a far surface into a floating
 // one, which is a source of ghost hits and holes along silhouettes.
 float ssrFetchDepth(sampler2D depthTex, vec2 uv) {

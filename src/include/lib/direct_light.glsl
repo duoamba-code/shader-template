@@ -73,20 +73,6 @@ vec3 calcPenumbraBand(float sunF, float shadow, vec3 absorbColor) {
     return PENUMBRA_BAND_COLOR * (band * sunUp * hasLight);
 }
 
-// Soft diffuse only (kept for callers that do not have PBR data).
-vec3 calcDirectionalLight(
-    vec3 albedo,
-    vec3 worldPos,
-    vec3 normal,
-    vec3 lightDir,
-    vec3 absorbColor,
-    float skyLightmap
-) {
-    float shadow = calcDirectionalShadow(worldPos, normal, lightDir, skyLightmap);
-    float sunF = diffuseDirect(normal, lightDir);
-    return (absorbColor * sunF * shadow + calcPenumbraBand(sunF, shadow, absorbColor)) * albedo;
-}
-
 // Lambert diffuse (normal-mapped) + GGX specular, with normal-map self shadowing.
 //   diffuseColor : albedo * (1 - metalness)
 //   f0           : mix(0.04, albedo, metalness)

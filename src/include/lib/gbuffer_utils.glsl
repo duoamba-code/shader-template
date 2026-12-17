@@ -69,10 +69,4 @@ vec3 applyBillboard(vec3 center, vec3 billboardParams) {
     return center - (up * (billboardParams.z - 0.5) + right * (billboardParams.x - 0.5));
 }
 
-vec3 blendRNM(vec3 n1, vec3 n2) {
-    n1 += vec3(0.0, 0.0, 1.0);
-    n2 *= vec3(-1.0, -1.0, 1.0);
-    return normalize(n1 * dot(n1, n2) / n1.z - n2);
-}
-
 #endif

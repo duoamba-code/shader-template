@@ -120,3 +120,25 @@
 - Snell window: scene di atas air + langit + awan (final pass), permukaan dari bawah hanya cermin (alpha = Fresnel), tepi mengikuti gelombang (UW_WAVE_GAIN).
 - Vol rays dalam air: pusat mengikuti matahari yang dibiaskan, beam radial + inti lembut (VOL_UW_BEAMS, VOL_UW_CORE).
 - Caustic timbul (CAUSTIC_RELIEF, CAUSTIC_BEND, satuan blok). Air dari atas lebih gelap di tengah (WATER_CENTER_TINT).
+
+# Fix 13 (lighter + one logic)
+- Vol rays: `calcVolumetricRays` + `calcUnderwaterRays` -> ONE `calcVolRays(uw, ...)` (same loop, medium picked once per pixel), and the code the
+  final pass and the water pass both repeated (celestial fade, cloud beams, cloud transmittance) -> `volSceneRays()`. Each pass is ONE call.
+  Fewer samples on short rays (`4 + rayLen * 0.2`, max VOL_STEPS); under water ONE shadow lookup per step (entry point at the surface,
+  `VOL_UW_LOCAL_SHADOW 1` brings the second one back); Snell window pixels with total reflection skip the march; the water pass skips it
+  from below where alpha ~ 0 (the final pass already did it).
+- Caustics: `waterCaustics` (RGB, 6 fetches) + `waterCausticsLite` -> ONE scalar `waterCaustic(cu, t, fw, contrast)`. The relief and the small
+  colour split come from the same 3 taps.
+- Water pass: dead refraction block (REFRACTION_ENABLED 0, WaterDepth never bound) removed, shared `ssrUvToNdc` / `ssrProject` in ssr.glsl.
+- Unused functions removed: applyDistanceFog, calcFogColor, calcVanillaFogFactor, blendRNM, clEvoShape, projToView, viewToProj,
+  unpackSubsurface, calcDirectionalLight.
+- POM 16x / 32x pack (colour-encoded normals): the height is BILINEAR between texel centres (was constant per texel = staircase).
+  The 4 corners share their fetches (convolution form), 8 * POM_ENC_RADIUS fetches per lookup. Detection unchanged: see POM_DEBUG_SOURCE 1
+  (yellow = edge-encoded normals).
+
+# Fix 14 (same picture, fewer instructions)
+- Final pass: the colour of the light (`calcBaseLighting`) comes from the vertex stage as a flat varying (was per pixel).
+- Final pass: `uwD` reuses `bedDepth` (the same value), the water mask is not read again for the caustics test, `waterFogDepthAt` reads the
+  mask once less and skips the depth fetch of taps outside the water.
+- `atlasBilinear`: integer `%` -> bit mask (tiles are 512 / 256 px). Used by every wave, caustic and beam tap.
+- Water pass: the sky haze colour is only computed where the surface is open to the sky.

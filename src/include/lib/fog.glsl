@@ -30,24 +30,6 @@ void initAtmosphere() {
     setupAtmosphere(SunDir.xyz, 1.0 - clamp01(SunColor.r), isUnderwaterFog() ? 1.0 : 0.0);
 }
 
-vec3 calcFogColor() {
-    return toLinear(FogColor.rgb);
-}
-
-// Game fog factor (0 near, 1 at the render distance edge).
-float calcVanillaFogFactor(float worldDist) {
-    return clamp(
-        (worldDist / FogAndDistanceControl.z + RenderChunkFogAlpha.x - FogAndDistanceControl.x)
-            * FogAndDistanceControl.y,
-        0.0, 1.0
-    );
-}
-
-// Plain game distance fog (only for dimensions without an atmosphere; NOT used under water any more).
-vec3 applyDistanceFog(vec3 color, float worldDist) {
-    return mix(color, calcFogColor(), calcVanillaFogFactor(worldDist));
-}
-
 // 0 = no fog, 1 = fully fogged.
 float calcFogAmount(float worldDist, vec3 viewDir) {
     // under water: how much of the colour is lost to the medium (physically based, lib/water_medium.glsl)

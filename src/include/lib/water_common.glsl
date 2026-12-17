@@ -33,8 +33,10 @@ vec4 atlasBilinear(vec2 uv, int layer, ivec2 origin, int tile) {
     vec2 st = fract(uv) * float(tile) - 0.5;
     ivec2 i = ivec2(floor(st));
     vec2 f = st - vec2(i);
-    ivec2 w0 = (i + tile) % tile;
-    ivec2 w1 = (i + 1 + tile) % tile;
+    // tile is a power of two (512 / 256 px of rand.png): a mask is the same as the modulo, without the integer divide
+    int m = tile - 1;
+    ivec2 w0 = (i + tile) & m;
+    ivec2 w1 = (i + 1 + tile) & m;
     vec4 a = texelFetch(s_CausticsTexture, ivec3(origin + w0, layer), 0);
     vec4 b = texelFetch(s_CausticsTexture, ivec3(origin + ivec2(w1.x, w0.y), layer), 0);
     vec4 c = texelFetch(s_CausticsTexture, ivec3(origin + ivec2(w0.x, w1.y), layer), 0);

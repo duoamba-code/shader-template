@@ -211,15 +211,6 @@ float clShapeAny(vec3 p, float hf, float detail) {
 #endif
 }
 
-// time of the shape that the light shafts follow (frozen to the bake when baked)
-float clEvoShape() {
-#if CLOUD_BAKED
-    return CLOUD_BK_TIME * CLOUD_EVO * CLOUD_EVO_SCALE;
-#else
-    return clEvo();
-#endif
-}
-
 // How far the layer has sunk because of the player's height (one value per frame: the camera height).
 float cloudSink() {
     float camY = -WorldOrigin.y;                                   // absolute camera height (same convention as clLocal)

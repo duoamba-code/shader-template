@@ -122,10 +122,6 @@ float unpackMetalness(float metalnessSubsurface) {
     return clamp(255.0 / 127.0 * (metalnessSubsurface - 128.0 / 255.0), 0.0, 1.0);
 }
 
-float unpackSubsurface(float metalnessSubsurface) {
-    return clamp(255.0 / 127.0 * (127.0 / 255.0 - metalnessSubsurface), 0.0, 1.0);
-}
-
 vec3 calcNormalFromHeightmap(sampler2D heightmapTex, vec2 heightmapUV) {
     const float kHeightMapPixelEdgeWidth     = 0.08333333333333333;
     const float kRecipHeightMapDepth         = 0.25;
@@ -441,30 +437,49 @@ vec4 pomFetchEnc(sampler2D tex, PomTile t, ivec2 rel) {
     return texelFetch(tex, t.encMin + w, 0);
 }
 
-// Height (0 = mean level, + = raised) from colour-encoded edge normals. h(p) - h(p + k*d) is the sum of the
-// edge steps between them, and far away is the mean level on average: a tapered sum over 4 directions.
+// Height (0 = mean level, + = raised) from colour-encoded edge normals, BILINEAR between texel centres.
+// Height of one texel = tapered sum of the edge steps in 4 directions (h(p) - h(p + k*d) is the sum of the steps
+// between them, and far away is the mean level on average). The tapered sum over k = 1..R with weight (R - k + 1)
+// is a plain convolution: texel m of the line counts with (R - m)(R - m + 1) / 2. So the 4 corners of the bilinear
+// cell share their fetches: one pass along the 2 rows and one along the 2 columns (8 R fetches for all 4 corners,
+// instead of 16 R for 4 separate lookups). Before this the height was constant per texel = a staircase.
+float pomEncW(int m) {
+    float a = float(POM_ENC_RADIUS - m);
+    return (m < 0 || m >= POM_ENC_RADIUS) ? 0.0 : 0.5 * a * (a + 1.0);
+}
+
 float pomHeightFromEnc(sampler2D tex, PomTile t, vec2 local) {
-    vec2 p = (t.nOrigin + t.nJ * fract(local)) * t.texSize;
+    vec2 p = (t.nOrigin + t.nJ * fract(local)) * t.texSize - 0.5;   // texel centres sit on integers
     ivec2 c = ivec2(floor(p)) - t.encMin;
-    const float kNorm = 2.0 / float(POM_ENC_RADIUS * (POM_ENC_RADIUS + 1));
-    float h = 0.0;
-    for (int dir = 0; dir < 4; dir++) {
-        ivec2 d = dir == 0 ? ivec2(1, 0) : (dir == 1 ? ivec2(-1, 0) : (dir == 2 ? ivec2(0, 1) : ivec2(0, -1)));
-        float cum = 0.0;
-        float acc = 0.0;
-        for (int k = 1; k <= POM_ENC_RADIUS; k++) {
-            vec4 e = pomFetchEnc(tex, t, c + d * (k - 1));
-            float v = dir == 0 ? e.g : (dir == 1 ? e.a : (dir == 2 ? e.b : e.r));
-            cum += 2.0 * v - 1.0;                    // this texel is `cum` higher than the one k steps away
-            acc += cum * float(POM_ENC_RADIUS - k + 1);
-        }
-        h += acc * kNorm;
+    vec2 f = fract(p);
+    vec4 h = vec4(0.0);   // corners: x = (0,0)  y = (1,0)  z = (0,1)  w = (1,1)
+    for (int x = 1 - POM_ENC_RADIUS; x <= POM_ENC_RADIUS; x++) {
+        vec4 e0 = pomFetchEnc(tex, t, c + ivec2(x, 0));
+        vec4 e1 = pomFetchEnc(tex, t, c + ivec2(x, 1));
+        // +x edges (g) count from the corner towards +x, -x edges (a) towards -x
+        float p0 = 2.0 * e0.g - 1.0, n0 = 2.0 * e0.a - 1.0;
+        float p1 = 2.0 * e1.g - 1.0, n1 = 2.0 * e1.a - 1.0;
+        h.x += p0 * pomEncW(x)     + n0 * pomEncW(-x);
+        h.y += p0 * pomEncW(x - 1) + n0 * pomEncW(1 - x);
+        h.z += p1 * pomEncW(x)     + n1 * pomEncW(-x);
+        h.w += p1 * pomEncW(x - 1) + n1 * pomEncW(1 - x);
     }
-    h *= 0.25;
+    for (int y = 1 - POM_ENC_RADIUS; y <= POM_ENC_RADIUS; y++) {
+        vec4 e0 = pomFetchEnc(tex, t, c + ivec2(0, y));
+        vec4 e1 = pomFetchEnc(tex, t, c + ivec2(1, y));
+        float p0 = 2.0 * e0.b - 1.0, n0 = 2.0 * e0.r - 1.0;   // +y edges (b), -y edges (r)
+        float p1 = 2.0 * e1.b - 1.0, n1 = 2.0 * e1.r - 1.0;
+        h.x += p0 * pomEncW(y)     + n0 * pomEncW(-y);
+        h.z += p0 * pomEncW(y - 1) + n0 * pomEncW(1 - y);
+        h.y += p1 * pomEncW(y)     + n1 * pomEncW(-y);
+        h.w += p1 * pomEncW(y - 1) + n1 * pomEncW(1 - y);
+    }
+    h *= 0.25 * 2.0 / float(POM_ENC_RADIUS * (POM_ENC_RADIUS + 1));
+    float r = mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y);
 #if POM_ENC_INVERT
-    h = -h;
+    r = -r;
 #endif
-    return h;
+    return r;
 }
 
 // Depth 0 (top) .. 1 (deepest) at a tile local position.

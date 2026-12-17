@@ -88,20 +88,13 @@ uniform vec4 MoonDir;
 #define WATER_FRESNEL_F0 0.02         // base reflectance looking straight down (physical water: 0.02)
 #define WATER_FRESNEL_GAIN 1.0        // multiplier on the whole curve (1.0 = plain split-sum BRDF with the F0 above)
 
-// ---- refraction + caustics (the terrain under the water is re-drawn here) ----
-#define REFRACTION_ENABLED 0          // needs DiffuseLighting, which the vanilla DeferredWater pass does not bind
 // DeferredWater blend state is set by the engine. 1 = it adds the colour as is (premultiplied), so the
 // colour must be multiplied by alpha here; 0 = it multiplies by alpha itself. Test with WATER_DEBUG 6.
 #define WATER_PREMULTIPLY 1
-#define WATER_DEBUG 0                 // 1 = R: bed found, G: pixel accepted, B: final mask | 2 = fract(time * 0.5) as grey (flashes if the clock works)
-                                      // 4 = caustic multiplier | 5 = reflected sky + clouds
+#define WATER_DEBUG 0                 // 2 = fract(time * 0.5) as grey (flashes if the clock works) | 5 = reflected sky + clouds
                                       // 6 = blend test: red with alpha 0. Water turns red = WATER_PREMULTIPLY 1, no change = 0
-                                      // 3 = R: WaterDepth is bound and valid, G: sea-plane fallback in use, B: refraction applied
 #define UW_RIPPLE 2.5                 // ripple contrast of the mirror seen from below (0 = off)
 #define CLOUD_HDR_MAX 24.0            // cap on the sky + cloud colour used by the water reflection / Snell window
-#define REFRACT_STRENGTH 3.0          // 1 = physical, higher = stronger bend
-#define REFRACT_MAX_THICK 12.0        // blocks: the refracted ray is not followed deeper than this (screen offset stays sane)
-#define REFRACT_FRONT_MARGIN 0.4      // blocks: something this much nearer than the water at the refracted pixel = not water bed, rejected
 // absorption / scattering / in-scatter light: lib/water_medium.glsl (shared with the under-water fog, so both sides match)
 
 layout(location = 0) flat in vec3 v_scatterColor;
@@ -145,54 +138,19 @@ vec3 shadeHit(vec2 uv, vec3 fallback) {
     return albedo * (sun + sky + blockLight + emissive * EMISSIVE_MATERIAL_INTENSITY);
 }
 
-vec2 uvToNdc(vec2 uv) {
-    vec2 n = uv * 2.0 - 1.0;
-#if !TRANSPILE_TARGET__GLSL
-    n.y = -n.y;
-#endif
-    return n;
-}
-
-vec2 worldToUv(vec3 p) {
-    vec4 c = u_viewProj * vec4(p, 1.0);
-    vec2 uv = c.xy / c.w * 0.5 + 0.5;
-#if !TRANSPILE_TARGET__GLSL
-    uv.y = 1.0 - uv.y;
-#endif
-    return uv;
-}
-
 void main() {
-    // Two depth buffers: the nearer one is the water surface, the farther one the bed under it
-    // (whichever way round the engine fills them). Without water both are the same / the bed is far.
-    float depthA = sampleDepth(s_SceneDepth, v_texcoord0);
-    float depthB = depthA;   // WaterDepth is not bound in this pass
-    // WaterDepth is only real if the engine bound it for this pass; unbound it reads a constant (0 or 1), or
-    // it equals SceneDepth where there is no separate bed. Then there is only ONE depth to work with.
-    bool wdOk = depthB > 1e-6 && depthB < 0.99999 && abs(depthA - depthB) > 1e-6;
+    // SceneDepth is the bed under the water (the surface has no depth of its own here). If that point lies under the
+    // sea level, the water surface is where the view ray crosses the sea plane. (Sea level water only.)
+    float depth = sampleDepth(s_SceneDepth, v_texcoord0);
     float ySurfRel = WATER_SURFACE_Y - WAVE_WORLD_SIGN * WorldOrigin.y;   // sea level, camera relative
-    float depth = min(depthA, depthB);          // water surface
-    float depthBed = max(depthA, depthB);       // bed
     vec3 worldPos = projToWorld(vec3(v_projPos, depth), u_invViewProj);
-    bool fbBed = false;
-    if (!wdOk) {
-        // Fallback: the single depth. If that point lies under the sea level it is the bed, and the water
-        // surface is where the view ray crosses the sea plane. (Only sea level water; WaterDepth handles the rest.)
-        depth = depthA;
-        depthBed = depthA;
-        vec3 pOne = projToWorld(vec3(v_projPos, depthA), u_invViewProj);
-        float dOne = length(pOne);
-        vec3 vd = pOne / max(dOne, EPS_4);
+    {
+        float dOne = length(worldPos);
+        vec3 vd = worldPos / max(dOne, EPS_4);
         float tS = vd.y < -1e-3 ? ySurfRel / vd.y : -1.0;
-        if (pOne.y < ySurfRel - 0.15 && tS > 0.0 && tS < dOne - 0.05) {
-            worldPos = vd * tS;
-            fbBed = true;
-        } else {
-            worldPos = pOne;
-        }
+        if (worldPos.y < ySurfRel - 0.15 && tS > 0.0 && tS < dOne - 0.05) worldPos = vd * tS;
     }
-    float dbgBed = 0.0, dbgOk = 0.0, dbgV = 0.0;
-    vec3 dbgCloud = vec3(0.0), dbgCau = vec3(0.0);
+    vec3 dbgCloud = vec3(0.0);
 
     float dist = length(worldPos);
     vec3 viewDir = worldPos / max(dist, EPS_4);
@@ -219,7 +177,7 @@ void main() {
             v_texcoord0 * vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0))), 0) & 0xFFFFu;
         float skyLight = float(water16.a & 0xFFu) / 255.0;
         float skyVisible = isOverworld(FogSkyBlend.g) ? smoothstep(0.5, 1.0, skyLight) : 0.0;
-        vec3 skyRefl = calcAerialColor(R);
+        vec3 skyRefl = skyVisible > 0.0 ? calcAerialColor(R) : vec3(0.0);
 
         vec2 hitUv;
         float hitDist;
@@ -244,78 +202,8 @@ void main() {
             reflection = mix(reflection, hitColor, confidence);
         }
 
-        alpha = mix(WATER_ALPHA, 1.0, fresnel);
-
-#if REFRACTION_ENABLED
-        // ---- refraction: follow the refracted view ray to the bed, redraw the bed from the lit scene ----
-        // the nearer of the two depth buffers is the water surface, the farther one the bed
-        float dFar = depthBed;
-        vec3 bedPos0 = projToWorld(vec3(v_projPos, min(dFar, 0.999999)), u_invViewProj);
-        float thick0 = length(bedPos0 - worldPos);
-        float hasBed = (dFar < 0.99999 && thick0 > 0.05) ? 1.0 : 0.0;
-
-        vec3 lightDirC = DirectionalLightSourceWorldSpaceDirection.xyz;
-        float lightLenC = max(length(lightDirC), 1e-4);
-        lightDirC /= lightLenC;
-        vec3 rs = refract(-lightDirC, vec3(0.0, 1.0, 0.0), 1.0 / WATER_IOR);   // sun ray inside the water
-        float rsY = min(rs.y, -0.15);
-
-        // pixel footprint for the caustic fade, from the un-refracted bed point (derivatives: uniform flow)
-        float uD0 = max(worldPos.y - bedPos0.y, 0.0);
-        vec2 cu0 = bedPos0.xz + WAVE_WORLD_SIGN * WorldOrigin.xz - rs.xz / (-rsY) * uD0;
-        float fw = min(max(length(dFdx(cu0)), length(dFdy(cu0))), 2.0);
-
-        vec3 rdir = refract(viewDir, normal, 1.0 / WATER_IOR);
-        // REFRACT_STRENGTH > 1 exaggerates the bend (real refraction of a near flat surface is subtle)
-        vec3 hitP = worldPos + (viewDir + (rdir - viewDir) * REFRACT_STRENGTH) * min(thick0, REFRACT_MAX_THICK);
-        vec2 ruv = worldToUv(hitP);
-        vec2 edge = smoothstep(vec2(0.0), vec2(0.03), ruv) * (1.0 - smoothstep(vec2(0.97), vec2(1.0), ruv));
-        vec2 ruvC = clamp(ruv, vec2(0.002), vec2(0.998));
-
-        float dR = sampleDepth(s_SceneDepth, ruvC);
-        float dRW = wdOk ? sampleDepth(s_WaterDepth, ruvC) : dR;
-        float farR = max(dR, dRW);
-        float nearR = min(dR, dRW);
-        vec3 bedR = projToWorld(vec3(uvToNdc(ruvC), min(farR, 0.999999)), u_invViewProj);
-        vec3 nearP = projToWorld(vec3(uvToNdc(ruvC), min(nearR, 0.999999)), u_invViewProj);
-        // reject: no bed there (sky) or something stands in front of the water at that pixel (player, mob, shore)
-        float okR = (farR < 0.99999 && length(nearP) > dist - REFRACT_FRONT_MARGIN) ? 1.0 : 0.0;
-        // without WaterDepth the only test is "is that point under the sea level" (land / shore / objects are above it)
-        if (!wdOk) okR = (farR < 0.99999 && bedR.y < ySurfRel - 0.1) ? 1.0 : 0.0;
-        float v = hasBed * okR * edge.x * edge.y;
-        dbgBed = hasBed; dbgOk = okR; dbgV = v;
-
-        vec3 bedCol = texture(s_DiffuseLighting, ruvC).rgb;
-        float thickR = length(bedR - worldPos);
-        float uD = max(worldPos.y - bedR.y, 0.0);
-        // The bed is lit through the water (light attenuation by depth) and seen through the water (fog along
-        // the view path). Both are the SAME functions the under-water camera uses (lib/water_medium.glsl).
-        vec3 litAtten = waterLightAtten(uD);
-
-        // caustics on the bed, only where the sun reaches it
-        float sunLit = 0.0;
-        if (lightLenC > 0.5) {
-            float lUp = smoothstep(0.0, 0.1, lightDirC.y);
-            sunLit = lUp * calcDirectionalShadow(bedR, vec3(0.0, 1.0, 0.0), lightDirC, 1.0);
-        }
-        vec2 cu = bedR.xz + WAVE_WORLD_SIGN * WorldOrigin.xz - rs.xz / (-rsY) * uD;
-        vec3 cau = waterCaustics(cu, waterTime(), fw);
-        dbgCau = cau;
-        vec3 cauMul = mix(vec3(1.0), cau, CAUSTIC_STRENGTH * CAUSTIC_DIRECT_SHARE * sunLit);
-
-        // only blend where the refraction was accepted: mix(a, NaN, 0.0) would still be NaN
-        if (v > 0.0) {
-            vec3 seen = san(applyWaterFog(san(bedCol) * litAtten * cauMul, thickR, rdir));
-            outColor = mix(outColor, seen, v);
-            alpha = mix(alpha, 1.0, v);
-        }
-#endif
-#if REFRACTION_ENABLED
-        outColor = mix(outColor, reflection, fresnel);
-#else
-        outColor = reflection;      // alpha = fresnel, jadi dst*(1-F) + refleksi*F
+        outColor = reflection;      // alpha = fresnel, so dst * (1 - F) + reflection * F
         alpha = fresnel;
-#endif
 
         // Direct sun / moon: Cook-Torrance with a stretched GGX lobe + the real shadow map.
         vec3 lightDir = DirectionalLightSourceWorldSpaceDirection.xyz;
@@ -358,7 +246,7 @@ void main() {
         hitDist = san(hitDist);
         if (confidence > 0.0) {
             // lit scene at the hit, lit through the water like the rest of the bed, then fogged along the ray
-            vec3 hitP = projToWorld(vec3(uvToNdc(hitUv), sampleDepth(s_SceneDepth, hitUv)), u_invViewProj);
+            vec3 hitP = projToWorld(vec3(ssrUvToNdc(hitUv), sampleDepth(s_SceneDepth, hitUv)), u_invViewProj);
             uint hitA = texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(
                 hitUv * vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0))), 0).a;
             float hitD = (1.0 - float(hitA & 0xFFu) / 255.0) * WATER_SKY_BLOCKS;
@@ -386,34 +274,11 @@ void main() {
     outColor = applyAerialFog(outColor, worldPos);
 
 #if VOL_ENABLED
-    // The water surface is blended over the finished scene and would hide its shafts: march them again up to
-    // the surface, so open water gets the same rays as the terrain next to it.
-    vec3 rayLd = DirectionalLightSourceWorldSpaceDirection.xyz;
-    float rayLdLen = length(rayLd);
-    if (isOverworld(FogSkyBlend.g) && rayLdLen > 0.5) {
-        rayLd /= rayLdLen;
-        float rayUp = smoothstep(0.0, 0.07, rayLd.y) * volCelestialFade(rayLd);
-        if (rayUp > 0.0) {
-            vec3 rayCol = v_absorbColor;
-#if CLOUD_ENABLED
-            if (!isUnderwaterFog()) {
-                outColor += volLightColor(rayCol, viewDir, rayLd) * (rayUp * (1.0 - gWet))
-                    * cloudShafts(viewDir, rayLd, gl_FragCoord.xy, vec2(0.0), dist);
-            }
-            rayCol *= cloudSunTransmittance(vec3(0.0), rayLd);
-#endif
-            if (!isUnderwaterFog()) {
-                outColor += calcVolumetricRays(viewDir, dist, rayLd, rayCol,
-                    rayUp * (1.0 - 0.7 * gWet), gl_FragCoord.xy, vec4(0.0));
-            }
-#if VOL_UW_ENABLED
-            else {
-                outColor += calcUnderwaterRays(viewDir, dist, rayLd, rayCol,
-                    rayUp, gl_FragCoord.xy, vec4(0.0), waterTime());
-            }
-#endif
-        }
-    }
+    // The water surface is blended over the finished scene and would hide its shafts: march them again up to the
+    // surface, so open water gets the same rays as the terrain next to it. From below only where the mirror shows
+    // (alpha ~ 0 = the Snell window: the final pass already marched that part).
+    if (!(isUnderwaterFog() && alpha < 0.03))
+        outColor += volSceneRays(viewDir, dist, dist, v_absorbColor, 1.0, gl_FragCoord.xy, vec4(0.0));
 #endif
 
     outColor = preExposeLighting(outColor,
@@ -427,14 +292,6 @@ void main() {
     fragColor = vec4(outColor, alpha);
 #if WATER_DEBUG == 6
     fragColor = vec4(1.0, 0.0, 0.0, 0.0);
-#elif WATER_DEBUG == 4
-    fragColor = vec4(dbgCau * 0.5, 1.0);   // 4 = caustic multiplier only (x0.5): neutral = grey, magenta here = the caustic colour is the culprit
-#elif WATER_DEBUG == 5
-    fragColor = vec4(dbgCloud * 0.5, 1.0); // 5 = reflected sky + clouds only (x0.5): magenta here = the cloud colour is the culprit
-#elif WATER_DEBUG == 1
-    fragColor = vec4(dbgBed, dbgOk, dbgV, 1.0);
-#elif WATER_DEBUG == 3
-    fragColor = vec4(wdOk ? 1.0 : 0.0, fbBed ? 1.0 : 0.0, dbgV, 1.0);
 #elif WATER_DEBUG == 2
     fragColor = vec4(vec3(fract(ViewPositionAndTime.w * 0.5)), 1.0);
 #endif

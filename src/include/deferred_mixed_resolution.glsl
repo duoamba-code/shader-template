@@ -27,7 +27,7 @@ layout(location = 0) out vec2 v_texcoord0;
 #if DISCRETE_INDIRECT_COMBINED_LIGHTING_PASS || DIRECTIONAL_LIGHTING_PASS
 layout(location = 1) flat out vec3 v_scatterColor;
 #endif
-#if DIRECTIONAL_LIGHTING_PASS
+#if DIRECTIONAL_LIGHTING_PASS || SURFACE_RADIANCE_UPSCALE_PASS
 layout(location = 2) flat out vec3 v_absorbColor;
 #endif
 #if DIRECTIONAL_LIGHTING_PASS || SURFACE_RADIANCE_UPSCALE_PASS || DISCRETE_INDIRECT_COMBINED_LIGHTING_PASS
@@ -36,11 +36,11 @@ layout(location = 3) out vec2 v_projPos;
 
 void main() {
     v_texcoord0 = a_texcoord0;
-#if DIRECTIONAL_LIGHTING_PASS || DISCRETE_INDIRECT_COMBINED_LIGHTING_PASS
+#if DIRECTIONAL_LIGHTING_PASS || DISCRETE_INDIRECT_COMBINED_LIGHTING_PASS || SURFACE_RADIANCE_UPSCALE_PASS
     vec3 absorbColor, scatterColor;
     calcBaseLighting(SunDir.xyz, MoonDir.xyz, SunColor.r, absorbColor, scatterColor);
 #endif
-#if DIRECTIONAL_LIGHTING_PASS
+#if DIRECTIONAL_LIGHTING_PASS || SURFACE_RADIANCE_UPSCALE_PASS
     v_absorbColor = absorbColor;
 #endif
 #if DIRECTIONAL_LIGHTING_PASS || SURFACE_RADIANCE_UPSCALE_PASS || DISCRETE_INDIRECT_COMBINED_LIGHTING_PASS
@@ -320,24 +320,20 @@ float waterFogDepthAt(vec2 uv) {
     vec2 offs[5] = vec2[5](vec2(0.0), vec2(px.x, 0.0), vec2(-px.x, 0.0), vec2(0.0, px.y), vec2(0.0, -px.y));
     float sum = 0.0;
     float wsum = 0.0;
+    bool body0 = false;
     for (int i = 0; i < 5; i++) {
         vec2 tuv = clamp(uv + offs[i], vec2(0.002), vec2(0.998));
-        float w = waterBodyAt(tuv) ? ((i == 0) ? 2.0 : 1.0) : 0.0;
-        sum += waterDepthAt(tuv) * w;
+        bool body = waterBodyAt(tuv);
+        if (i == 0) body0 = body;       // the centre tap is the pixel itself: no extra mask read
+        float w = body ? ((i == 0) ? 2.0 : 1.0) : 0.0;
+        if (body) sum += waterDepthAt(tuv) * w;   // outside the body the weight is 0: skip the fetch
         wsum += w;
     }
     float d = wsum > 0.0 ? sum / wsum : 0.0;
-    return waterBodyAt(uv) ? max(d, WATER_FOG_MIN_DEPTH) : 0.0;
+    return body0 ? max(d, WATER_FOG_MIN_DEPTH) : 0.0;
 }
 
-vec2 projFromUv(vec2 uv) {
-    vec2 n = uv * 2.0 - 1.0;
-#if !TRANSPILE_TARGET__GLSL
-    n.y = -n.y;
-#endif
-    return n;
-}
-
+layout(location = 2) flat in vec3 v_absorbColor;   // colour of the light, computed once per vertex
 layout(location = 3) in vec2 v_projPos;
 layout(location = 0) in vec2 v_texcoord0;
 
@@ -386,11 +382,10 @@ void main() {
         for (int i = 0; i < 3; i++) {
             if (found) break;
             float sc = (i == 0) ? 1.0 : ((i == 1) ? 0.5 : 0.25);
-            vec4 c = u_viewProj * vec4(worldPos + bend * tk * REFRACT_STRENGTH * sc, 1.0);
-            vec2 ruv = ssrNdcToUv(c.xy / c.w);
-            if (c.w > 0.05 && all(greaterThan(ruv, vec2(0.002))) && all(lessThan(ruv, vec2(0.998)))) {
+            vec2 ruv;
+            if (ssrProject(worldPos + bend * tk * REFRACT_STRENGTH * sc, ruv)) {
                 float rDepth = sampleDepth(s_SceneDepth, ruv);
-                vec3 rPos = projToWorld(vec3(projFromUv(ruv), rDepth), u_invViewProj);
+                vec3 rPos = projToWorld(vec3(ssrUvToNdc(ruv), rDepth), u_invViewProj);
                 float rBed = waterBedDepthAt(ruv);
                 // hanya terima piksel yang juga dasar air (bukan pemain / daratan / langit) dan tidak jauh beda jaraknya
                 if (rDepth < 1.0 && rBed > 0.05 && abs(length(rPos) - bedDist) < 3.0 + 0.1 * bedDist) {
@@ -413,7 +408,7 @@ void main() {
     vec3 ngRaw = cross(dFdx(worldPos), dFdy(worldPos));   // derivatives: uniform control flow
 
     // depth of this pixel below the water level (used for the light that reaches it)
-    float uwD = isUnderwaterFog() ? waterDepthAt(uv) : waterBedDepthAt(uv);
+    float uwD = bedDepth;      // the same expression as bedDepth above (and bedDepth follows the refracted uv)
     // caustic coordinates only: projected to a fixed plane (just shifts the pattern, needs no real water level)
     float cauPlane = WATER_SURFACE_Y - (worldPos.y + WAVE_WORLD_SIGN * WorldOrigin.y);
 
@@ -435,6 +430,7 @@ void main() {
     bool window = isUnderwaterFog() && viewDir.y > 0.03
         && (depth >= 1.0 || (worldPos.y > surfH - 0.1 && dist > tSurf));
 
+    bool windowTIR = false;     // total internal reflection: only the mirror (water pass) is seen here
     vec3 outColor;
     if (window) {
         vec3 surf = viewDir * tSurf;
@@ -450,18 +446,15 @@ void main() {
             float L = 0.75;
             for (int i = 0; i < 8; i++) {
                 vec3 P = surf + tdir * L;
-                vec4 c = u_viewProj * vec4(P, 1.0);
-                if (c.w > 0.05) {
-                    vec2 suv = ssrNdcToUv(c.xy / c.w);
-                    if (all(greaterThan(suv, vec2(0.002))) && all(lessThan(suv, vec2(0.998)))) {
-                        float sd = sampleDepth(s_SceneDepth, suv);
-                        vec3 sp = projToWorld(vec3(projFromUv(suv), sd), u_invViewProj);
-                        float behind = length(P) - length(sp);
-                        if (sd < 1.0 && sp.y > surfH && behind > 0.0 && behind < 2.0 + L * 0.6) {
-                            outColor = san(textureLod(s_DiffuseLighting, suv, 0.0).rgb);
-                            hit = true;
-                            break;
-                        }
+                vec2 suv;
+                if (ssrProject(P, suv)) {
+                    float sd = sampleDepth(s_SceneDepth, suv);
+                    vec3 sp = projToWorld(vec3(ssrUvToNdc(suv), sd), u_invViewProj);
+                    float behind = length(P) - length(sp);
+                    if (sd < 1.0 && sp.y > surfH && behind > 0.0 && behind < 2.0 + L * 0.6) {
+                        outColor = san(textureLod(s_DiffuseLighting, suv, 0.0).rgb);
+                        hit = true;
+                        break;
                     }
                 }
                 L *= 1.7;
@@ -475,6 +468,8 @@ void main() {
                 outColor = clamp(san(outColor), vec3(0.0), vec3(SNELL_HDR_MAX));
             }
             outColor = applyWaterFog(outColor, tSurf, viewDir);   // only the leg inside the water
+        } else {
+            windowTIR = true;
         }
     } else if (depth < 1.0) {
         outColor = texture(s_DiffuseLighting, uv).rgb;
@@ -482,27 +477,29 @@ void main() {
 #if UW_CAUSTICS
         // from OUTSIDE the water: a pixel below the sea level that is open to the sky is a lake / sea bed seen through the surface
         // (the water pass blends over it), so it gets the same caustics. Caves below sea level have no sky light and are skipped.
-        bool uwInBody = waterBodyAt(uv);
-        bool uwOutsideBed = !isUnderwaterFog() && uwD > 0.15 && uwInBody;
+        // outside the water uwD > 0 only inside the water body mask, so the mask is not read a second time
+        bool uwOutsideBed = !isUnderwaterFog() && uwD > 0.15;
         if ((isUnderwaterFog() || uwOutsideBed) && uwLightLen > 0.5) {
             vec3 uwN = octToNdirSnorm(texture(s_Normal, uv).rg);
             float lUp = smoothstep(0.0, 0.1, uwLight.y / uwLightLen);
             float facing = smoothstep(0.0, 0.3, dot(uwN, -uwRs));          // faces turned away from the light get none
             float belowSurf = smoothstep(0.05, 0.6, uwD);                   // not on the water surface itself
             float reach = volShadow(worldPos + uwN * 0.05);                // the shadow map: roofs, overhangs, trees
-            vec3 cau = waterCaustics(uwCu, waterTime(), uwFw);
-            // relief: compare the pattern with neighbours a fixed number of blocks away
+            // ONE caustic function: three taps give the value, the relief (light / shadow side of the lines) and a
+            // small colour split along the slope. Offsets are in blocks: the relief keeps its size at any distance.
             float tc = waterTime();
-            float c0 = waterCausticsLite(uwCu, tc, uwFw);
-            float cx = waterCausticsLite(uwCu + vec2(CAUSTIC_RELIEF_OFFSET, 0.0), tc, uwFw);
-            float cz = waterCausticsLite(uwCu + vec2(0.0, CAUSTIC_RELIEF_OFFSET), tc, uwFw);
+            float c0 = waterCaustic(uwCu, tc, uwFw, CAUSTIC_CONTRAST);
+            float cx = waterCaustic(uwCu + vec2(CAUSTIC_RELIEF_OFFSET, 0.0), tc, uwFw, CAUSTIC_CONTRAST);
+            float cz = waterCaustic(uwCu + vec2(0.0, CAUSTIC_RELIEF_OFFSET), tc, uwFw, CAUSTIC_CONTRAST);
             vec2 slope = clamp(vec2(cx - c0, cz - c0), vec2(-1.0), vec2(1.0));
             float sunOn = lUp * reach * facing * belowSurf;
-            cau *= 1.0 - clamp((slope.x + slope.y) * CAUSTIC_RELIEF, -0.3, 0.3);
-            vec4 bc = u_viewProj * vec4(worldPos + vec3(slope.x, 0.0, slope.y) * (CAUSTIC_BEND * sunOn), 1.0);
-            if (bc.w > 0.05) {
-                vec2 buv = clamp(ssrNdcToUv(bc.xy / bc.w), vec2(0.002), vec2(0.998));
-                vec3 bp = projToWorld(vec3(projFromUv(buv), sampleDepth(s_SceneDepth, buv)), u_invViewProj);
+            float split = clamp((slope.x + slope.y) * 0.12, -0.2, 0.2);
+            vec3 cau = c0 * (1.0 - clamp((slope.x + slope.y) * CAUSTIC_RELIEF, -0.3, 0.3))
+                * vec3(1.0 + split, 1.0, 1.0 - split);
+            cau = min(cau, vec3(CAUSTIC_MAX));
+            vec2 buv;
+            if (ssrProject(worldPos + vec3(slope.x, 0.0, slope.y) * (CAUSTIC_BEND * sunOn), buv)) {
+                vec3 bp = projToWorld(vec3(ssrUvToNdc(buv), sampleDepth(s_SceneDepth, buv)), u_invViewProj);
                 if (length(bp - worldPos) < 0.5) outColor = textureLod(s_DiffuseLighting, buv, 0.0).rgb;
             }
             outColor *= mix(vec3(1.0), cau, UW_CAUSTIC_STRENGTH * CAUSTIC_DIRECT_SHARE * sunOn);
@@ -582,54 +579,17 @@ void main() {
 #endif
 
 #if VOL_ENABLED
-    // Volumetric rays: shadow map march through the air (sky + terrain), jittered per frame for the TAA.
-    // Above water: thin haze. Underwater: dense, blue-green water with the sun bent by refraction.
-    if (isOverworld(FogSkyBlend.g)) {
-        vec3 lightDir = DirectionalLightSourceWorldSpaceDirection.xyz;
-        float lightLen = length(lightDir);
-        float lightUp = lightLen > 0.5
-            ? smoothstep(0.0, 0.07, lightDir.y / lightLen) * volCelestialFade(lightDir / lightLen) : 0.0;
-        if (lightUp > 0.0) {
-            vec3 absorbV, scatterV;
-            calcBaseLighting(SunDir.xyz, MoonDir.xyz, SunColor.r, absorbV, scatterV);   // the light's own colour
-            float cloudVis = 1.0;   // clouds in front of the pixel hide the haze / shafts behind them
+    // Volumetric rays (air haze or dense blue water, one march, see lib/volumetric_rays.glsl), jittered per frame for the TAA.
+    if (isOverworld(FogSkyBlend.g) && !windowTIR) {
+        bool uwRay = isUnderwaterFog();
+        float cloudVis = 1.0;   // clouds in front of the pixel hide the haze / shafts behind them
 #if CLOUD_ENABLED
-            if (!isUnderwaterFog()) {
-                cloudVis = mix(VOL_CLOUD_VIEW_MIN, 1.0, gCloudViewT);
-                outColor += volLightColor(absorbV, viewDir, lightDir / lightLen) * (lightUp * (1.0 - gWet) * cloudVis)
-                    * cloudShafts(viewDir, lightDir / lightLen, gl_FragCoord.xy, SubPixelOffset.xy,
-                        depth < 1.0 ? dist : 1e6);
-            }
-            // clouds block the shafts. Sampled at the camera only: one value for the whole screen,
-            // so the cloud pattern cannot draw arcs / steps into the haze
-            absorbV *= cloudSunTransmittance(vec3(0.0), lightDir / lightLen);
+        if (!uwRay) cloudVis = mix(VOL_CLOUD_VIEW_MIN, 1.0, gCloudViewT);
 #endif
-            if (!isUnderwaterFog()) {
-                outColor += calcVolumetricRays(
-                    viewDir,
-                    depth < 1.0 ? dist : VOL_MAX_DIST,
-                    lightDir / lightLen,
-                    absorbV,
-                    lightUp * (1.0 - 0.7 * gWet) * cloudVis,
-                    gl_FragCoord.xy,
-                    SubPixelOffset
-                );
-            }
-#if VOL_UW_ENABLED
-            else {
-                outColor += calcUnderwaterRays(
-                    viewDir,
-                    window ? tSurf : (depth < 1.0 ? dist : VOL_UW_MAX_DIST),
-                    lightDir / lightLen,
-                    absorbV,
-                    lightUp,
-                    gl_FragCoord.xy,
-                    SubPixelOffset,
-                    waterTime()
-                );
-            }
-#endif
-        }
+        float rayLen = depth < 1.0 ? dist : (uwRay ? VOL_UW_MAX_DIST : VOL_MAX_DIST);
+        if (window) rayLen = tSurf;       // the shafts stop at the surface; above it the air is not water
+        outColor += volSceneRays(viewDir, rayLen, depth < 1.0 ? dist : 1e6, v_absorbColor, cloudVis,
+            gl_FragCoord.xy, SubPixelOffset);
     }
 #endif
 

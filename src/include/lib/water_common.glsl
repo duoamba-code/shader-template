@@ -4,7 +4,9 @@
 // Shared by the water prepass (wave normals) and the deferred water pass (caustics).
 // The caustics texture (textures/rand.png) is 8 layers of 512 px:
 //   0 = 4 water normal maps (2x2 x 256 px)   1 = cloud Worley volume   3 = noise
-//   2, 4, 5, 6, 7 = caustic patterns (2 and 5 are used)
+//   2, 5 = caustic patterns (the only two used)
+//   4 = baked cloud density, 6 = baked cloud sun light (16 bit, see clouds.glsl / tools/bake_clouds.py)
+//   7 = free
 
 #ifndef WAVE_WORLD_SIGN
 #define WAVE_WORLD_SIGN -1.0      // clouds.glsl uses relPos - WorldOrigin; flip to 1.0 if water patterns slide with the camera

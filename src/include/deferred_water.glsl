@@ -97,6 +97,7 @@ uniform vec4 MoonDir;
                                       // 4 = caustic multiplier | 5 = reflected sky + clouds
                                       // 6 = blend test: red with alpha 0. Water turns red = WATER_PREMULTIPLY 1, no change = 0
                                       // 3 = R: WaterDepth is bound and valid, G: sea-plane fallback in use, B: refraction applied
+#define UW_RIPPLE 2.5                 // ripple contrast of the mirror seen from below (0 = off)
 #define CLOUD_HDR_MAX 24.0            // cap on the sky + cloud colour used by the water reflection / Snell window
 #define REFRACT_STRENGTH 3.0          // 1 = physical, higher = stronger bend
 #define REFRACT_MAX_THICK 12.0        // blocks: the refracted ray is not followed deeper than this (screen offset stays sane)
@@ -343,6 +344,7 @@ void main() {
         // Mirror (total internal reflection beyond the critical angle) of the underwater scene: screen space
         // reflections of the bed / objects, the water medium itself where the ray hits nothing.
         vec3 normal = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
+        normal = normalize(vec3(normal.x * UW_WAVE_GAIN, normal.y, normal.z * UW_WAVE_GAIN));
         if (dot(normal, viewDir) > 0.0) normal = -normal;          // faces the camera (down)
         vec3 R = reflect(viewDir, normal);
         float nDotV = max(dot(normal, -viewDir), 1e-3);
@@ -365,31 +367,13 @@ void main() {
             vec3 hitColor = lit.x < 0.0 ? reflection : san(applyAerial(lit * waterLightAtten(hitD), R, hitDist));
             reflection = mix(reflection, hitColor, confidence);
         }
-        // ---- Snell window: inside the critical angle (~49 deg from straight up) the surface is transparent and you
-        // see the whole sky squeezed into a circle: the view ray is refracted water -> air (the wave normal bends it, so
-        // the edge of the circle wobbles). Outside the circle the surface is the mirror above (fresnelUw = 1).
-        uvec4 uw16 = texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(
-            v_texcoord0 * vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0))), 0) & 0xFFFFu;
-        float uwSkyLight = float(uw16.a & 0xFFu) / 255.0;
-        float windowVis = isOverworld(FogSkyBlend.g) ? smoothstep(0.5, 1.0, uwSkyLight) : 0.0;
-        vec3 tdir = refract(viewDir, normal, WATER_IOR);
-        vec3 windowSky = vec3(0.0);
-        if (windowVis > 0.0 && fresnelUw < 0.999 && dot(tdir, tdir) > 0.5) {
-            tdir = normalize(tdir);
-            windowSky = calcOpenSkyColor(tdir);
-#if CLOUD_ENABLED
-            windowSky = applyClouds(windowSky, worldPos, tdir, 1e6, gl_FragCoord.xy, vec2(0.0),
-                CLOUD_REFL_STEPS, CLOUD_REFL_LSTEPS);
-            windowSky = clamp(san(windowSky), vec3(0.0), vec3(CLOUD_HDR_MAX));
-#endif
-        } else {
-            windowVis = 0.0;
-        }
-        // where the sky is visible the surface becomes opaque (mirror + window); elsewhere it is the mirror only,
-        // blended over what is behind it by the Fresnel term
-        float alphaUw = mix(fresnelUw, 1.0, windowVis);
-        outColor = (reflection * fresnelUw + windowSky * (1.0 - fresnelUw) * windowVis) / max(alphaUw, EPS_4);
-        alpha = alphaUw;
+        // bright / dark ripples on the mirror: tilt of the wave against the flat surface
+        float ripple = nDotV - clamp01(viewDir.y);
+        reflection *= clamp(1.0 + ripple * UW_RIPPLE, 0.6, 1.8);
+        // Snell window: the sky AND the scene above are already in the frame behind this surface (drawn by the
+        // final pass), so only the mirror part is blended on top: alpha = Fresnel (1 outside the critical angle).
+        outColor = reflection;
+        alpha = fresnelUw;
     }
 
     // The glint is added on top of the alpha blended water: raise the alpha where it is bright and

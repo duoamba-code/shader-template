@@ -347,6 +347,18 @@ out vec4 fragData0;
 #define UW_CAUSTICS 1
 #define UW_CAUSTIC_STRENGTH 1.0
 
+// caustic relief: all offsets are in BLOCKS, so the effect scales with perspective and never leaves the pattern size
+#define CAUSTIC_RELIEF 0.22          // light / shadow side of the caustic lines (0 = off)
+#define CAUSTIC_RELIEF_OFFSET 0.14   // blocks
+#define CAUSTIC_BEND 0.05            // blocks: the bed texture is bent by the caustic slope (0 = off)
+
+// water body seen from above: darker looking straight down, clear towards grazing angles
+#define WATER_CENTER_TINT vec3(0.42, 0.62, 0.72)   // vec3(1) = off
+#define WATER_CENTER_POWER 2.5
+
+// Snell window: what lies above the surface, seen along the refracted ray
+#define SNELL_HDR_MAX 24.0
+
 // Final scene colour: lit surfaces with aerial fog, atmosphere sky + Mie sun/moon, volumetric light shafts.
 void main() {
     vec2 uv = v_texcoord0;
@@ -416,8 +428,55 @@ void main() {
 
     initAtmosphere();
 
+    // under water: does this pixel look THROUGH the surface?
+    float surfH = WATER_SURFACE_Y - WAVE_WORLD_SIGN * WorldOrigin.y;   // surface height above the camera
+    if (surfH < 0.05 || surfH > 40.0) surfH = 3.0;                     // water that is not at sea level: guess
+    float tSurf = surfH / max(viewDir.y, 1e-3);
+    bool window = isUnderwaterFog() && viewDir.y > 0.03
+        && (depth >= 1.0 || (worldPos.y > surfH - 0.1 && dist > tSurf));
+
     vec3 outColor;
-    if (depth < 1.0) {
+    if (window) {
+        vec3 surf = viewDir * tSurf;
+        vec3 wn = waveNormal(surf.xz + WAVE_WORLD_SIGN * WorldOrigin.xz, ViewPositionAndTime.w);
+        wn = normalize(mix(wn, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, tSurf)));
+        wn = normalize(vec3(wn.x * UW_WAVE_GAIN, wn.y, wn.z * UW_WAVE_GAIN));
+        vec3 tdir = refract(viewDir, -wn, WATER_IOR);
+        outColor = waterFogColor(viewDir);                 // total reflection: the water pass covers it
+        if (dot(tdir, tdir) > 0.5) {
+            tdir = normalize(tdir);
+            // screen space march of the refracted ray through the scene above the water
+            bool hit = false;
+            float L = 0.75;
+            for (int i = 0; i < 8; i++) {
+                vec3 P = surf + tdir * L;
+                vec4 c = u_viewProj * vec4(P, 1.0);
+                if (c.w > 0.05) {
+                    vec2 suv = ssrNdcToUv(c.xy / c.w);
+                    if (all(greaterThan(suv, vec2(0.002))) && all(lessThan(suv, vec2(0.998)))) {
+                        float sd = sampleDepth(s_SceneDepth, suv);
+                        vec3 sp = projToWorld(vec3(projFromUv(suv), sd), u_invViewProj);
+                        float behind = length(P) - length(sp);
+                        if (sd < 1.0 && sp.y > surfH && behind > 0.0 && behind < 2.0 + L * 0.6) {
+                            outColor = san(textureLod(s_DiffuseLighting, suv, 0.0).rgb);
+                            hit = true;
+                            break;
+                        }
+                    }
+                }
+                L *= 1.7;
+            }
+            if (!hit) {
+                outColor = calcOpenSkyColor(tdir);
+#if CLOUD_ENABLED
+                outColor = applyClouds(outColor, surf, tdir, 1e6, gl_FragCoord.xy, SubPixelOffset.xy,
+                    CLOUD_REFL_STEPS, CLOUD_REFL_LSTEPS);
+#endif
+                outColor = clamp(san(outColor), vec3(0.0), vec3(SNELL_HDR_MAX));
+            }
+            outColor = applyWaterFog(outColor, tSurf, viewDir);   // only the leg inside the water
+        }
+    } else if (depth < 1.0) {
         outColor = texture(s_DiffuseLighting, uv).rgb;
 
 #if UW_CAUSTICS
@@ -432,7 +491,21 @@ void main() {
             float belowSurf = smoothstep(0.05, 0.6, uwD);                   // not on the water surface itself
             float reach = volShadow(worldPos + uwN * 0.05);                // the shadow map: roofs, overhangs, trees
             vec3 cau = waterCaustics(uwCu, waterTime(), uwFw);
-            outColor *= mix(vec3(1.0), cau, UW_CAUSTIC_STRENGTH * CAUSTIC_DIRECT_SHARE * lUp * reach * facing * belowSurf);
+            // relief: compare the pattern with neighbours a fixed number of blocks away
+            float tc = waterTime();
+            float c0 = waterCausticsLite(uwCu, tc, uwFw);
+            float cx = waterCausticsLite(uwCu + vec2(CAUSTIC_RELIEF_OFFSET, 0.0), tc, uwFw);
+            float cz = waterCausticsLite(uwCu + vec2(0.0, CAUSTIC_RELIEF_OFFSET), tc, uwFw);
+            vec2 slope = clamp(vec2(cx - c0, cz - c0), vec2(-1.0), vec2(1.0));
+            float sunOn = lUp * reach * facing * belowSurf;
+            cau *= 1.0 - clamp((slope.x + slope.y) * CAUSTIC_RELIEF, -0.3, 0.3);
+            vec4 bc = u_viewProj * vec4(worldPos + vec3(slope.x, 0.0, slope.y) * (CAUSTIC_BEND * sunOn), 1.0);
+            if (bc.w > 0.05) {
+                vec2 buv = clamp(ssrNdcToUv(bc.xy / bc.w), vec2(0.002), vec2(0.998));
+                vec3 bp = projToWorld(vec3(projFromUv(buv), sampleDepth(s_SceneDepth, buv)), u_invViewProj);
+                if (length(bp - worldPos) < 0.5) outColor = textureLod(s_DiffuseLighting, buv, 0.0).rgb;
+            }
+            outColor *= mix(vec3(1.0), cau, UW_CAUSTIC_STRENGTH * CAUSTIC_DIRECT_SHARE * sunOn);
         }
 #endif
 
@@ -489,6 +562,7 @@ void main() {
             // fog air sepanjang jalur di dalam air, sama dengan fungsi saat kamera menyelam
             airDist = max(dist - waterPath, 0.0);
             outColor = applyWaterFog(outColor * waterLightAtten(uwD), waterPath, viewDir);
+            outColor *= mix(WATER_CENTER_TINT, vec3(1.0), pow(1.0 - clamp01(bedDown), WATER_CENTER_POWER));
         }
 #endif
         outColor = applyAerial(outColor, viewDir, airDist);
@@ -545,7 +619,7 @@ void main() {
             else {
                 outColor += calcUnderwaterRays(
                     viewDir,
-                    depth < 1.0 ? dist : VOL_UW_MAX_DIST,
+                    window ? tSurf : (depth < 1.0 ? dist : VOL_UW_MAX_DIST),
                     lightDir / lightLen,
                     absorbV,
                     lightUp,

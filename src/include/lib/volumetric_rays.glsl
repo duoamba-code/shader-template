@@ -46,8 +46,11 @@
 #define VOL_UW_STRENGTH 0.08     // overall brightness of the underwater shafts
 #define VOL_UW_COLOR vec3(0.30, 0.78, 1.00)   // water absorbs red first: the shafts are blue-green
 #define VOL_UW_IOR 1.333
-#define VOL_UW_BEND 0.0          // 0 = shafts + phase use the REAL sun direction (one light centre), 1 = Snell bent direction (a second, more vertical centre appears)
+#define VOL_UW_BEND 1.0          // 0 = shafts + phase use the REAL sun direction (one light centre), 1 = Snell bent direction (a second, more vertical centre appears)
 #define VOL_UW_SURF_ABOVE 4.0    // assumed surface height above the camera (only softens the pattern)
+#define VOL_UW_BEAMS 0.75        // radial beams around the apparent sun (0 = off)
+#define VOL_UW_CORE 0.6          // soft bright centre where the beams meet (0 = off)
+#define VOL_UW_PATTERN 0.55      // size of the caustic strands in the shafts (lower = wider beams)
 #define VOL_UW_CAUSTIC 1         // 1 = the shafts follow the caustic pattern (the light is focused into bright strands)
 #define VOL_UW_CAUSTIC_AMOUNT 1.0  // 0 = plain shafts, 1 = full caustic modulation
 #define VOL_UW_CAUSTIC_BLUR 0.05 // blocks of blur per block of depth below the surface: deep water = softer strands
@@ -214,6 +217,8 @@ vec3 calcUnderwaterRays(
     rs.y = min(rs.y, -0.15);
     vec3 originAbs = WAVE_WORLD_SIGN * WorldOrigin.xyz;   // camera in absolute blocks
 #endif
+    float surfH = WATER_SURFACE_Y - WAVE_WORLD_SIGN * WorldOrigin.y;
+    if (surfH < 0.05 || surfH > 40.0) surfH = 3.0;
     float shadowRange = ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.y;
     float dt = rayLen / float(VOL_STEPS);
     float transmittance = 1.0;
@@ -226,14 +231,31 @@ vec3 calcUnderwaterRays(
         float cauV = 1.0;
 #if VOL_UW_CAUSTIC
         // where this point's light entered the surface: follow the bent sun ray back up to the water level
-        float dSurf = max(VOL_UW_SURF_ABOVE - p.y, 0.0);   // blur only; the water level is not known
+        float dSurf = max(surfH - p.y, 0.0);
         vec2 cu = p.xz + originAbs.xz - rs.xz / (-rs.y) * (WATER_SURFACE_Y - (p.y + originAbs.y));
-        cauV = mix(1.0, waterCausticsLite(cu, time, dSurf * VOL_UW_CAUSTIC_BLUR), VOL_UW_CAUSTIC_AMOUNT);
+        cauV = mix(1.0, waterCausticsLite(cu * VOL_UW_PATTERN, time, dSurf * VOL_UW_CAUSTIC_BLUR), VOL_UW_CAUSTIC_AMOUNT);
 #endif
-        lit += volShadow(p) * known * depthFade * cauV * VOL_UW_DENSITY * dt * transmittance;
+        // the light bends at the surface: occluders above are looked up from the entry point, so their
+        // shadows converge on the same centre as the beams
+        vec3 entry = p - travel * (max(surfH - p.y, 0.0) / max(-travel.y, 0.15));
+        float sh = volShadow(entry + vec3(0.0, 0.1, 0.0)) * mix(1.0, volShadow(p), 0.35);
+        lit += sh * known * depthFade * cauV * VOL_UW_DENSITY * dt * transmittance;
         transmittance *= exp(-VOL_UW_DENSITY * dt);
     }
-    return lightCol * VOL_UW_COLOR * (lit * phase * VOL_UW_STRENGTH * amount);
+    // radial beams: a 1D pattern of the angle around the apparent sun. Faded out at the very centre
+    // (no pinwheel) and far from it.
+    float cs = dot(rayDir, phaseDir);
+    vec3 bx = normalize(cross(phaseDir, abs(phaseDir.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0)));
+    vec3 by = cross(phaseDir, bx);
+    float ang = atan(dot(rayDir, by), dot(rayDir, bx) + 1e-6) * 0.15915494;   // -0.5 .. 0.5, one turn
+    int tile = textureSize(s_CausticsTexture, 0).x;
+    float n1 = atlasBilinear(vec2(ang * 2.0, 0.21 + time * 0.012), CAUSTIC_LAYER_A, ivec2(0), tile).r;
+    float n2 = atlasBilinear(vec2(ang * 3.0, 0.67 - time * 0.017), CAUSTIC_LAYER_B, ivec2(0), tile).r;
+    float beam = smoothstep(0.12, 0.65, 0.5 * (n1 + n2));
+    float beamAmt = VOL_UW_BEAMS * smoothstep(0.02, 0.16, 1.0 - cs) * smoothstep(-0.1, 0.7, cs);
+    float shaft = phase * mix(1.0, 0.35 + 1.5 * beam, beamAmt);
+    float core = VOL_UW_CORE * pow(max(cs, 0.0), 40.0);
+    return lightCol * VOL_UW_COLOR * (lit * (shaft + core * 4.0) * VOL_UW_STRENGTH * amount);
 }
 
 #endif

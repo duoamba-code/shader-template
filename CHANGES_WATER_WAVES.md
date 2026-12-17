@@ -115,3 +115,8 @@
 
 - `CAUSTIC_SPEED` 3 -> 9.
 - `clouds.glsl`: same shape, morph, wind and light formula as the simulation; `CLOUD_UNITS` 2.
+
+# Fix 12
+- Snell window: scene di atas air + langit + awan (final pass), permukaan dari bawah hanya cermin (alpha = Fresnel), tepi mengikuti gelombang (UW_WAVE_GAIN).
+- Vol rays dalam air: pusat mengikuti matahari yang dibiaskan, beam radial + inti lembut (VOL_UW_BEAMS, VOL_UW_CORE).
+- Caustic timbul (CAUSTIC_RELIEF, CAUSTIC_BEND, satuan blok). Air dari atas lebih gelap di tengah (WATER_CENTER_TINT).

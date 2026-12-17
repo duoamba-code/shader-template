@@ -298,7 +298,7 @@ void main() {
             sunLit = lUp * calcDirectionalShadow(bedR, vec3(0.0, 1.0, 0.0), lightDirC, 1.0);
         }
         vec2 cu = bedR.xz + WAVE_WORLD_SIGN * WorldOrigin.xz - rs.xz / (-rsY) * uD;
-        vec3 cau = waterCaustics(cu, ViewPositionAndTime.w, fw);
+        vec3 cau = waterCaustics(cu, clTime(), fw);
         dbgCau = cau;
         vec3 cauMul = mix(vec3(1.0), cau, CAUSTIC_STRENGTH * CAUSTIC_DIRECT_SHARE * sunLit);
 
@@ -411,8 +411,8 @@ void main() {
             vec3 rayCol = v_absorbColor;
 #if CLOUD_ENABLED
             if (!isUnderwaterFog()) {
-                outColor += rayCol * (rayUp * (1.0 - gWet))
-                    * cloudShafts(viewDir, rayLd, gl_FragCoord.xy, vec2(0.0));
+                outColor += volLightColor(rayCol) * (rayUp * (1.0 - gWet))
+                    * cloudShafts(viewDir, rayLd, gl_FragCoord.xy, vec2(0.0), dist);
             }
             rayCol *= cloudSunTransmittance(vec3(0.0), rayLd);
 #endif
@@ -423,7 +423,7 @@ void main() {
 #if VOL_UW_ENABLED
             else {
                 outColor += calcUnderwaterRays(viewDir, dist, rayLd, rayCol,
-                    rayUp, gl_FragCoord.xy, vec4(0.0), ViewPositionAndTime.w);
+                    rayUp, gl_FragCoord.xy, vec4(0.0), clTime());
             }
 #endif
         }

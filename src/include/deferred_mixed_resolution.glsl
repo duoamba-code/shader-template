@@ -362,14 +362,14 @@ void main() {
         // from OUTSIDE the water: a pixel below the sea level that is open to the sky is a lake / sea bed seen through the surface
         // (the water pass blends over it), so it gets the same caustics. Caves below sea level have no sky light and are skipped.
         bool uwInBody = waterBodyAt(uv);
-        bool uwOutsideBed = !isUnderwaterFog() && uwD > 0.5 && uwInBody;
+        bool uwOutsideBed = !isUnderwaterFog() && uwD > 0.15 && uwInBody;
         if ((isUnderwaterFog() || uwOutsideBed) && uwLightLen > 0.5) {
             vec3 uwN = octToNdirSnorm(texture(s_Normal, uv).rg);
             float lUp = smoothstep(0.0, 0.1, uwLight.y / uwLightLen);
             float facing = smoothstep(0.0, 0.3, dot(uwN, -uwRs));          // faces turned away from the light get none
-            float belowSurf = smoothstep(0.3, 1.5, uwD);                   // not on the water surface itself
+            float belowSurf = smoothstep(0.05, 0.6, uwD);                   // not on the water surface itself
             float reach = volShadow(worldPos + uwN * 0.05);                // the shadow map: roofs, overhangs, trees
-            vec3 cau = waterCaustics(uwCu, ViewPositionAndTime.w, uwFw);
+            vec3 cau = waterCaustics(uwCu, clTime(), uwFw);
             outColor *= mix(vec3(1.0), cau, UW_CAUSTIC_STRENGTH * CAUSTIC_DIRECT_SHARE * lUp * reach * facing * belowSurf);
         }
 #endif
@@ -446,8 +446,9 @@ void main() {
             calcBaseLighting(SunDir.xyz, MoonDir.xyz, SunColor.r, absorbV, scatterV);   // the light's own colour
 #if CLOUD_ENABLED
             if (!isUnderwaterFog()) {
-                outColor += absorbV * (lightUp * (1.0 - gWet))
-                    * cloudShafts(viewDir, lightDir / lightLen, gl_FragCoord.xy, SubPixelOffset.xy);
+                outColor += volLightColor(absorbV) * (lightUp * (1.0 - gWet))
+                    * cloudShafts(viewDir, lightDir / lightLen, gl_FragCoord.xy, SubPixelOffset.xy,
+                        depth < 1.0 ? dist : 1e6);
             }
             // clouds block the shafts. Sampled at the camera only: one value for the whole screen,
             // so the cloud pattern cannot draw arcs / steps into the haze
@@ -474,7 +475,7 @@ void main() {
                     lightUp,
                     gl_FragCoord.xy,
                     SubPixelOffset,
-                    ViewPositionAndTime.w
+                    clTime()
                 );
             }
 #endif
@@ -487,6 +488,12 @@ void main() {
 
     outColor = san(outColor);   // NaN / Inf guard, per channel
     fragData0 = vec4(outColor, 1.0);
+#if CLOUD_CLOCK_DEBUG
+    if (v_texcoord0.x < 0.1 && abs(v_texcoord0.y - 0.5) < 0.04) {
+        float clk = v_texcoord0.x < 0.05 ? ViewPositionAndTime.w : Time.x;
+        fragData0 = vec4(vec3(fract(clk * 0.5) * 2.0), 1.0);
+    }
+#endif
 }
 #endif //SURFACE_RADIANCE_UPSCALE_PASS
 #endif //SHADER_STAGE__FRAGMENT

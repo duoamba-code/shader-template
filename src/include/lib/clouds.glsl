@@ -27,10 +27,7 @@
 #define CLOUD_SHAFT_STRENGTH 0.05 // light beams between clouds (0 = off)
 #define CLOUD_STEPS 72           // safety limit only, the step count follows the ray length
 #define CLOUD_LSTEPS 3
-// Clock of the drift. 1 = sun angle (the engine does not reliably feed ViewPositionAndTime to the sky passes),
-// 0 = ViewPositionAndTime.w. With 1 the clouds stop if the daylight cycle is off.
-#define CLOUD_CLOCK 1
-#define CLOUD_DAY_LOOPS vec2(1.0, 0.0)   // whole cloud tiles per game day (integers = no jump). 1 = ~7 blocks/s
+#define CLOUD_CLOCK_DEBUG 0        // 1 = two squares at the left of the screen: ViewPositionAndTime | Time (flashing = engine feeds it)
 #define CLOUD_STEP_MIN 50.0      // finest step (cloud units); raise for more speed
 #define CLOUD_STEP_GROW 0.022    // step growth with distance
 #define CLOUD_SOFT 0.14          // edge softness (was 0.05)
@@ -41,11 +38,13 @@
 #define CLOUD_COVERAGE 0.32
 #define CLOUD_DENSITY 0.1
 #define CLOUD_EXT 0.05
-#define CLOUD_SUN 24.0
-#define CLOUD_AMBIENT 0.62
+#define CLOUD_SUN 6.5              // sunlight on the clouds (scene units)
+#define CLOUD_AMBIENT 1.0
+#define CLOUD_AMBIENT_DAY vec3(0.48, 0.60, 0.84)
+#define CLOUD_AMBIENT_NIGHT vec3(0.012, 0.016, 0.028)
 #define CLOUD_SHADOW 2.2           // self shadow strength: higher = darker shaded side
 #define CLOUD_AIR 0.000045         // fade into the sky with distance
-#define CLOUD_WIND vec2(2.4, 0.9)  // satuan awan per detik (T4_CL_WINDX / Z)
+#define CLOUD_WIND vec2(12.0, 4.5)  // satuan awan per detik (T4_CL_WINDX / Z)
 #define CLOUD_EVO 30.5             // T4_WL_EVO
 #define CLOUD_EVO_SCALE 0.15       // pengali kecepatan perubahan bentuk
 #define CLOUD_BOUNCE 0.35
@@ -92,23 +91,16 @@ vec3 clWorley(vec3 q, float sc) {
     return mix(clSlice(k, f.xz), clSlice(mod(k + 1.0, 64.0), f.xz), z - k);
 }
 
+uniform vec4 Time;
+
+// real time in seconds. A clock that the engine does not feed to this pass reads 0, so the sum is the fed one.
+float clTime() {
+    return ViewPositionAndTime.w + Time.x;
+}
+
 // waktu perubahan bentuk
 float clEvo() {
-    return ViewPositionAndTime.w * CLOUD_EVO * CLOUD_EVO_SCALE;
-}
-
-// 0..1 over one game day, from the sun angle (SunDir is declared by the including shader)
-float clDayPhase() {
-    if (dot(SunDir.xy, SunDir.xy) < 1e-6) return 0.0;
-    return fract(atan(SunDir.y, SunDir.x) * 0.15915494);
-}
-
-vec2 clWind() {
-#if CLOUD_CLOCK
-    return clDayPhase() * CL_W * CLOUD_DAY_LOOPS;
-#else
-    return CLOUD_WIND * ViewPositionAndTime.w;
-#endif
+    return clTime() * CLOUD_EVO * CLOUD_EVO_SCALE;
 }
 
 // domain warp: varies slowly, so one value is shared by a view sample and its light samples
@@ -191,16 +183,9 @@ float clBakedDensity(vec3 p, float hf, float detail) {
     float d = clBk(CLOUD_BK_LAYER_D, p.xz, hf);
 #if CLOUD_BK_EROSION
     if (detail > 0.0 && d > 0.0) {
-#if CLOUD_CLOCK
-        // whole vertical periods per day, so the edges evolve without a jump when the day wraps
-        float ph = clDayPhase();
-        vec3 o1 = vec3(0.0, -ph * 8.0 * CL_S * 0.3, 0.0);
-        vec3 o2 = vec3(0.0, ph * 20.0 * CL_S * 0.11, 0.0);
-#else
         float t = clEvo();
         vec3 o1 = vec3(t * 0.5, -t * 1.1, t * 0.3);
         vec3 o2 = vec3(-t, t * 0.7, t);
-#endif
         vec3 e = clWorley(p + o1, CL_S * 0.3);
         vec3 e2 = clWorley(p + o2, CL_S * 0.11);
         float fbm = e.r * 0.4 + e.g * 0.25 + e.b * 0.1 + e2.r * 0.17 + e2.g * 0.08;
@@ -241,7 +226,7 @@ float cloudSink() {
 vec3 clLocal(vec3 relPos) {
     vec3 p = relPos - WorldOrigin.xyz;
     p = vec3(p.x, p.y - (CLOUD_BASE_Y - cloudSink()), p.z) * CLOUD_UNITS;
-    p.xz -= clWind();
+    p.xz -= CLOUD_WIND * clTime();
     return p;
 }
 
@@ -263,18 +248,27 @@ float cloudSunTransmittance(vec3 relPos, vec3 ld) {
 }
 
 // Beams in the haze: 6 points along the view ray look towards the light and check the cloud coverage there.
-float cloudShafts(vec3 rd, vec3 ld, vec2 fragCoord, vec2 jitter) {
+float cloudShafts(vec3 rd, vec3 ld, vec2 fragCoord, vec2 jitter, float maxDist) {
     float c = max(dot(rd, ld), 0.0);
     float glow = c * c * c * c;
     if (CLOUD_SHAFT_STRENGTH <= 0.0 || glow < 0.02 || ld.y < 0.01) return 0.0;
     float rnd = fract(sin(dot(fragCoord + jitter * 61.0, vec2(12.9898, 78.233))) * 43758.5453);
     float lit = 0.0;
     for (int i = 0; i < 6; i++) {
-        vec3 p = clLocal(rd * (40.0 + 110.0 * (float(i) + rnd)));
-        vec3 q = p + ld * min(max(CLOUD_THICK * 0.2 - p.y, 0.0) / ld.y, 9000.0);
-        vec3 m = clWorley(vec3(q.x, clEvoShape() * 0.6, q.z) , CL_S * 2.0);
-        float cov = CLOUD_COVERAGE + 0.25 * gWet;
-        lit += 1.0 - smoothstep(0.75 - cov, 0.95 - cov, m.r * 0.75 + m.g * 0.25);
+        float t = 40.0 + 110.0 * (float(i) + rnd);
+        float open = clamp((maxDist - t) / 110.0, 0.0, 1.0);   // nothing is lit behind a surface
+        if (open <= 0.0) break;
+        vec3 p = clLocal(rd * t);
+        // where the sun ray from this point crosses the cloud layer (the field wraps, so long distances are fine)
+        vec2 q = p.xz + ld.xz * (max(CLOUD_THICK * 0.2 - p.y, 0.0) / max(ld.y, 0.05));
+#if CLOUD_BAKED
+        // the SAME baked field as the visible clouds, so the beams line up with them
+        float cover = smoothstep(0.0, 0.5, clBk(CLOUD_BK_LAYER_D, q, 0.2));
+#else
+        vec3 w = vec3(q.x, CLOUD_THICK * 0.2, q.y);
+        float cover = clamp(clShape(w, 0.2, 0.0) / CLOUD_DENSITY * 2.0, 0.0, 1.0);
+#endif
+        lit += open * (1.0 - cover);
     }
     return glow * lit / 6.0 * CLOUD_SHAFT_STRENGTH;
 }
@@ -293,11 +287,14 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
 
     bool moon = gLig.y < 0.0;
     vec3 ld = moon ? -gLig : gLig;
-    vec3 zen = calcSkyColor(vec3(0.0, 1.0, 0.0));
+    float day = smoothstep(-0.05, 0.4, gLig.y);
+    vec3 amb = mix(CLOUD_AMBIENT_NIGHT, CLOUD_AMBIENT_DAY, day);
+    amb = mix(amb, vec3(luminance(amb)), 0.7 * gWet) * CLOUD_AMBIENT;
     vec3 sunT = exp(-vec3(0.05, 0.115, 0.27) / max(ld.y + 0.06, 0.06));
-    vec3 sunCol = sunT * (CLOUD_SUN * luminance(zen))
+    sunT /= sqrt(max(sunT.r, 0.05));                // keep the low sun warm but not dim
+    vec3 sunCol = sunT * (CLOUD_SUN * smoothstep(0.0, 0.1, ld.y))
         * (moon ? ATM_MOON_TINT * 0.05 : vec3(1.0)) * (1.0 - 0.75 * gWet);
-    vec3 bounced = mix(zen, back, 0.5);
+    vec3 bounced = min(mix(amb, back, 0.5), vec3(1.2));   // back can hold the sun disc
 
     float c = dot(rd, ld);
     float phase = mix(0.96 / (12.566 * pow(1.04 + 0.4 * c, 1.5)),
@@ -362,7 +359,7 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
         float lt = 1.5 * exp(-od) + 0.4 * exp(-od * 0.2);
 #endif
 
-        vec3 rad = lt * sunCol * max(phase * 2.0, 0.3) + mix(0.3, 1.0, smoothstep(0.0, 0.7, hf)) * zen * CLOUD_AMBIENT
+        vec3 rad = lt * sunCol * clamp(phase * 2.0, 0.3, 0.8) + mix(0.5, 1.0, smoothstep(0.0, 0.7, hf)) * amb
             + bounced * clamp01(1.0 - lt) * CLOUD_BOUNCE * dens * 1.5;
         rad *= vec3(0.95, 0.97, 1.0) * tex;
         float st = exp(-dens * CLOUD_EXT * stride);

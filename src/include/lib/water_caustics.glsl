@@ -12,10 +12,11 @@
 #define CAUSTIC_LAYER_B 5
 #define CAUSTIC_SCALE_A 8.0        // blocks per tile of layer A
 #define CAUSTIC_SCALE_B 6.0
-#define CAUSTIC_SPEED 9.0          // drift speed of the patterns (0.6 was barely visible)
+#define CAUSTIC_SPEED 15.0         // drift speed of the patterns (0.6 was barely visible)
 #define CAUSTIC_DISPERSION 0.006   // uv offset between red and blue
 #define CAUSTIC_COLOR_KEEP 0.5     // 0 = white caustics, 1 = full colour dispersion (a strong colour split looks magenta / green)
-#define CAUSTIC_MAX 4.0
+#define CAUSTIC_MAX 6.0
+#define CAUSTIC_CONTRAST 1.8       // 1 = as the atlas, higher = brighter lines on darker gaps
 #define CAUSTIC_MEAN 0.10          // mean of min(a,b)^2 for layers 2 + 5 (measured on the atlas)
 
 // cu = position on the water surface the light passed through (absolute blocks), t = seconds,
@@ -41,6 +42,7 @@ vec3 waterCaustics(vec2 cu, float t, float fw) {
     // keep the caustic close to neutral white: the channels may differ only by a limited amount around their mean
     float lum = dot(r, vec3(0.3333));
     r = mix(vec3(lum), r, CAUSTIC_COLOR_KEEP);
+    r = max(vec3(1.0) + (r - vec3(1.0)) * CAUSTIC_CONTRAST, vec3(0.35));
     float k = 1.0 - smoothstep(0.3, 1.2, fw);
     return clamp(mix(vec3(1.0), r, k), vec3(0.0), vec3(CAUSTIC_MAX));
 }

@@ -51,6 +51,15 @@
 #define VOL_UW_CAUSTIC_AMOUNT 1.0  // 0 = plain shafts, 1 = full caustic modulation
 #define VOL_UW_CAUSTIC_BLUR 0.05 // blocks of blur per block of depth below the surface: deep water = softer strands
 
+// sky tint of the air shafts by day, so they are not just the colour of the sun (grey against the blue sky)
+#define VOL_SKY_TINT vec3(0.65, 1.00, 1.60)   // zenith blue, about neutral in brightness
+#define VOL_SKY_MIX 0.65                      // 0 = sun colour only, 1 = zenith colour only
+
+vec3 volLightColor(vec3 sun) {
+    float day = smoothstep(0.02, 0.5, gLig.y);
+    return mix(sun, VOL_SKY_TINT * luminance(sun), VOL_SKY_MIX * day);
+}
+
 // Henyey-Greenstein without the 1/4pi (VOL_STRENGTH absorbs it). c = dot(view ray, direction to the light).
 float volPhase(float c, float g) {
     float d = 1.0 + g * g - 2.0 * g * c;
@@ -148,7 +157,7 @@ vec3 calcVolumetricRays(
         transmittance *= exp(-dens * dt);
     }
     float night = mix(1.0, VOL_NIGHT_STRENGTH, nightFromSunHeight(gLig.y));
-    return lightCol * (lit * phase * VOL_STRENGTH * amount * night);
+    return volLightColor(lightCol) * (lit * phase * VOL_STRENGTH * amount * night);
 }
 
 // Underwater shafts. Same idea as calcVolumetricRays, tuned for water:

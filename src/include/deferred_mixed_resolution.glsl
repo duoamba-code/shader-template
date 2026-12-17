@@ -283,6 +283,9 @@ uniform vec4 FogSkyBlend;
 #define REFRACT_TIME 0.45          // kecepatan gelombang untuk refraksi (1 = sama dengan permukaan); kecil = bergoyang pelan
 #define REFRACT_SOFT 0.6           // 0 = semua lapisan gelombang, 1 = hanya gelombang besar (lebih halus)
 #define WATER_MIN_DEPTH 1.0        // blok: kedalaman minimum di dalam badan air (air dangkal sky light-nya hampir tidak turun)
+#define WATER_FOG_MIN_DEPTH 2.5    // blok: kedalaman minimum KHUSUS fog air (air dangkal tetap berkabut, tidak hanya di bagian dalam)
+#define WATER_FOG_SMOOTH_PX 4.0    // piksel: jarak tap untuk meratakan kedalaman (sky light hanya 15 level -> tanpa ini fog berbercak / berundak)
+#define WATER_FOG_DENSITY 1.0      // pengali panjang jalur fog air (>1 = lebih pekat)
 
 bool waterBodyAt(vec2 uv) {
 #if WATERMASK_ENABLED
@@ -305,6 +308,26 @@ float waterDepthAt(vec2 uv) {
 // water (where the sky light barely drops) still gets at least WATER_MIN_DEPTH, so ponds / shores are detected too.
 float waterBedDepthAt(vec2 uv) {
     return waterBodyAt(uv) ? max(waterDepthAt(uv), WATER_MIN_DEPTH) : 0.0;
+}
+
+// Kedalaman air untuk fog, versi halus. Sky light cuma 15 level, jadi waterDepthAt() berundak per blok dan kedalaman
+// air dangkal sama (WATER_MIN_DEPTH) -> fog hanya terlihat di bercak kecil yang lebih dalam. Di sini kedalaman dirata-rata
+// dari beberapa tap, hanya dari piksel yang benar-benar badan air (tap di darat / tepi tidak merusak nilainya),
+// lalu diberi lantai WATER_FOG_MIN_DEPTH supaya seluruh permukaan air terdeteksi berkabut, bukan hanya yang dalam.
+float waterFogDepthAt(vec2 uv) {
+    vec2 sz = vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0));
+    vec2 px = WATER_FOG_SMOOTH_PX / sz;
+    vec2 offs[5] = vec2[5](vec2(0.0), vec2(px.x, 0.0), vec2(-px.x, 0.0), vec2(0.0, px.y), vec2(0.0, -px.y));
+    float sum = 0.0;
+    float wsum = 0.0;
+    for (int i = 0; i < 5; i++) {
+        vec2 tuv = clamp(uv + offs[i], vec2(0.002), vec2(0.998));
+        float w = waterBodyAt(tuv) ? ((i == 0) ? 2.0 : 1.0) : 0.0;
+        sum += waterDepthAt(tuv) * w;
+        wsum += w;
+    }
+    float d = wsum > 0.0 ? sum / wsum : 0.0;
+    return waterBodyAt(uv) ? max(d, WATER_FOG_MIN_DEPTH) : 0.0;
 }
 
 vec2 projFromUv(vec2 uv) {
@@ -369,7 +392,9 @@ void main() {
                 }
             }
         }
-        waterPath = min(bedDepth / max(bedDown, 0.08), bedDist);
+        // fog: pakai kedalaman halus + lantai sendiri (bukan bedDepth mentah yang berundak dan dangkal)
+        float fogDepth = max(bedDepth, waterFogDepthAt(uv));
+        waterPath = min(fogDepth * WATER_FOG_DENSITY / max(bedDown, 0.08), bedDist);
     }
     float dist = length(worldPos);
     vec3 viewDir = worldPos / max(dist, EPS_4);

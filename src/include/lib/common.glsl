@@ -97,7 +97,7 @@ float linearstep(float edge0, float edge1, float x) {
 
 #define DEFAULT_F0 vec3(0.04)
 #define GLASS_F0 vec3(0.07)
-#define WATER_F0 vec3(0.02)
+#define WATER_F0 vec3(0.04)
 
 float luminance(vec3 color) {
     return dot(color, LUMA_REC709);

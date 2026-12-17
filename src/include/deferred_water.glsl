@@ -52,8 +52,6 @@ uniform vec4 SunDir;
 uniform vec4 SunColor;
 
 SAMPLER2D(s_SceneDepth);
-SAMPLER2D(s_WaterDepth);
-SAMPLER2D(s_DiffuseLighting);
 SAMPLER2D(s_PreviousFrameAverageLuminance);
 SAMPLER2D(s_ColorMetalnessSubsurface);
 SAMPLER2D(s_Normal);
@@ -90,7 +88,7 @@ uniform vec4 ViewPositionAndTime;
 #define WATER_FRESNEL_GAIN 1.6        // multiplier on the whole curve (1.0 = plain split-sum BRDF with the F0 above)
 
 // ---- refraction + caustics (the terrain under the water is re-drawn here) ----
-#define REFRACTION_ENABLED 1
+#define REFRACTION_ENABLED 0          // needs DiffuseLighting, which the vanilla DeferredWater pass does not bind
 #define WATER_DEBUG 0                 // 1 = R: bed found, G: pixel accepted, B: final mask | 2 = fract(time * 0.5) as grey (flashes if the clock works)
                                       // 4 = caustic multiplier | 5 = reflected sky + clouds
                                       // 3 = R: WaterDepth is bound and valid, G: sea-plane fallback in use, B: refraction applied
@@ -162,7 +160,7 @@ void main() {
     // Two depth buffers: the nearer one is the water surface, the farther one the bed under it
     // (whichever way round the engine fills them). Without water both are the same / the bed is far.
     float depthA = sampleDepth(s_SceneDepth, v_texcoord0);
-    float depthB = sampleDepth(s_WaterDepth, v_texcoord0);
+    float depthB = depthA;   // WaterDepth is not bound in this pass
     // WaterDepth is only real if the engine bound it for this pass; unbound it reads a constant (0 or 1), or
     // it equals SceneDepth where there is no separate bed. Then there is only ONE depth to work with.
     bool wdOk = depthB > 1e-6 && depthB < 0.99999 && abs(depthA - depthB) > 1e-6;
@@ -349,8 +347,9 @@ void main() {
             // lit scene at the hit, lit through the water like the rest of the bed, then fogged along the ray
             vec3 hitP = projToWorld(vec3(uvToNdc(hitUv), sampleDepth(s_SceneDepth, hitUv)), u_invViewProj);
             float hitD = max(WATER_SURFACE_Y - (hitP.y + WAVE_WORLD_SIGN * WorldOrigin.y), 0.0);
-            vec3 hitColor = texture(s_DiffuseLighting, hitUv).rgb * waterLightAtten(hitD);
-            hitColor = san(applyAerial(hitColor, R, hitDist));
+            // re-light the hit from the G-buffer; no albedo there -> keep the water medium
+            vec3 lit = san(shadeHit(hitUv, vec3(-1.0)));
+            vec3 hitColor = lit.x < 0.0 ? reflection : san(applyAerial(lit * waterLightAtten(hitD), R, hitDist));
             reflection = mix(reflection, hitColor, confidence);
         }
         // ---- Snell window: inside the critical angle (~49 deg from straight up) the surface is transparent and you

@@ -100,3 +100,8 @@
   confidence + hit colour, sky/cloud reflection, glint, refraction result, fresnel, final colour PER CHANNEL, and the ALPHA (it was never
   guarded: a NaN alpha poisons the blend). The refraction result is only blended `if (v > 0.0)` because `mix(a, NaN, 0.0)` is NaN.
   Final pass: reflection hit/sky colour scrubbed, per channel guard instead of `dot < 1e8`.
+
+# Magenta fix (fix6)
+
+- DeferredWater sampled `DiffuseLighting` and `WaterDepth`, which the vanilla material does not list. Both removed.
+- Under-water SSR hits are re-lit from the G-buffer (`shadeHit`). `REFRACTION_ENABLED 0` (no lit scene colour in this pass).

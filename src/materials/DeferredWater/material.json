@@ -5,13 +5,11 @@
     "buffers": [
         "CausticsTexture",
         "ColorMetalnessSubsurface",
-        "DiffuseLighting",
         "EmissiveAmbientLinearRoughness",
         "Normal",
         "PreviousFrameAverageLuminance",
         "ScatteringBuffer",
         "SceneDepth",
-        "ShadowCascades",
-        "WaterDepth"
+        "ShadowCascades"
     ]
 }

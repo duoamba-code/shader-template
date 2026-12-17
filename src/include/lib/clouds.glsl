@@ -17,9 +17,12 @@
 #define CLOUD_SINK_MAX 500.0      // blocks the layer can sink at most
 #define CLOUD_UNITS 2.0          // cloud units per block: lower = bigger clouds
 #define CLOUD_THICK 1120.0       // thickness in cloud units (/ CLOUD_UNITS = blocks)
-#define CLOUD_STEPS 40
-#define CLOUD_LSTEPS 5
-#define CLOUD_REFL_STEPS 10      // cheaper march for reflections
+#define CLOUD_STEPS 72           // safety limit only, the step count follows the ray length
+#define CLOUD_LSTEPS 3
+#define CLOUD_STEP_MIN 50.0      // finest step (cloud units); raise for more speed
+#define CLOUD_STEP_GROW 0.022    // step growth with distance
+#define CLOUD_SOFT 0.22          // edge softness (was 0.05)
+#define CLOUD_REFL_STEPS 16      // cheaper march for reflections
 #define CLOUD_REFL_LSTEPS 2
 #define CLOUD_RAY_BLOCK 1.0      // how strongly clouds block the light shafts (0..1)
 #define CLOUD_MAXDIST 8000.0
@@ -67,28 +70,40 @@ float clEvo() {
     return ViewPositionAndTime.w * CLOUD_EVO * CLOUD_EVO_SCALE;
 }
 
-// p = posisi awan (sudah kena angin), hf = tinggi di dalam lapisan (0..1)
-float clShape(vec3 p, float hf, float detail) {
+// domain warp: varies slowly, so one value is shared by a view sample and its light samples
+vec3 clWarp(vec3 p) {
+    float t = clEvo();
+    return (clWorley(p + vec3(t * 0.7, t * 0.3, -t * 0.5), CL_S * 1.7) - 0.45).xzy * 840.0;
+}
+
+// q = warped position, hf = height in the layer (0..1), soft = edge width
+float clBody(vec3 q, float hf, float soft, float detail) {
     if (hf <= 0.0 || hf >= 1.0) return 0.0;
     float t = clEvo();
-    vec3 q = p + (clWorley(p + vec3(t * 0.7, t * 0.3, -t * 0.5), CL_S * 1.7) - 0.45).xzy * 840.0;
-    float cv = clWorley(vec3(q.x, t * 0.6, q.z), CL_S * 2.0).r * 0.75
-             + clWorley(vec3(q.x, t * 0.8 + 900.0, q.z), CL_S).g * 0.25;
+    vec3 m = clWorley(vec3(q.x, t * 0.6, q.z), CL_S * 2.0);
+    float cv = m.r * 0.75 + m.g * 0.25;
     float cov = CLOUD_COVERAGE + 0.25 * gWet;
     float cover = smoothstep(0.75 - cov, 1.1 - cov, cv);
     if (cover <= 0.0) return 0.0;
     float top = mix(0.2, 1.0, cover);
-    float prof = smoothstep(0.0, 0.1, hf) * (1.0 - smoothstep(top * 0.45, top, hf));
+    float prof = smoothstep(0.0, 0.14, hf) * (1.0 - smoothstep(top * 0.4, top, hf));
     if (prof <= 0.0) return 0.0;
     vec3 n = clWorley(q + vec3(0.0, -t, 0.0), CL_S);
     float base = n.r * 0.6 + n.g * 0.28 + n.b * 0.12;
-    float d = smoothstep(0.33, 0.42, sqrt(cover * prof) * (0.45 + base));
-    if (detail > 0.5 && d > 0.0) {
+    float mid = 0.375;
+    float d = smoothstep(mid - soft * 0.5, mid + soft * 0.5, sqrt(cover * prof) * (0.45 + base));
+    // erosion only on the edges, where it is visible
+    if (detail > 0.0 && d > 0.0 && d < 0.95) {
         vec3 e = clWorley(q + vec3(t * 0.5, -t * 1.1, t * 0.3), CL_S * 0.3);
-        float er = 0.32 * (1.0 - (e.r * 0.65 + e.g * 0.35));
+        float er = 0.3 * detail * (1.0 - (e.r * 0.65 + e.g * 0.35));
         d = clamp((d - er) / (1.0 - er), 0.0, 1.0);
     }
     return d * CLOUD_DENSITY;
+}
+
+float clShape(vec3 p, float hf, float detail) {
+    if (hf <= 0.0 || hf >= 1.0) return 0.0;
+    return clBody(p + clWarp(p), hf, CLOUD_SOFT, detail);
 }
 
 // How far the layer has sunk because of the player's height (one value per frame: the camera height).
@@ -147,46 +162,45 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
     float phase = mix(0.96 / (12.566 * pow(1.04 + 0.4 * c, 1.5)),
                       0.36 / (12.566 * pow(1.64 - 1.6 * c, 1.5)), 0.7);
 
-    float rnd = 0.35 + 0.3 * fract(52.9829189 * fract(dot(fragCoord + jitter * 61.0, vec2(0.06711056, 0.00583715))));
-    float dt = (t1 - t0) / float(steps);
+    float rnd = fract(sin(dot(fragCoord + jitter * 61.0, vec2(12.9898, 78.233))) * 43758.5453);
     vec3 sum = vec3(0.0);
     float trans = 1.0;
     float dSum = 0.0;
-
-    // langkah kasar di udara kosong; begitu kena awan mundur satu langkah lalu maju halus (dt/4).
-    // Tanpa ini tepi awan berlapis / bergaris karena simulasi meratakannya dengan 24 frame akumulasi.
-    float fineDt = dt * 0.25;
-    float t = t0 + dt * rnd;
-    float done = t0;
+    float minStep = CLOUD_STEP_MIN * float(CLOUD_STEPS) / float(steps);
+    float t = t0;
     bool fine = false;
     int empty = 0;
 
-    for (int i = 0; i < steps * 3; i++) {
+    for (int i = 0; i < steps; i++) {
         if (t >= t1) break;
-        vec3 p = ro + rd * t;
+        // fine near the camera, coarser far away; never stops short of t1
+        float dt = max(max(minStep, t * CLOUD_STEP_GROW), (t1 - t) / float(steps - i));
+        float stride = min(fine ? dt : dt * 2.0, t1 - t);
+        float ts = t + stride * rnd;
+        vec3 p = ro + rd * ts;
         float hf = p.y / CLOUD_THICK;
-        float dens = clShape(p, hf, 1.0);
+        vec3 w = (hf > 0.0 && hf < 1.0) ? clWarp(p) : vec3(0.0);
+        float soft = CLOUD_SOFT + min(dt * 0.0005, 0.15);
+        float dens = clBody(p + w, hf, soft, 1.0 - smoothstep(2500.0, 5000.0, ts));
         if (dens <= 0.001) {
-            if (fine && ++empty > 5) fine = false;
-            t += fine ? fineDt : dt;
+            t += stride;
+            if (fine && ++empty > 3) fine = false;
             continue;
         }
+        if (!fine) { fine = true; empty = 0; continue; }   // hit: redo this stretch with fine steps
         empty = 0;
-        if (!fine) {
-            fine = true;
-            float back2 = max(t - dt + fineDt, done);
-            if (back2 < t) { t = back2; continue; }
-        }
+        t += stride;
 
         float od = 0.0;
-        float sl = 50.0;          // 5 langkah x1.9 ~ jangkauan 8 langkah simulasi
+        float sl = 100.0;
         float dist = 0.0;
         for (int j = 0; j < lsteps; j++) {
-            dist += sl;
-            float h = hf + ld.y * dist / CLOUD_THICK;
+            vec3 lp = p + ld * (dist + sl * 0.5);
+            float h = lp.y / CLOUD_THICK;
             if (h > 1.0) break;
-            od += clShape(p + ld * dist, h, 0.0) * CLOUD_EXT * sl;
-            sl *= 1.9;
+            od += clBody(lp + w, h, soft + 0.1, 0.0) * CLOUD_EXT * sl;
+            dist += sl;
+            sl *= 2.6;
         }
         float tr = exp(-od);
         float lt = mix(tr * 2.0, tr * (2.0 - exp(-od * 2.0)), 0.5);
@@ -194,17 +208,16 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
         vec3 rad = lt * sunCol * max(phase * 2.0, 0.3) + (0.3 + 0.7 * hf) * zen * CLOUD_AMBIENT
             + bounced * clamp01(1.0 - lt) * CLOUD_BOUNCE * dens * 1.5;
         rad *= vec3(0.95, 0.97, 1.0);
-        float st = exp(-dens * CLOUD_EXT * fineDt);
+        float st = exp(-dens * CLOUD_EXT * stride);
         float w = (1.0 - st) * trans;
         sum += rad * w;
-        dSum += t * w;
+        dSum += ts * w;
         trans *= st;
-        t += fineDt;
-        done = t;
-        if (trans < 0.02) break;
+        if (trans < 0.03) break;
     }
 
-    float opacity = 1.0 - trans;
+    float opacity = 1.0 - clamp01((trans - 0.03) / 0.97);
+    trans = 1.0 - opacity;
     if (opacity <= 0.001) return back;
     float dC = dSum / opacity;
     float fade = max(1.0 - exp(-dC * CLOUD_AIR), smoothstep(0.65, 1.0, dC / CLOUD_MAXDIST));

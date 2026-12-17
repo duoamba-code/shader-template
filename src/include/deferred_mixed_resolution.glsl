@@ -276,8 +276,10 @@ uniform vec4 FogSkyBlend;
 
 #define WATERMASK_ENABLED 1   // 1 = water body mask from the caustics pass (SpecularLighting.r < 1), 0 = fallback: below sea level + open sky
 #define UW_OUTSIDE_FOG 1
-#define REFRACT_STRENGTH 1.0       // kekuatan bengkok gelombang
-#define REFRACT_MAX_THICK 4.0      // blok
+#define REFRACT_STRENGTH 2.5       // kekuatan bengkok gelombang (1 = fisik)
+#define REFRACT_MIN_THICK 1.5      // blok: air dangkal tetap terlihat bergoyang
+#define REFRACT_DEBUG 0            // 1 = area yang dibiaskan diwarnai merah
+#define REFRACT_MAX_THICK 8.0      // blok
 
 bool waterBodyAt(vec2 uv) {
 #if WATERMASK_ENABLED
@@ -286,6 +288,14 @@ bool waterBodyAt(vec2 uv) {
     return float(texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(
         uv * vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0))), 0).a & 0xFFu) / 255.0 > 0.55;
 #endif
+}
+
+// Blocks of water above a pixel, from its sky light (water takes about one light level per block).
+// Works at any world height, no sea level needed.
+float waterDepthAt(vec2 uv) {
+    ivec2 p = ivec2(uv * vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0)));
+    float sky = float(texelFetch(s_EmissiveAmbientLinearRoughness, p, 0).a & 0xFFu) / 255.0;
+    return (1.0 - sky) * WATER_SKY_BLOCKS;
 }
 
 vec2 projFromUv(vec2 uv) {
@@ -311,44 +321,53 @@ void main() {
     float depth = sampleDepth(s_SceneDepth, uv);
     vec3 worldPos = projToWorld(vec3(v_projPos, depth), u_invViewProj);
 
-    // permukaan laut relatif kamera; dasar air dilihat dari luar
-    float ySurfRel = WATER_SURFACE_Y - WAVE_WORLD_SIGN * WorldOrigin.y;
-    bool seeThrough = !isUnderwaterFog() && ySurfRel < 0.0 && depth < 1.0
-        && worldPos.y < ySurfRel - 0.02 && waterBodyAt(uv);
+    // dasar air dilihat dari luar: panjang jalur di dalam air = kedalaman / kemiringan pandangan
+    float bedDist = length(worldPos);
+    float bedDown = -worldPos.y / max(bedDist, EPS_4);
+    float bedDepth = waterDepthAt(uv);
+    bool seeThrough = !isUnderwaterFog() && depth < 1.0 && bedDown > 0.0
+        && bedDepth > 0.05 && waterBodyAt(uv);
+    float waterPath = 0.0;
     if (seeThrough) {
         // refraksi: geser sampel dasar air mengikuti normal gelombang yang sama dengan permukaan
-        vec3 vd = normalize(worldPos);
-        vec3 surf = vd * (ySurfRel / vd.y);
-        float thick = length(worldPos - surf);
-        vec3 wn = waveNormal(surf.xz + WAVE_WORLD_SIGN * WorldOrigin.xz, ViewPositionAndTime.w);
+        vec3 vd = worldPos / max(bedDist, EPS_4);
+        float thick = min(bedDepth / max(bedDown, 0.08), bedDist);
+        vec3 surf = vd * (bedDist - thick);
+        vec3 wn = waveNormal(surf.xz + WAVE_WORLD_SIGN * WorldOrigin.xz, waterTime());
         wn = normalize(mix(wn, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, length(surf))));
         vec3 bend = refract(vd, wn, 1.0 / WATER_IOR) - refract(vd, vec3(0.0, 1.0, 0.0), 1.0 / WATER_IOR);
-        vec4 c = u_viewProj * vec4(worldPos + bend * min(thick, REFRACT_MAX_THICK) * REFRACT_STRENGTH, 1.0);
+        vec4 c = u_viewProj * vec4(worldPos + bend * clamp(thick, REFRACT_MIN_THICK, REFRACT_MAX_THICK) * REFRACT_STRENGTH, 1.0);
         vec2 ruv = ssrNdcToUv(c.xy / c.w);
         if (c.w > 0.05 && all(greaterThan(ruv, vec2(0.002))) && all(lessThan(ruv, vec2(0.998)))) {
             float rDepth = sampleDepth(s_SceneDepth, ruv);
             vec3 rPos = projToWorld(vec3(projFromUv(ruv), rDepth), u_invViewProj);
             // hanya terima piksel yang juga dasar air (bukan pemain / daratan / langit)
-            if (rDepth < 1.0 && rPos.y < ySurfRel - 0.02 && waterBodyAt(ruv)) {
+            if (rDepth < 1.0 && rPos.y < 0.0 && waterDepthAt(ruv) > 0.05 && waterBodyAt(ruv)) {
                 uv = ruv;
                 depth = rDepth;
                 worldPos = rPos;
+                bedDepth = waterDepthAt(ruv);
+                bedDist = length(rPos);
+                bedDown = -rPos.y / max(bedDist, EPS_4);
             }
         }
+        waterPath = min(bedDepth / max(bedDown, 0.08), bedDist);
     }
     float dist = length(worldPos);
     vec3 viewDir = worldPos / max(dist, EPS_4);
     vec3 ngRaw = cross(dFdx(worldPos), dFdy(worldPos));   // derivatives: uniform control flow
 
     // depth of this pixel below the water level (used for the light that reaches it)
-    float uwD = max(WATER_SURFACE_Y - (worldPos.y + WAVE_WORLD_SIGN * WorldOrigin.y), 0.0);
+    float uwD = waterDepthAt(uv);
+    // caustic coordinates only: projected to a fixed plane (just shifts the pattern, needs no real water level)
+    float cauPlane = WATER_SURFACE_Y - (worldPos.y + WAVE_WORLD_SIGN * WorldOrigin.y);
 
 #if UW_CAUSTICS
     // caustic coordinates + pixel footprint, in uniform control flow (derivatives)
     vec3 uwLight = DirectionalLightSourceWorldSpaceDirection.xyz;
     float uwLightLen = length(uwLight);
     vec3 uwRs = sunRayInWater(uwLight / max(uwLightLen, 1e-4));
-    vec2 uwCu = worldPos.xz + WAVE_WORLD_SIGN * WorldOrigin.xz - uwRs.xz / (-uwRs.y) * uwD;
+    vec2 uwCu = worldPos.xz + WAVE_WORLD_SIGN * WorldOrigin.xz - uwRs.xz / (-uwRs.y) * cauPlane;
     float uwFw = min(max(length(dFdx(uwCu)), length(dFdy(uwCu))), 2.0);
 #endif
 
@@ -411,20 +430,31 @@ void main() {
             vec3 hitColor = san(applyAerial(textureLod(s_DiffuseLighting, hitUv, 0.0).rgb, R, hitDist));
             vec3 reflection = mix(miss, hitColor, san(confidence));
 
-            outColor = mix(outColor, reflection, clamp(fresnel * smoothness, 0.0, 1.0));
+            // One scalar weight for what gets replaced, the metal tint goes into the reflection. A per channel mix
+            // removed only red / green from gold and left the blue of the sun highlight (cyan / blue spots).
+            vec3 mirrorF = clamp(fresnel * smoothness, 0.0, 1.0);
+            float k = max(mirrorF.r, max(mirrorF.g, mirrorF.b));
+            vec3 own = outColor;
+            vec3 mirrored = mix(own, reflection * (mirrorF / max(k, 1e-4)), k);
+            // the direct sun / moon highlight stays on top
+            outColor = mix(mirrored, max(mirrored, own), smoothstep(1.0, 3.0, luminance(own)));
         }
 
         float airDist = dist;
 #if UW_OUTSIDE_FOG
         if (seeThrough) {
             // fog air sepanjang jalur di dalam air, sama dengan fungsi saat kamera menyelam
-            airDist = ySurfRel / min(viewDir.y, -1e-4);
-            outColor = applyWaterFog(outColor * waterLightAtten(uwD), max(dist - airDist, 0.0), viewDir);
+            airDist = max(dist - waterPath, 0.0);
+            outColor = applyWaterFog(outColor * waterLightAtten(uwD), waterPath, viewDir);
         }
 #endif
         outColor = applyAerial(outColor, viewDir, airDist);
     } else {
         outColor = calcSkyOrFogColor(viewDir);
+        // seen from outside: water with nothing behind it shows the water medium (as under water), not the sky
+        if (!isUnderwaterFog() && viewDir.y < 0.0 && waterBodyAt(uv)) {
+            outColor = waterFogColor(refract(viewDir, vec3(0.0, 1.0, 0.0), 1.0 / WATER_IOR));
+        }
     }
 
 #if CLOUD_ENABLED
@@ -491,6 +521,9 @@ void main() {
 
     outColor = san(outColor);   // NaN / Inf guard, per channel
     fragData0 = vec4(outColor, 1.0);
+#if REFRACT_DEBUG
+    if (seeThrough) fragData0.rgb = mix(fragData0.rgb, vec3(1.0, 0.0, 0.0), 0.6);
+#endif
 #if CLOUD_CLOCK_DEBUG
     if (v_texcoord0.x < 0.1 && abs(v_texcoord0.y - 0.5) < 0.04) {
         float clk = v_texcoord0.x < 0.05 ? ViewPositionAndTime.w : Time.x;

@@ -357,7 +357,9 @@ void main() {
         if (confidence > 0.0) {
             // lit scene at the hit, lit through the water like the rest of the bed, then fogged along the ray
             vec3 hitP = projToWorld(vec3(uvToNdc(hitUv), sampleDepth(s_SceneDepth, hitUv)), u_invViewProj);
-            float hitD = max(WATER_SURFACE_Y - (hitP.y + WAVE_WORLD_SIGN * WorldOrigin.y), 0.0);
+            uint hitA = texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(
+                hitUv * vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0))), 0).a;
+            float hitD = (1.0 - float(hitA & 0xFFu) / 255.0) * WATER_SKY_BLOCKS;
             // re-light the hit from the G-buffer; no albedo there -> keep the water medium
             vec3 lit = san(shadeHit(hitUv, vec3(-1.0)));
             vec3 hitColor = lit.x < 0.0 ? reflection : san(applyAerial(lit * waterLightAtten(hitD), R, hitDist));

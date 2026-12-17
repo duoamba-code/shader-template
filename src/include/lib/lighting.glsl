@@ -20,8 +20,8 @@
 // Night: a clear, cool-white moonlight (direct light + shadow map) and a quiet, nearly neutral ambient.
 // Before, the moon was ~0.1 and saturated blue: no readable shadows, everything one blue wash.
 // Direct moon light ~0.4 against an ambient of ~0.06 gives shadows that read like the day ones.
-#define MOON_LIGHT_COLOR vec3(0.34, 0.40, 0.52)
-#define NIGHT_AMBIENT_COLOR vec3(0.056, 0.063, 0.086)
+#define MOON_LIGHT_COLOR vec3(0.13, 0.17, 0.26)
+#define NIGHT_AMBIENT_COLOR vec3(0.018, 0.024, 0.040)
 
 void calcBaseLighting(
     vec3 sunDir,

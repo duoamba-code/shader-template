@@ -15,7 +15,7 @@
 #define AMBIENT_LIGHT_MULTIPLIER 1.0
 #define SKY_AMBIENT_MULTIPLIER 0.6
 #define BLOCK_AMBIENT_MULTIPLIER 1.0
-#define EMISSIVE_MATERIAL_INTENSITY 1.5
+#define EMISSIVE_MATERIAL_INTENSITY 2.5
 
 // ---- PBR tunables -------------------------------------------------------
 #define SPECULAR_INTENSITY 1.0       // multiplier for all specular (direct + ambient)
@@ -46,7 +46,7 @@
 #define EXPOSURE_TARGET 0.35         // luminance that is left unchanged (higher = darker image)
 #define EXPOSURE_ADAPT 0.55          // 0 = off, 1 = full normalisation
 #define EXPOSURE_MIN 0.6
-#define EXPOSURE_MAX 3.0
+#define EXPOSURE_MAX 1.5
 
 // Tonemap: Uncharted-2 (Hable) filmic curve, warm white balance.
 #define TONEMAP_EXPOSURE_BIAS 2.0    // image brightness
@@ -62,8 +62,11 @@
 #define ADAPT_BLOCK_BOOST 1.8         // max lift of WEAK block light (torches, lava...) where it is dark (see adaptBlockLight)
 #define ADAPT_DARK_LOW 0.02           // sky light (luminance) at and below which a pixel counts as fully dark
 #define ADAPT_DARK_HIGH 0.18          // sky light at and above which the pixel is lit by the sky: no lift
+#define BLOCK_GLOW 2.8               // block light strength where the sky gives little light (night, caves)
+#define BLOCK_GLOW_CORE 1.2          // extra glow close to the light source
+#define BLOCK_GLOW_TINT vec3(1.08, 0.97, 0.84)
 #define ADAPT_KNEE 0.8                // block light level above which nothing is lifted (near the torch stays as it is)
-#define NIGHT_AMBIENT_FLOOR_KEEP 0.25 // share of the engine ambient floor kept at night (low = darker caves / interiors, clearer lightmap)
+#define NIGHT_AMBIENT_FLOOR_KEEP 0.10 // share of the engine ambient floor kept at night (low = darker caves / interiors, clearer lightmap)
 
 // 0 = day / dusk, 1 = night. From the signed sun height (the same curve calcBaseLighting uses).
 float nightFromSunHeight(float h) {
@@ -115,7 +118,12 @@ vec3 adaptBlockLight(vec3 blockAmbient, vec3 scatterColor, float skyLightmap) {
     float dark = 1.0 - smoothstep(ADAPT_DARK_LOW, ADAPT_DARK_HIGH, skyLum);
     float level = max(blockAmbient.r, max(blockAmbient.g, blockAmbient.b));
     float knee = 1.0 - smoothstep(0.0, ADAPT_KNEE, level);                     // weak light lifts more
-    return blockAmbient * (1.0 + (ADAPT_BLOCK_BOOST - 1.0) * dark * knee);
+    vec3 adapted = blockAmbient * (1.0 + (ADAPT_BLOCK_BOOST - 1.0) * dark * knee);
+    // lamps and torches "light up" in the dark; unchanged in daylight
+    float core = clamp(level, 0.0, 1.0);
+    core *= core * core;
+    vec3 glow = adapted * BLOCK_GLOW_TINT * (BLOCK_GLOW + BLOCK_GLOW_CORE * core);
+    return mix(adapted, glow, dark);
 }
 
 float colorAvg(vec3 color) {

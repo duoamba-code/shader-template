@@ -27,6 +27,8 @@ vec2 causticDriftB(float t) {
     return mat2(0.8, 0.6, -0.6, 0.8) * dir * (CAUSTIC_SPEED_B * WAVE_SPEED * t / CAUSTIC_SCALE_B);
 }
 
+#define CAUSTIC_INTENSITY 0.6      // overall caustic strength: surfaces, bed and underwater rays
+
 // cu = position on the water surface the light passed through (absolute blocks), t = seconds,
 // fw = size of one pixel in blocks (distance fade: the atlas has no mip maps).
 vec3 waterCaustics(vec2 cu, float t, float fw) {
@@ -51,7 +53,7 @@ vec3 waterCaustics(vec2 cu, float t, float fw) {
     float lum = dot(r, vec3(0.3333));
     r = mix(vec3(lum), r, CAUSTIC_COLOR_KEEP);
     r = max(vec3(1.0) + (r - vec3(1.0)) * CAUSTIC_CONTRAST, vec3(0.35));
-    float k = 1.0 - smoothstep(0.3, 1.2, fw);
+    float k = (1.0 - smoothstep(0.3, 1.2, fw)) * CAUSTIC_INTENSITY;
     return clamp(mix(vec3(1.0), r, k), vec3(0.0), vec3(CAUSTIC_MAX));
 }
 
@@ -74,7 +76,7 @@ float waterCausticsLite(vec2 cu, float t, float fw) {
     float m = min(atlasBilinear(qa, CAUSTIC_LAYER_A, ivec2(0), tile).r,
                   atlasBilinear(qb, CAUSTIC_LAYER_B, ivec2(0), tile).r);
     float r = 0.25 + 0.75 * m * m / CAUSTIC_MEAN;
-    return min(mix(1.0, r, 1.0 - smoothstep(0.3, 1.2, fw)), CAUSTIC_MAX);
+    return min(mix(1.0, r, (1.0 - smoothstep(0.3, 1.2, fw)) * CAUSTIC_INTENSITY), CAUSTIC_MAX);
 }
 
 #endif

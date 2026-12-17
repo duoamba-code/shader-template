@@ -17,11 +17,12 @@
 //
 // Needs gLig / gWet (setupAtmosphere) and atmSunlightColor() (atmosphere.glsl): include after it.
 // ---------------------------------------------------------------------------------------------
-#define WATER_SIGMA_A vec3(0.30, 0.07, 0.035)   // absorption per block (red dies first)
-#define WATER_SIGMA_S vec3(0.020, 0.040, 0.070) // scattering per block (blue scatters most)
+#define WATER_SIGMA_A vec3(0.100, 0.032, 0.020)   // absorption per block (red dies first)
+#define WATER_SIGMA_S vec3(0.015, 0.035, 0.050) // scattering per block (blue scatters most)
 #define WATER_SIGMA_T (WATER_SIGMA_A + WATER_SIGMA_S)
+#define WATER_SKY_BLOCKS 15.0      // water depth (blocks) at which the sky light reaches 0
 #define WATER_SUN_PATH 0.35        // share of the vertical depth that counts for the light reaching a surface
-#define WATER_MED_GAIN 0.19        // brightness of the in-scattered light (the medium radiance)
+#define WATER_MED_GAIN 0.48        // brightness of the in-scattered light (the medium radiance)
 #define WATER_MED_SUN 3.0          // sun share of the light entering the water
 #define WATER_MED_SKY 1.0          // sky share
 

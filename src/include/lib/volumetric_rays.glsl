@@ -47,6 +47,7 @@
 #define VOL_UW_COLOR vec3(0.30, 0.78, 1.00)   // water absorbs red first: the shafts are blue-green
 #define VOL_UW_IOR 1.333
 #define VOL_UW_BEND 0.0          // 0 = shafts + phase use the REAL sun direction (one light centre), 1 = Snell bent direction (a second, more vertical centre appears)
+#define VOL_UW_SURF_ABOVE 4.0    // assumed surface height above the camera (only softens the pattern)
 #define VOL_UW_CAUSTIC 1         // 1 = the shafts follow the caustic pattern (the light is focused into bright strands)
 #define VOL_UW_CAUSTIC_AMOUNT 1.0  // 0 = plain shafts, 1 = full caustic modulation
 #define VOL_UW_CAUSTIC_BLUR 0.05 // blocks of blur per block of depth below the surface: deep water = softer strands
@@ -225,8 +226,8 @@ vec3 calcUnderwaterRays(
         float cauV = 1.0;
 #if VOL_UW_CAUSTIC
         // where this point's light entered the surface: follow the bent sun ray back up to the water level
-        float dSurf = max(WATER_SURFACE_Y - (p.y + originAbs.y), 0.0);
-        vec2 cu = p.xz + originAbs.xz - rs.xz / (-rs.y) * dSurf;
+        float dSurf = max(VOL_UW_SURF_ABOVE - p.y, 0.0);   // blur only; the water level is not known
+        vec2 cu = p.xz + originAbs.xz - rs.xz / (-rs.y) * (WATER_SURFACE_Y - (p.y + originAbs.y));
         cauV = mix(1.0, waterCausticsLite(cu, time, dSurf * VOL_UW_CAUSTIC_BLUR), VOL_UW_CAUSTIC_AMOUNT);
 #endif
         lit += volShadow(p) * known * depthFade * cauV * VOL_UW_DENSITY * dt * transmittance;

@@ -48,7 +48,7 @@
 #define VOL_UW_COLOR vec3(0.30, 0.78, 1.00)   // water absorbs red first: the shafts are blue-green
 #define VOL_UW_IOR 1.333
 #define VOL_UW_LOCAL_SHADOW 0    // 1 = also test the shadow at the point itself (kelp, boats under water): a second shadow lookup per step
-#define VOL_UW_BEND 1.0          // 0 = shafts + phase use the REAL sun direction (one light centre), 1 = Snell bent direction (a second, more vertical centre appears)
+#define VOL_UW_BEND 0.0          // 0 = shafts + phase use the REAL sun direction (one light centre), 1 = Snell bent direction (a second, more vertical centre appears)
 #define VOL_UW_BEAMS 0.0         // radial beams around the apparent sun (0 = off). They depend only on the view angle, so they were glued
                                  // to the camera (the rays "followed the player"); the world anchored caustic strands replace them
 #define VOL_UW_CORE 0.6          // soft bright centre where the beams meet (0 = off)
@@ -174,7 +174,6 @@ vec3 calcVolRays(
     vec3 travel = -lightDir;       // direction the light travels
     vec3 phaseDir = lightDir;
     float phase;
-    float surfH = 0.0;
     vec3 originAbs = vec3(0.0);
     if (uw) {
         // the sun bends towards the vertical when it enters the water (Snell): phase, caustics and shadow lookups
@@ -185,7 +184,6 @@ vec3 calcVolRays(
         phaseDir = -travel;
         phase = volPhase(dot(rayDir, phaseDir), VOL_UW_G);
         originAbs = WAVE_WORLD_SIGN * WorldOrigin.xyz;       // camera in absolute blocks
-        surfH = gUwSurfRel;                                  // estimated surface height above the camera (water_level.glsl)
     } else {
         phase = volMiePhase(dot(rayDir, lightDir));
     }
@@ -207,20 +205,14 @@ vec3 calcVolRays(
         float w;
         if (uw) {
             dens = VOL_UW_DENSITY;
-            float dSurf = max(surfH - p.y, 0.0);
-            // where this point's light entered the surface: follow the bent ray back up. Occluders above the water
-            // are looked up THERE, so their shadows converge on the same centre as the beams.
-            vec3 entry = p - travel * (dSurf / -travel.y);
-            w = volShadow(entry + vec3(0.0, 0.1, 0.0));
-#if VOL_UW_LOCAL_SHADOW
-            w *= mix(1.0, volShadow(p), 0.35);
-#endif
-            // brighter towards the SURFACE: depth below the water surface, not height relative to the camera (that one moved with the player)
-            w *= exp(-min(dSurf, 40.0) * VOL_UW_DEPTH_K);
+            // The shadow map compares the depth of p along the sun direction with everything between p and the sun, so
+            // a lookup at p itself already includes what is above the water. No water level is needed.
+            w = volShadow(p);
 #if VOL_UW_CAUSTIC
             // caustic coordinate: where the bent sun ray through this point crosses the water level (absolute blocks)
-            vec2 cu = p.xz + originAbs.xz - travel.xz / (-travel.y) * dSurf;
-            w *= mix(1.0, waterCaustic(cu * VOL_UW_PATTERN, time, dSurf * VOL_UW_CAUSTIC_BLUR, 1.0), VOL_UW_CAUSTIC_AMOUNT);
+            // same projection plane as the caustics on surfaces (final pass), so strands and ground pattern line up
+            vec2 cu = p.xz + originAbs.xz - travel.xz / (-travel.y) * (WATER_SURFACE_Y - (p.y + originAbs.y));
+            w *= mix(1.0, waterCaustic(cu * VOL_UW_PATTERN, time, 0.0, 1.0), VOL_UW_CAUSTIC_AMOUNT);
 #endif
         } else {
             dens = VOL_DENSITY * exp(-max(p.y, 0.0) * VOL_HEIGHT_FALLOFF);

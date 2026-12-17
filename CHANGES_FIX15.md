@@ -29,3 +29,12 @@ Efek samping: redaman cahaya `waterLightAtten(uwD)` bawah air jadi lebih fisik (
 ## PBR 16x
 Belum ada perubahan kode (decode MER/normal di materials.glsl terlihat benar). Diagnosa: `POM_DEBUG_SOURCE 1` di lib/materials.glsl.
 Warna per blok: hijau = heightmap, biru = normal RGB, kuning = edge-normal, magenta = brightness albedo, merah = frame tile ditolak, abu = dilewati.
+
+# Fix 16 (menggantikan bagian "tinggi permukaan air" di atas)
+Estimator `water_level.glsl` DIHAPUS: nilainya loncat per level sky light -> redaman cahaya / kecerahan sinar berkedip.
+Tidak ada lagi tinggi permukaan, cap y, atau tebakan dunia di kode bawah air:
+- Ray ke bawah dari kamera di air pasti kena benda di dalam air. Ray ke atas yang kena terrain: terrain "di atas air" bila sky light piksel itu utuh (`UW_DRY_DEPTH`). Ray ke atas yang tidak kena apa-apa keluar lewat permukaan.
+- Caustic bawah air: gerbang kedalaman dibuang (`belowSurf` = 1 bila kamera di air).
+- Vol rays bawah air: shadow map dibaca di titik march itu sendiri (sudah memuat penghalang di atas air), tanpa entry point permukaan. Faktor kedalaman dibuang, `VOL_UW_BEND 0`.
+- Snell window: normal permukaan = normal yang tersimpan di piksel itu (yang sama dipakai water pass, `UW_SURFACE_NORMAL`), fallback gelombang. `UW_WAVE_GAIN` 2.4 -> 1.0 (fisik). Tepi window memudar ke sudut kritis.
+- Satu-satunya konstanta: `UW_WINDOW_PATH` (panjang jalur air nominal untuk fog window + posisi lookup gelombang).

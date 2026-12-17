@@ -273,7 +273,6 @@ uniform vec4 FogSkyBlend;
 #include "lib/clouds.glsl"
 #include "lib/water_common.glsl"
 #include "lib/water_waves.glsl"
-#include "lib/water_level.glsl"
 
 #define WATERMASK_ENABLED 1   // 1 = water body mask from the caustics pass (SpecularLighting.r < 1), 0 = fallback: below sea level + open sky
 #define UW_OUTSIDE_FOG 1
@@ -355,6 +354,10 @@ out vec4 fragData0;
 
 // Snell window: what lies above the surface, seen along the refracted ray
 #define SNELL_HDR_MAX 24.0
+#define UW_WINDOW_PATH 4.0         // blocks: nominal water path of the window (fog + wave lookup). A constant on purpose: the engine does
+                           // not give these passes the surface height, and anything measured from the screen flickers
+#define UW_DRY_DEPTH 0.5           // blocks of water (from sky light) below which a pixel counts as dry / above the water
+#define UW_SURFACE_NORMAL 1        // 1 = refract the window with the normal stored at the pixel (the one the water pass uses)
 #define SNELL_EDGE_START 0.78      // sin^2 of the refracted angle where the window starts to fade (1 = critical angle, hard edge)
 
 // Final scene colour: lit surfaces with aerial fog, atmosphere sky + Mie sun/moon, volumetric light shafts.
@@ -362,10 +365,6 @@ void main() {
     vec2 uv = v_texcoord0;
     float depth = sampleDepth(s_SceneDepth, uv);
     vec3 worldPos = projToWorld(vec3(v_projPos, depth), u_invViewProj);
-
-    // under water: height of the water surface above the camera (estimated from the water around the camera, not a
-    // fixed sea level). Used by the Snell window, the caustics and the shafts. Same value for every pixel of the frame.
-    if (isUnderwaterFog()) gUwSurfRel = estimateUwSurfRel();
 
     // dasar air dilihat dari luar: panjang jalur di dalam air = kedalaman / kemiringan pandangan
     float bedDist = length(worldPos);
@@ -417,14 +416,6 @@ void main() {
     float uwD = bedDepth;      // the same expression as bedDepth above (and bedDepth follows the refracted uv)
     // caustic coordinates only: projected to the water level (just shifts the pattern)
     float cauPlane = WATER_SURFACE_Y - (worldPos.y + WAVE_WORLD_SIGN * WorldOrigin.y);
-    if (isUnderwaterFog()) {
-        // Camera under water: the sky light of a bed barely drops in shallow / medium water, so waterDepthAt() was ~0 there
-        // and the caustics (belowSurf) and the light attenuation were switched off. The geometric depth below the
-        // estimated surface is used as well (the larger of the two).
-        float geoDepth = clamp(gUwSurfRel - worldPos.y, 0.0, 60.0);
-        uwD = max(bedDepth, geoDepth);
-        cauPlane = geoDepth;
-    }
 
 #if UW_CAUSTICS
     // caustic coordinates + pixel footprint, in uniform control flow (derivatives)
@@ -438,13 +429,15 @@ void main() {
     initAtmosphere();
 
     // under water: does this pixel look THROUGH the surface?
-    float surfH = gUwSurfRel;                                           // surface height above the camera (estimated)
-    float tSurf = surfH / max(viewDir.y, 1e-3);
-    // A terrain pixel is "above the water" (seen through the window) when it lies above the surface AND its sky light says
-    // it is not under a deep column of water. The sky light check protects submerged terrain (pillars, islands) from being
-    // cut when the estimated level is a little too low, and rescues dry terrain when it is a little too high.
-    bool terrainAbove = depth < 1.0
-        && ((worldPos.y > surfH - 0.1 && bedDepth < 2.0) || (worldPos.y > 0.0 && bedDepth < 0.35));
+    // No water level is assumed anywhere in the under-water code. What is used instead:
+    //  * a ray that goes down (or flat) from a camera under water can only hit things that are under water;
+    //  * a ray that goes up and hits terrain: the terrain is above the water when its own sky light is untouched
+    //    (water takes sky light away, bedDepth = 0), per pixel data from the G-buffer, same as the fog depth;
+    //  * a ray that goes up and hits nothing leaves the water through the surface.
+    // tSurf is only the length of the leg through the water used for fog and for the wave lookup: a fixed nominal path
+    // (UW_WINDOW_PATH), so nothing changes from frame to frame.
+    float tSurf = UW_WINDOW_PATH / max(viewDir.y, 0.03);
+    bool terrainAbove = depth < 1.0 && bedDepth < UW_DRY_DEPTH;
     bool window = isUnderwaterFog() && viewDir.y > 0.03 && (depth >= 1.0 || terrainAbove);
 
     bool windowTIR = false;     // total internal reflection: only the mirror (water pass) is seen here
@@ -453,6 +446,14 @@ void main() {
         vec3 surf = viewDir * tSurf;
         vec3 wn = waveNormal(surf.xz + WAVE_WORLD_SIGN * WorldOrigin.xz, ViewPositionAndTime.w);
         wn = normalize(mix(wn, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, tSurf)));
+#if UW_SURFACE_NORMAL
+        if (depth >= 1.0) {
+            // The water pass mirrors with the normal stored at this pixel; refract with the SAME normal so the window and
+            // the mirror agree (no patches where they differ). Only taken when the texel really holds a surface normal.
+            vec3 sn = octToNdirSnorm(texture(s_Normal, uv).rg);
+            if (abs(sn.y) > 0.5) wn = vec3(sn.x, abs(sn.y), sn.z);
+        }
+#endif
         wn = normalize(vec3(wn.x * UW_WAVE_GAIN, wn.y, wn.z * UW_WAVE_GAIN));
         vec3 tdir = refract(viewDir, -wn, WATER_IOR);
         outColor = waterFogColor(viewDir);                 // total reflection: the water pass covers it
@@ -473,7 +474,7 @@ void main() {
                     float sd = sampleDepth(s_SceneDepth, suv);
                     vec3 sp = projToWorld(vec3(ssrUvToNdc(suv), sd), u_invViewProj);
                     float behind = length(P) - length(sp);
-                    if (sd < 1.0 && sp.y > surfH && behind > 0.0 && behind < 2.0 + L * 0.6) {
+                    if (sd < 1.0 && waterDepthAt(suv) < UW_DRY_DEPTH && behind > 0.0 && behind < 2.0 + L * 0.6) {
                         outColor = san(textureLod(s_DiffuseLighting, suv, 0.0).rgb);
                         hit = true;
                         break;
@@ -506,7 +507,9 @@ void main() {
             vec3 uwN = octToNdirSnorm(texture(s_Normal, uv).rg);
             float lUp = smoothstep(0.0, 0.1, uwLight.y / uwLightLen);
             float facing = smoothstep(0.0, 0.3, dot(uwN, -uwRs));          // faces turned away from the light get none
-            float belowSurf = smoothstep(0.05, 0.6, uwD);                   // not on the water surface itself
+            // outside: not on the water surface itself. Camera under water: every pixel here is under water (see window), and the
+            // sky light of a bed barely drops in shallow / medium water, so the depth gate switched the caustics off
+            float belowSurf = isUnderwaterFog() ? 1.0 : smoothstep(0.05, 0.6, uwD);
             float reach = volShadow(worldPos + uwN * 0.05);                // the shadow map: roofs, overhangs, trees
             // ONE caustic function: three taps give the value, the relief (light / shadow side of the lines) and a
             // small colour split along the slope. Offsets are in blocks: the relief keeps its size at any distance.

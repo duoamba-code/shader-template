@@ -38,4 +38,15 @@ vec3 waveNormal(vec2 p, float t) {
     return normalize(vec3(-g.x, 1.0, -g.y));
 }
 
+// Smooth version for refraction: the two big wave layers always, the two small fast ones scaled by (1 - soft).
+// Small, fast ripples make the bent bed jitter; big slow ones make it sway.
+vec3 waveNormalSoft(vec2 p, float t, float soft) {
+    vec2 g = waveLayer(p, 0, 17.0, 0.0, 1.5, t) * 0.9
+           + waveLayer(p, 1, 11.0, 0.45, 1.1, t) * 0.7
+           + (waveLayer(p, 2, 6.5, -0.6, 0.85, t) * 0.5
+           +  waveLayer(p, 3, 3.7, 1.1, 0.6, t) * 0.35) * (1.0 - soft);
+    g *= WAVE_HEIGHT * WAVE_SLOPE;
+    return normalize(vec3(-g.x, 1.0, -g.y));
+}
+
 #endif

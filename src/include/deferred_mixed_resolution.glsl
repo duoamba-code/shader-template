@@ -276,10 +276,13 @@ uniform vec4 FogSkyBlend;
 
 #define WATERMASK_ENABLED 1   // 1 = water body mask from the caustics pass (SpecularLighting.r < 1), 0 = fallback: below sea level + open sky
 #define UW_OUTSIDE_FOG 1
-#define REFRACT_STRENGTH 2.5       // kekuatan bengkok gelombang (1 = fisik)
-#define REFRACT_MIN_THICK 1.5      // blok: air dangkal tetap terlihat bergoyang
+#define REFRACT_STRENGTH 1.1       // kekuatan bengkok gelombang (1 = fisik)
+#define REFRACT_MIN_THICK 0.8      // blok: air dangkal tetap terlihat bergoyang
 #define REFRACT_DEBUG 0            // 1 = area yang dibiaskan diwarnai merah
-#define REFRACT_MAX_THICK 8.0      // blok
+#define REFRACT_MAX_THICK 6.0      // blok
+#define REFRACT_TIME 0.45          // kecepatan gelombang untuk refraksi (1 = sama dengan permukaan); kecil = bergoyang pelan
+#define REFRACT_SOFT 0.6           // 0 = semua lapisan gelombang, 1 = hanya gelombang besar (lebih halus)
+#define WATER_MIN_DEPTH 1.0        // blok: kedalaman minimum di dalam badan air (air dangkal sky light-nya hampir tidak turun)
 
 bool waterBodyAt(vec2 uv) {
 #if WATERMASK_ENABLED
@@ -296,6 +299,12 @@ float waterDepthAt(vec2 uv) {
     ivec2 p = ivec2(uv * vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0)));
     float sky = float(texelFetch(s_EmissiveAmbientLinearRoughness, p, 0).a & 0xFFu) / 255.0;
     return (1.0 - sky) * WATER_SKY_BLOCKS;
+}
+
+// Water depth used to decide whether a pixel is a water bed: only pixels inside the water body mask count, and shallow
+// water (where the sky light barely drops) still gets at least WATER_MIN_DEPTH, so ponds / shores are detected too.
+float waterBedDepthAt(vec2 uv) {
+    return waterBodyAt(uv) ? max(waterDepthAt(uv), WATER_MIN_DEPTH) : 0.0;
 }
 
 vec2 projFromUv(vec2 uv) {
@@ -324,31 +333,40 @@ void main() {
     // dasar air dilihat dari luar: panjang jalur di dalam air = kedalaman / kemiringan pandangan
     float bedDist = length(worldPos);
     float bedDown = -worldPos.y / max(bedDist, EPS_4);
-    float bedDepth = waterDepthAt(uv);
-    bool seeThrough = !isUnderwaterFog() && depth < 1.0 && bedDown > 0.0
-        && bedDepth > 0.05 && waterBodyAt(uv);
+    float bedDepth = isUnderwaterFog() ? waterDepthAt(uv) : waterBedDepthAt(uv);
+    bool seeThrough = !isUnderwaterFog() && depth < 1.0 && bedDown > 0.0 && bedDepth > 0.05;
     float waterPath = 0.0;
     if (seeThrough) {
-        // refraksi: geser sampel dasar air mengikuti normal gelombang yang sama dengan permukaan
+        // refraksi: geser sampel dasar air mengikuti normal gelombang yang sama dengan permukaan (versi halus + pelan)
         vec3 vd = worldPos / max(bedDist, EPS_4);
         float thick = min(bedDepth / max(bedDown, 0.08), bedDist);
         vec3 surf = vd * (bedDist - thick);
-        vec3 wn = waveNormal(surf.xz + WAVE_WORLD_SIGN * WorldOrigin.xz, waterTime());
+        vec3 wn = waveNormalSoft(surf.xz + WAVE_WORLD_SIGN * WorldOrigin.xz, waterTime() * REFRACT_TIME, REFRACT_SOFT);
         wn = normalize(mix(wn, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, length(surf))));
         vec3 bend = refract(vd, wn, 1.0 / WATER_IOR) - refract(vd, vec3(0.0, 1.0, 0.0), 1.0 / WATER_IOR);
-        vec4 c = u_viewProj * vec4(worldPos + bend * clamp(thick, REFRACT_MIN_THICK, REFRACT_MAX_THICK) * REFRACT_STRENGTH, 1.0);
-        vec2 ruv = ssrNdcToUv(c.xy / c.w);
-        if (c.w > 0.05 && all(greaterThan(ruv, vec2(0.002))) && all(lessThan(ruv, vec2(0.998)))) {
-            float rDepth = sampleDepth(s_SceneDepth, ruv);
-            vec3 rPos = projToWorld(vec3(projFromUv(ruv), rDepth), u_invViewProj);
-            // hanya terima piksel yang juga dasar air (bukan pemain / daratan / langit)
-            if (rDepth < 1.0 && rPos.y < 0.0 && waterDepthAt(ruv) > 0.05 && waterBodyAt(ruv)) {
-                uv = ruv;
-                depth = rDepth;
-                worldPos = rPos;
-                bedDepth = waterDepthAt(ruv);
-                bedDist = length(rPos);
-                bedDown = -rPos.y / max(bedDist, EPS_4);
+        float tk = clamp(thick, REFRACT_MIN_THICK, REFRACT_MAX_THICK);
+        bool found = false;
+        // kalau titik bias jatuh di luar air (tepi kolam / pemain / daratan) coba offset yang lebih kecil, bukan langsung batal:
+        // pergeseran mengecil halus ke tepi air, tidak ada potongan keras
+        for (int i = 0; i < 3; i++) {
+            if (found) break;
+            float sc = (i == 0) ? 1.0 : ((i == 1) ? 0.5 : 0.25);
+            vec4 c = u_viewProj * vec4(worldPos + bend * tk * REFRACT_STRENGTH * sc, 1.0);
+            vec2 ruv = ssrNdcToUv(c.xy / c.w);
+            if (c.w > 0.05 && all(greaterThan(ruv, vec2(0.002))) && all(lessThan(ruv, vec2(0.998)))) {
+                float rDepth = sampleDepth(s_SceneDepth, ruv);
+                vec3 rPos = projToWorld(vec3(projFromUv(ruv), rDepth), u_invViewProj);
+                float rBed = waterBedDepthAt(ruv);
+                // hanya terima piksel yang juga dasar air (bukan pemain / daratan / langit) dan tidak jauh beda jaraknya
+                if (rDepth < 1.0 && rBed > 0.05 && abs(length(rPos) - bedDist) < 3.0 + 0.1 * bedDist) {
+                    uv = ruv;
+                    depth = rDepth;
+                    worldPos = rPos;
+                    bedDepth = rBed;
+                    bedDist = length(rPos);
+                    bedDown = -rPos.y / max(bedDist, EPS_4);
+                    found = true;
+                }
             }
         }
         waterPath = min(bedDepth / max(bedDown, 0.08), bedDist);
@@ -358,7 +376,7 @@ void main() {
     vec3 ngRaw = cross(dFdx(worldPos), dFdy(worldPos));   // derivatives: uniform control flow
 
     // depth of this pixel below the water level (used for the light that reaches it)
-    float uwD = waterDepthAt(uv);
+    float uwD = isUnderwaterFog() ? waterDepthAt(uv) : waterBedDepthAt(uv);
     // caustic coordinates only: projected to a fixed plane (just shifts the pattern, needs no real water level)
     float cauPlane = WATER_SURFACE_Y - (worldPos.y + WAVE_WORLD_SIGN * WorldOrigin.y);
 

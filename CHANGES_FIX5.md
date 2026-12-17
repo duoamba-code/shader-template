@@ -21,3 +21,8 @@
 
 # Fix 9
 - Refraksi dari luar air diperkuat (REFRACT_STRENGTH 2.5, REFRACT_MIN_THICK 1.5, maks 8), REFRACT_DEBUG.
+
+# Fix 10
+- Deteksi air dangkal: `waterBedDepthAt` = hanya piksel di dalam mask badan air, kedalaman minimal `WATER_MIN_DEPTH` (1 blok). Sebelumnya air dangkal (sky light hampir tidak turun) gagal lolos `bedDepth > 0.05`, jadi efek hanya muncul di area dalam yang kecil.
+- Refraksi lebih halus: `REFRACT_STRENGTH` 2.5 -> 1.1, `REFRACT_MAX_THICK` 6, gelombang refraksi hanya lapisan besar (`REFRACT_SOFT`) dan lebih pelan (`REFRACT_TIME`), `waveNormalSoft` di water_waves.glsl.
+- Tepi air: titik bias yang jatuh di luar air dicoba lagi dengan offset 0.5x dan 0.25x (tidak lagi dibatalkan keras), dan ditolak bila jaraknya terlalu beda.

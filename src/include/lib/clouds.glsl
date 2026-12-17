@@ -179,9 +179,9 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
         float ts = t + stride * rnd;
         vec3 p = ro + rd * ts;
         float hf = p.y / CLOUD_THICK;
-        vec3 w = (hf > 0.0 && hf < 1.0) ? clWarp(p) : vec3(0.0);
+        vec3 warp = (hf > 0.0 && hf < 1.0) ? clWarp(p) : vec3(0.0);
         float soft = CLOUD_SOFT + min(dt * 0.0005, 0.15);
-        float dens = clBody(p + w, hf, soft, 1.0 - smoothstep(2500.0, 5000.0, ts));
+        float dens = clBody(p + warp, hf, soft, 1.0 - smoothstep(2500.0, 5000.0, ts));
         if (dens <= 0.001) {
             t += stride;
             if (fine && ++empty > 3) fine = false;
@@ -198,7 +198,7 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
             vec3 lp = p + ld * (dist + sl * 0.5);
             float h = lp.y / CLOUD_THICK;
             if (h > 1.0) break;
-            od += clBody(lp + w, h, soft + 0.1, 0.0) * CLOUD_EXT * sl;
+            od += clBody(lp + warp, h, soft + 0.1, 0.0) * CLOUD_EXT * sl;
             dist += sl;
             sl *= 2.6;
         }

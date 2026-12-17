@@ -19,6 +19,7 @@
 
 SAMPLER2DARRAY(s_CausticsTexture);
 uniform vec4 WorldOrigin;
+uniform vec4 ViewPositionAndTime;   // w = waktu
 
 // Bilinear fetch of one square tile (origin px, size px) of a layer, wrapped inside the tile:
 // no bleeding into the neighbour tile, smooth even if the engine binds the texture with point sampling.

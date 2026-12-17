@@ -12,7 +12,7 @@
 #define CAUSTIC_LAYER_B 5
 #define CAUSTIC_SCALE_A 8.0        // blocks per tile of layer A
 #define CAUSTIC_SCALE_B 6.0
-#define CAUSTIC_SPEED 3.0          // drift speed of the patterns (0.6 was barely visible)
+#define CAUSTIC_SPEED 9.0          // drift speed of the patterns (0.6 was barely visible)
 #define CAUSTIC_DISPERSION 0.006   // uv offset between red and blue
 #define CAUSTIC_COLOR_KEEP 0.5     // 0 = white caustics, 1 = full colour dispersion (a strong colour split looks magenta / green)
 #define CAUSTIC_MAX 4.0

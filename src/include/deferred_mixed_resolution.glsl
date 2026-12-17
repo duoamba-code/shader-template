@@ -253,7 +253,6 @@ uniform vec4 MoonDir;
 uniform vec4 SunColor;
 uniform vec4 DirectionalLightSourceWorldSpaceDirection;
 uniform vec4 SubPixelOffset;
-uniform vec4 ViewPositionAndTime;
 
 SAMPLER2D(s_SceneDepth);
 SAMPLER2D(s_DiffuseLighting);
@@ -272,6 +271,30 @@ uniform vec4 FogSkyBlend;
 #include "lib/ssr.glsl"
 #include "lib/volumetric_rays.glsl"
 #include "lib/clouds.glsl"
+#include "lib/water_common.glsl"
+#include "lib/water_waves.glsl"
+
+#define WATERMASK_ENABLED 1   // 1 = water body mask from the caustics pass (SpecularLighting.r < 1), 0 = fallback: below sea level + open sky
+#define UW_OUTSIDE_FOG 1
+#define REFRACT_STRENGTH 1.0       // kekuatan bengkok gelombang
+#define REFRACT_MAX_THICK 4.0      // blok
+
+bool waterBodyAt(vec2 uv) {
+#if WATERMASK_ENABLED
+    return texture(s_SpecularLighting, uv).r < 1.0;
+#else
+    return float(texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(
+        uv * vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0))), 0).a & 0xFFu) / 255.0 > 0.55;
+#endif
+}
+
+vec2 projFromUv(vec2 uv) {
+    vec2 n = uv * 2.0 - 1.0;
+#if !TRANSPILE_TARGET__GLSL
+    n.y = -n.y;
+#endif
+    return n;
+}
 
 layout(location = 3) in vec2 v_projPos;
 layout(location = 0) in vec2 v_texcoord0;
@@ -281,12 +304,38 @@ out vec4 fragData0;
 // ---- caustics seen from under water (terrain / entities lit by the sun through the surface) ----
 #define UW_CAUSTICS 1
 #define UW_CAUSTIC_STRENGTH 1.0
-#define WATERMASK_ENABLED 1   // 1 = water body mask from the caustics pass (SpecularLighting.r < 1), 0 = fallback: below sea level + open sky
 
 // Final scene colour: lit surfaces with aerial fog, atmosphere sky + Mie sun/moon, volumetric light shafts.
 void main() {
-    float depth = sampleDepth(s_SceneDepth, v_texcoord0);
+    vec2 uv = v_texcoord0;
+    float depth = sampleDepth(s_SceneDepth, uv);
     vec3 worldPos = projToWorld(vec3(v_projPos, depth), u_invViewProj);
+
+    // permukaan laut relatif kamera; dasar air dilihat dari luar
+    float ySurfRel = WATER_SURFACE_Y - WAVE_WORLD_SIGN * WorldOrigin.y;
+    bool seeThrough = !isUnderwaterFog() && ySurfRel < 0.0 && depth < 1.0
+        && worldPos.y < ySurfRel - 0.02 && waterBodyAt(uv);
+    if (seeThrough) {
+        // refraksi: geser sampel dasar air mengikuti normal gelombang yang sama dengan permukaan
+        vec3 vd = normalize(worldPos);
+        vec3 surf = vd * (ySurfRel / vd.y);
+        float thick = length(worldPos - surf);
+        vec3 wn = waveNormal(surf.xz + WAVE_WORLD_SIGN * WorldOrigin.xz, ViewPositionAndTime.w);
+        wn = normalize(mix(wn, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, length(surf))));
+        vec3 bend = refract(vd, wn, 1.0 / WATER_IOR) - refract(vd, vec3(0.0, 1.0, 0.0), 1.0 / WATER_IOR);
+        vec4 c = u_viewProj * vec4(worldPos + bend * min(thick, REFRACT_MAX_THICK) * REFRACT_STRENGTH, 1.0);
+        vec2 ruv = ssrNdcToUv(c.xy / c.w);
+        if (c.w > 0.05 && all(greaterThan(ruv, vec2(0.002))) && all(lessThan(ruv, vec2(0.998)))) {
+            float rDepth = sampleDepth(s_SceneDepth, ruv);
+            vec3 rPos = projToWorld(vec3(projFromUv(ruv), rDepth), u_invViewProj);
+            // hanya terima piksel yang juga dasar air (bukan pemain / daratan / langit)
+            if (rDepth < 1.0 && rPos.y < ySurfRel - 0.02 && waterBodyAt(ruv)) {
+                uv = ruv;
+                depth = rDepth;
+                worldPos = rPos;
+            }
+        }
+    }
     float dist = length(worldPos);
     vec3 viewDir = worldPos / max(dist, EPS_4);
     vec3 ngRaw = cross(dFdx(worldPos), dFdy(worldPos));   // derivatives: uniform control flow
@@ -307,20 +356,15 @@ void main() {
 
     vec3 outColor;
     if (depth < 1.0) {
-        outColor = texture(s_DiffuseLighting, v_texcoord0).rgb;
+        outColor = texture(s_DiffuseLighting, uv).rgb;
 
 #if UW_CAUSTICS
         // from OUTSIDE the water: a pixel below the sea level that is open to the sky is a lake / sea bed seen through the surface
         // (the water pass blends over it), so it gets the same caustics. Caves below sea level have no sky light and are skipped.
-#if WATERMASK_ENABLED
-        bool uwInBody = texture(s_SpecularLighting, v_texcoord0).r < 1.0;
-#else
-        bool uwInBody = float(texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(
-            v_texcoord0 * vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0))), 0).a & 0xFFu) / 255.0 > 0.55;
-#endif
+        bool uwInBody = waterBodyAt(uv);
         bool uwOutsideBed = !isUnderwaterFog() && uwD > 0.5 && uwInBody;
         if ((isUnderwaterFog() || uwOutsideBed) && uwLightLen > 0.5) {
-            vec3 uwN = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
+            vec3 uwN = octToNdirSnorm(texture(s_Normal, uv).rg);
             float lUp = smoothstep(0.0, 0.1, uwLight.y / uwLightLen);
             float facing = smoothstep(0.0, 0.3, dot(uwN, -uwRs));          // faces turned away from the light get none
             float belowSurf = smoothstep(0.3, 1.5, uwD);                   // not on the water surface itself
@@ -335,12 +379,12 @@ void main() {
 
         // mirror reflections on smooth surfaces
         uvec4 data16 = texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(
-            v_texcoord0 * vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0))), 0) & 0xFFFFu;
+            uv * vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0))), 0) & 0xFFFFu;
         float roughness = float(data16.r >> 8) / 255.0;
         float smoothness = 1.0 - smoothstep(SSR_ROUGH_START, SSR_ROUGH_END, roughness);
-        if (smoothness > 0.0 && !isUnderwaterFog()) {
-            vec4 data = texture(s_ColorMetalnessSubsurface, v_texcoord0);
-            vec3 normal = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
+        if (smoothness > 0.0 && !isUnderwaterFog() && !seeThrough) {
+            vec4 data = texture(s_ColorMetalnessSubsurface, uv);
+            vec3 normal = octToNdirSnorm(texture(s_Normal, uv).rg);
             vec3 f0 = mix(vec3(0.04), toLinear(data.rgb), unpackMetalness(data.a));
             float NdV = clamp01(dot(normal, -viewDir));
             vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - NdV, 5.0);
@@ -370,7 +414,15 @@ void main() {
             outColor = mix(outColor, reflection, clamp(fresnel * smoothness, 0.0, 1.0));
         }
 
-        outColor = applyAerial(outColor, viewDir, dist);
+        float airDist = dist;
+#if UW_OUTSIDE_FOG
+        if (seeThrough) {
+            // fog air sepanjang jalur di dalam air, sama dengan fungsi saat kamera menyelam
+            airDist = ySurfRel / min(viewDir.y, -1e-4);
+            outColor = applyWaterFog(outColor * waterLightAtten(uwD), max(dist - airDist, 0.0), viewDir);
+        }
+#endif
+        outColor = applyAerial(outColor, viewDir, airDist);
     } else {
         outColor = calcSkyOrFogColor(viewDir);
     }

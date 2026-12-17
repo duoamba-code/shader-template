@@ -105,3 +105,13 @@
 
 - DeferredWater sampled `DiffuseLighting` and `WaterDepth`, which the vanilla material does not list. Both removed.
 - Under-water SSR hits are re-lit from the G-buffer (`shadeHit`). `REFRACTION_ENABLED 0` (no lit scene colour in this pass).
+
+# Water fog + refraction from outside (fix7)
+
+- Final pass: bed pixels under the sea plane (water mask) are offset by the wave normal (refraction) and get `applyWaterFog`.
+- Water pass above water: reflection only, alpha = fresnel. Wave normals moved to `lib/water_waves.glsl`.
+
+# Clouds from the plain35 simulation + faster caustics (fix8)
+
+- `CAUSTIC_SPEED` 3 -> 9.
+- `clouds.glsl`: same shape, morph, wind and light formula as the simulation; `CLOUD_UNITS` 2.

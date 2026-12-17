@@ -60,7 +60,6 @@ uniform vec4 FogSkyBlend;
 uniform vec4 AmbientLightParams;
 uniform vec4 DirectionalLightSourceWorldSpaceDirection;
 uniform vec4 MoonDir;
-uniform vec4 ViewPositionAndTime;
 
 #include "lib/common.glsl"
 #include "lib/space_transf.glsl"
@@ -73,7 +72,7 @@ uniform vec4 ViewPositionAndTime;
 
 // Flat water tint. Replace with your own water shading.
 #define WATER_TINT vec3(0.02, 0.07, 0.14)
-#define WATER_ALPHA 0.5
+#define WATER_ALPHA 0.0       // warna badan air datang dari fog di pass akhir
 
 // ---- water BRDF (flat surface for now; roughness is what the waves will drive later) ----
 #define WATER_ROUGHNESS 0.14          // perceptual roughness of the surface (lobe width of reflection + glint)
@@ -303,7 +302,12 @@ void main() {
             alpha = mix(alpha, 1.0, v);
         }
 #endif
+#if REFRACTION_ENABLED
         outColor = mix(outColor, reflection, fresnel);
+#else
+        outColor = reflection;      // alpha = fresnel, jadi dst*(1-F) + refleksi*F
+        alpha = fresnel;
+#endif
 
         // Direct sun / moon: Cook-Torrance with a stretched GGX lobe + the real shadow map.
         vec3 lightDir = DirectionalLightSourceWorldSpaceDirection.xyz;

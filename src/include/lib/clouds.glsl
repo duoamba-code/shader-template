@@ -35,6 +35,9 @@
 #define CLOUD_REFL_LSTEPS 2
 #define CLOUD_RAY_BLOCK 0.9      // how strongly clouds block the light shafts (0..1)
 #define CLOUD_MAXDIST 8000.0
+#define CLOUD_SUN_PEAK_LOW 2.0     // luminance of the background where the "sun peak" blocking starts ...
+#define CLOUD_SUN_PEAK_HIGH 6.0    // ... and where it is complete (sky ~1 - 3, glare and disc above)
+#define CLOUD_SUN_PEAK_FADE 0.25   // how much of the cloud distance fade the sun peak follows (0 = clouds always hide it)
 #define CLOUD_COVERAGE 0.32
 #define CLOUD_DENSITY 0.1
 #define CLOUD_EXT 0.05
@@ -376,7 +379,16 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
     float dC = dSum / opacity;
     float fade = max(1.0 - exp(-dC * CLOUD_AIR), smoothstep(0.65, 1.0, dC / CLOUD_MAXDIST));
     gCloudViewT = mix(trans, 1.0, fade);
-    return mix(back * trans + sum, back, fade);
+    // The sun / moon disc and its glare are 10 - 30x brighter than the sky, so the thin cloud edges (trans 0.2 - 0.6) and the
+    // distance fade still left a bright dot shining through the cloud. That bright part ("peak") is blocked much harder:
+    // trans^3, and only a small share of the distance fade (clouds in front of the sun stay in front of it).
+    float peakW = smoothstep(CLOUD_SUN_PEAK_LOW, CLOUD_SUN_PEAK_HIGH, luminance(back));
+    vec3 peak = back * peakW;
+    vec3 base = back - peak;
+    float peakT = trans * trans * trans;
+    vec3 outBase = mix(base * trans + sum, base, fade);
+    vec3 outPeak = peak * mix(peakT, 1.0, fade * CLOUD_SUN_PEAK_FADE);
+    return outBase + outPeak;
 }
 
 #endif

@@ -49,7 +49,8 @@
 #define VOL_UW_IOR 1.333
 #define VOL_UW_LOCAL_SHADOW 0    // 1 = also test the shadow at the point itself (kelp, boats under water): a second shadow lookup per step
 #define VOL_UW_BEND 1.0          // 0 = shafts + phase use the REAL sun direction (one light centre), 1 = Snell bent direction (a second, more vertical centre appears)
-#define VOL_UW_BEAMS 0.75        // radial beams around the apparent sun (0 = off)
+#define VOL_UW_BEAMS 0.0         // radial beams around the apparent sun (0 = off). They depend only on the view angle, so they were glued
+                                 // to the camera (the rays "followed the player"); the world anchored caustic strands replace them
 #define VOL_UW_CORE 0.6          // soft bright centre where the beams meet (0 = off)
 #define VOL_UW_PATTERN 0.55      // size of the caustic strands in the shafts (lower = wider beams)
 #define VOL_UW_CAUSTIC 1         // 1 = the shafts follow the caustic pattern (the light is focused into bright strands)
@@ -184,8 +185,7 @@ vec3 calcVolRays(
         phaseDir = -travel;
         phase = volPhase(dot(rayDir, phaseDir), VOL_UW_G);
         originAbs = WAVE_WORLD_SIGN * WorldOrigin.xyz;       // camera in absolute blocks
-        surfH = WATER_SURFACE_Y - WAVE_WORLD_SIGN * WorldOrigin.y;
-        if (surfH < 0.05 || surfH > 40.0) surfH = 3.0;
+        surfH = gUwSurfRel;                                  // estimated surface height above the camera (water_level.glsl)
     } else {
         phase = volMiePhase(dot(rayDir, lightDir));
     }
@@ -215,10 +215,11 @@ vec3 calcVolRays(
 #if VOL_UW_LOCAL_SHADOW
             w *= mix(1.0, volShadow(p), 0.35);
 #endif
-            w *= exp(min(p.y, 6.0) * VOL_UW_DEPTH_K);
+            // brighter towards the SURFACE: depth below the water surface, not height relative to the camera (that one moved with the player)
+            w *= exp(-min(dSurf, 40.0) * VOL_UW_DEPTH_K);
 #if VOL_UW_CAUSTIC
             // caustic coordinate: where the bent sun ray through this point crosses the water level (absolute blocks)
-            vec2 cu = p.xz + originAbs.xz - travel.xz / (-travel.y) * (WATER_SURFACE_Y - (p.y + originAbs.y));
+            vec2 cu = p.xz + originAbs.xz - travel.xz / (-travel.y) * dSurf;
             w *= mix(1.0, waterCaustic(cu * VOL_UW_PATTERN, time, dSurf * VOL_UW_CAUSTIC_BLUR, 1.0), VOL_UW_CAUSTIC_AMOUNT);
 #endif
         } else {

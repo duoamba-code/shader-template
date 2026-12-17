@@ -70,6 +70,7 @@ uniform vec4 MoonDir;
 #include "lib/clouds.glsl"
 #include "lib/water_caustics.glsl"
 #include "lib/volumetric_rays.glsl"
+#include "lib/water_level.glsl"
 
 // Flat water tint. Replace with your own water shading.
 #define WATER_TINT vec3(0.02, 0.07, 0.14)
@@ -139,6 +140,9 @@ vec3 shadeHit(vec2 uv, vec3 fallback) {
 }
 
 void main() {
+    // under water: surface height above the camera, estimated (shared with the final pass and the shafts)
+    if (isUnderwaterFog()) gUwSurfRel = estimateUwSurfRel();
+
     // SceneDepth is the bed under the water (the surface has no depth of its own here). If that point lies under the
     // sea level, the water surface is where the view ray crosses the sea plane. (Sea level water only.)
     float depth = sampleDepth(s_SceneDepth, v_texcoord0);

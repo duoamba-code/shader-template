@@ -356,7 +356,9 @@ out vec4 fragData0;
 #define SNELL_HDR_MAX 24.0
 #define UW_WINDOW_PATH 4.0         // blocks: nominal water path of the window (fog + wave lookup). A constant on purpose: the engine does
                            // not give these passes the surface height, and anything measured from the screen flickers
-#define UW_DRY_DEPTH 0.5           // blocks of water (from sky light) below which a pixel counts as dry / above the water
+#define UW_DRY_DEPTH 3.0           // blocks of water (from sky light) below which a pixel above the camera counts as dry / above the water.
+                           // Wide on purpose: shaded dry faces have a lower sky light, and for terrain within 3 blocks of the surface
+                           // the water / air split barely changes the picture
 #define UW_SURFACE_NORMAL 1        // 1 = refract the window with the normal stored at the pixel (the one the water pass uses)
 #define SNELL_EDGE_START 0.78      // sin^2 of the refracted angle where the window starts to fade (1 = critical angle, hard edge)
 
@@ -439,6 +441,10 @@ void main() {
     float tSurf = UW_WINDOW_PATH / max(viewDir.y, 0.03);
     bool terrainAbove = depth < 1.0 && bedDepth < UW_DRY_DEPTH;
     bool window = isUnderwaterFog() && viewDir.y > 0.03 && (depth >= 1.0 || terrainAbove);
+    // Geometric fact, no measurement: the water surface is in FRONT of the dry terrain this ray hits. Without this the
+    // nominal path put the "surface" behind nearby terrain, the refracted ray never found it and a hard border that
+    // followed the player cut the picture.
+    if (depth < 1.0) tSurf = min(tSurf, dist * 0.95);
 
     bool windowTIR = false;     // total internal reflection: only the mirror (water pass) is seen here
     vec3 outColor;
@@ -482,7 +488,10 @@ void main() {
                 }
                 L *= 1.7;
             }
-            if (!hit) {
+            if (!hit && terrainAbove) {
+                // the march did not find it again (off screen): keep the terrain itself instead of punching a sky hole
+                outColor = san(textureLod(s_DiffuseLighting, uv, 0.0).rgb);
+            } else if (!hit) {
                 outColor = calcOpenSkyColor(tdir);
 #if CLOUD_ENABLED
                 outColor = applyClouds(outColor, surf, tdir, 1e6, gl_FragCoord.xy, SubPixelOffset.xy,

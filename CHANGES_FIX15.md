@@ -38,3 +38,8 @@ Tidak ada lagi tinggi permukaan, cap y, atau tebakan dunia di kode bawah air:
 - Vol rays bawah air: shadow map dibaca di titik march itu sendiri (sudah memuat penghalang di atas air), tanpa entry point permukaan. Faktor kedalaman dibuang, `VOL_UW_BEND 0`.
 - Snell window: normal permukaan = normal yang tersimpan di piksel itu (yang sama dipakai water pass, `UW_SURFACE_NORMAL`), fallback gelombang. `UW_WAVE_GAIN` 2.4 -> 1.0 (fisik). Tepi window memudar ke sudut kritis.
 - Satu-satunya konstanta: `UW_WINDOW_PATH` (panjang jalur air nominal untuk fog window + posisi lookup gelombang).
+
+# Fix 17
+- Terrain di atas air dikenali dengan sky light < UW_DRY_DEPTH (3 blok): sebelumnya 0.5, sisi terrain yang agak teduh dianggap terendam -> blok gelap/datar ("lubang").
+- Jalur air window dibatasi di depan terrain yang kena ray (tSurf = min(nominal, 0.95*jarak)): menghilangkan batas lurus yang ikut pemain.
+- Terrain kering yang tidak ketemu oleh march memakai warnanya sendiri, bukan langit.

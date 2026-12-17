@@ -92,7 +92,9 @@ uniform vec4 ViewPositionAndTime;
 // ---- refraction + caustics (the terrain under the water is re-drawn here) ----
 #define REFRACTION_ENABLED 1
 #define WATER_DEBUG 0                 // 1 = R: bed found, G: pixel accepted, B: final mask | 2 = fract(time * 0.5) as grey (flashes if the clock works)
+                                      // 4 = caustic multiplier | 5 = reflected sky + clouds
                                       // 3 = R: WaterDepth is bound and valid, G: sea-plane fallback in use, B: refraction applied
+#define CLOUD_HDR_MAX 24.0            // cap on the sky + cloud colour used by the water reflection / Snell window
 #define REFRACT_STRENGTH 3.0          // 1 = physical, higher = stronger bend
 #define REFRACT_MAX_THICK 12.0        // blocks: the refracted ray is not followed deeper than this (screen offset stays sane)
 #define REFRACT_FRONT_MARGIN 0.4      // blocks: something this much nearer than the water at the refracted pixel = not water bed, rejected
@@ -186,6 +188,7 @@ void main() {
         }
     }
     float dbgBed = 0.0, dbgOk = 0.0, dbgV = 0.0;
+    vec3 dbgCloud = vec3(0.0), dbgCau = vec3(0.0);
 
     float dist = length(worldPos);
     vec3 viewDir = worldPos / max(dist, EPS_4);
@@ -204,7 +207,7 @@ void main() {
 
         // Reflection weight: split-sum environment BRDF (Fresnel x roughness x geometry) instead of
         // plain Schlick, so the reflection of the sky / scene follows the same BRDF as the sun glint.
-        float fresnel = clamp01(envBRDFApprox(vec3(WATER_FRESNEL_F0), WATER_ROUGHNESS, nDotV).g * WATER_FRESNEL_GAIN);
+        float fresnel = clamp01(san(envBRDFApprox(vec3(WATER_FRESNEL_F0), WATER_ROUGHNESS, nDotV).g * WATER_FRESNEL_GAIN));
 
         // sky for rays that hit nothing, only where the water itself is open to the sky
         uvec4 water16 = texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(
@@ -215,20 +218,24 @@ void main() {
 
         vec2 hitUv;
         float hitDist;
-        float confidence = traceSSR(s_SceneDepth, s_Normal,
-            worldPos + normal * (0.02 + dist * 0.002), R, hitUv, hitDist);
+        float confidence = clamp01(san(traceSSR(s_SceneDepth, s_Normal,
+            worldPos + normal * (0.02 + dist * 0.002), R, hitUv, hitDist)));
+        hitDist = san(hitDist);
 #if CLOUD_ENABLED
         // clouds only where the ray did not hit the scene (a mountain in the reflection hides them)
         if (skyVisible > 0.0 && confidence < 0.999) {
             skyRefl = applyClouds(skyRefl, worldPos, R, 1e6, gl_FragCoord.xy, vec2(0.0),
                 CLOUD_REFL_STEPS, CLOUD_REFL_LSTEPS);
+            skyRefl = clamp(skyRefl, vec3(0.0), vec3(CLOUD_HDR_MAX));
         }
 #endif
+        skyRefl = san(skyRefl);
+        dbgCloud = skyRefl;
         vec3 reflection = mix(outColor, skyRefl, skyVisible);
 
         if (confidence > 0.0) {
-            vec3 hitColor = shadeHit(hitUv, reflection);
-            hitColor = applyAerial(hitColor, R, hitDist);
+            vec3 hitColor = san(shadeHit(hitUv, reflection));
+            hitColor = san(applyAerial(hitColor, R, hitDist));
             reflection = mix(reflection, hitColor, confidence);
         }
 
@@ -288,11 +295,15 @@ void main() {
         }
         vec2 cu = bedR.xz + WAVE_WORLD_SIGN * WorldOrigin.xz - rs.xz / (-rsY) * uD;
         vec3 cau = waterCaustics(cu, ViewPositionAndTime.w, fw);
+        dbgCau = cau;
         vec3 cauMul = mix(vec3(1.0), cau, CAUSTIC_STRENGTH * CAUSTIC_DIRECT_SHARE * sunLit);
 
-        vec3 seen = applyWaterFog(bedCol * litAtten * cauMul, thickR, rdir);
-        outColor = mix(outColor, seen, v);
-        alpha = mix(alpha, 1.0, v);
+        // only blend where the refraction was accepted: mix(a, NaN, 0.0) would still be NaN
+        if (v > 0.0) {
+            vec3 seen = san(applyWaterFog(san(bedCol) * litAtten * cauMul, thickR, rdir));
+            outColor = mix(outColor, seen, v);
+            alpha = mix(alpha, 1.0, v);
+        }
 #endif
         outColor = mix(outColor, reflection, fresnel);
 
@@ -313,6 +324,7 @@ void main() {
                 sunSpec = v_absorbColor * shadow * lightUp * WATER_SPEC_INTENSITY
                     * specularGGXStretched(normal, -viewDir, lightDir, WATER_ROUGHNESS, WATER_F0,
                         stretch, WATER_SUN_RADIUS, WATER_GLINT_KEEP, WATER_SPEC_MAX);
+                sunSpec = clamp(san(sunSpec), vec3(0.0), vec3(WATER_SPEC_MAX));
             }
         }
     }
@@ -330,14 +342,15 @@ void main() {
         vec3 reflection = waterFogColor(R);                        // miss: the medium
         vec2 hitUv;
         float hitDist;
-        float confidence = traceSSR(s_SceneDepth, s_Normal,
-            worldPos + normal * (0.02 + dist * 0.002), R, hitUv, hitDist);
+        float confidence = clamp01(san(traceSSR(s_SceneDepth, s_Normal,
+            worldPos + normal * (0.02 + dist * 0.002), R, hitUv, hitDist)));
+        hitDist = san(hitDist);
         if (confidence > 0.0) {
             // lit scene at the hit, lit through the water like the rest of the bed, then fogged along the ray
             vec3 hitP = projToWorld(vec3(uvToNdc(hitUv), sampleDepth(s_SceneDepth, hitUv)), u_invViewProj);
             float hitD = max(WATER_SURFACE_Y - (hitP.y + WAVE_WORLD_SIGN * WorldOrigin.y), 0.0);
             vec3 hitColor = texture(s_DiffuseLighting, hitUv).rgb * waterLightAtten(hitD);
-            hitColor = applyAerial(hitColor, R, hitDist);
+            hitColor = san(applyAerial(hitColor, R, hitDist));
             reflection = mix(reflection, hitColor, confidence);
         }
         // ---- Snell window: inside the critical angle (~49 deg from straight up) the surface is transparent and you
@@ -355,6 +368,7 @@ void main() {
 #if CLOUD_ENABLED
             windowSky = applyClouds(windowSky, worldPos, tdir, 1e6, gl_FragCoord.xy, vec2(0.0),
                 CLOUD_REFL_STEPS, CLOUD_REFL_LSTEPS);
+            windowSky = clamp(san(windowSky), vec3(0.0), vec3(CLOUD_HDR_MAX));
 #endif
         } else {
             windowVis = 0.0;
@@ -378,9 +392,14 @@ void main() {
     outColor = preExposeLighting(outColor,
         texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
 
-    if (!(dot(outColor, outColor) < 1e8)) outColor = vec3(0.0);   // NaN / Inf guard
+    outColor = san(outColor);          // NaN / Inf guard, per channel
+    alpha = clamp01(san(alpha));       // a NaN alpha poisons the blend (it was not guarded before)
     fragColor = vec4(outColor, alpha);
-#if WATER_DEBUG == 1
+#if WATER_DEBUG == 4
+    fragColor = vec4(dbgCau * 0.5, 1.0);   // 4 = caustic multiplier only (x0.5): neutral = grey, magenta here = the caustic colour is the culprit
+#elif WATER_DEBUG == 5
+    fragColor = vec4(dbgCloud * 0.5, 1.0); // 5 = reflected sky + clouds only (x0.5): magenta here = the cloud colour is the culprit
+#elif WATER_DEBUG == 1
     fragColor = vec4(dbgBed, dbgOk, dbgV, 1.0);
 #elif WATER_DEBUG == 3
     fragColor = vec4(wdOk ? 1.0 : 0.0, fbBed ? 1.0 : 0.0, dbgV, 1.0);

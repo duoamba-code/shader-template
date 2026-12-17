@@ -68,7 +68,9 @@ void main() {
 #if CAUSTICS_MULTIPLIER_PASS
 out vec4 fragData0;
 void main() {
-    fragData0 = vec4(1.0);
+    // The engine only runs this pass over the pixels inside a water body (the buffer is cleared to 1 elsewhere), so
+    // R = 0 here is the water body mask. The lighting prepass forwards it to SpecularLighting.r, the final pass reads it.
+    fragData0 = vec4(0.0, 1.0, 1.0, 1.0);
 }
 #endif //CAUSTICS_MULTIPLIER_PASS
 
@@ -81,6 +83,7 @@ uniform vec4 AmbientLightParams;
 SAMPLER2D(s_ColorMetalnessSubsurface);
 SAMPLER2D(s_Normal);
 SAMPLER2D(s_SceneDepth);
+SAMPLER2D(s_CausticsMultiplier);
 USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 
 #include "lib/materials.glsl"
@@ -118,7 +121,8 @@ void main() {
     vec3 alwaysLit = albedo * emissive * EMISSIVE_MATERIAL_INTENSITY;
 
     fragData0 = vec4(0.0);
-    fragData1 = vec4(0.0, 0.0, 0.0, 1.0);
+    // water body mask (0 = inside water, 1 = not), the same trick Mirai uses; read by the final pass as s_SpecularLighting.r
+    fragData1 = vec4(texture(s_CausticsMultiplier, v_texcoord0).r, 0.0, 0.0, 1.0);
 
     if (depth < 1.0) {
         fragData0 = vec4(alwaysLit, 1.0);
@@ -253,6 +257,7 @@ uniform vec4 ViewPositionAndTime;
 
 SAMPLER2D(s_SceneDepth);
 SAMPLER2D(s_DiffuseLighting);
+SAMPLER2D(s_SpecularLighting);
 SAMPLER2D(s_PreviousFrameAverageLuminance);
 SAMPLER2D(s_ColorMetalnessSubsurface);
 SAMPLER2D(s_Normal);
@@ -276,6 +281,7 @@ out vec4 fragData0;
 // ---- caustics seen from under water (terrain / entities lit by the sun through the surface) ----
 #define UW_CAUSTICS 1
 #define UW_CAUSTIC_STRENGTH 1.0
+#define WATERMASK_ENABLED 1   // 1 = water body mask from the caustics pass (SpecularLighting.r < 1), 0 = fallback: below sea level + open sky
 
 // Final scene colour: lit surfaces with aerial fog, atmosphere sky + Mie sun/moon, volumetric light shafts.
 void main() {
@@ -304,7 +310,16 @@ void main() {
         outColor = texture(s_DiffuseLighting, v_texcoord0).rgb;
 
 #if UW_CAUSTICS
-        if (isUnderwaterFog() && uwLightLen > 0.5) {
+        // from OUTSIDE the water: a pixel below the sea level that is open to the sky is a lake / sea bed seen through the surface
+        // (the water pass blends over it), so it gets the same caustics. Caves below sea level have no sky light and are skipped.
+#if WATERMASK_ENABLED
+        bool uwInBody = texture(s_SpecularLighting, v_texcoord0).r < 1.0;
+#else
+        bool uwInBody = float(texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(
+            v_texcoord0 * vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0))), 0).a & 0xFFu) / 255.0 > 0.55;
+#endif
+        bool uwOutsideBed = !isUnderwaterFog() && uwD > 0.5 && uwInBody;
+        if ((isUnderwaterFog() || uwOutsideBed) && uwLightLen > 0.5) {
             vec3 uwN = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
             float lUp = smoothstep(0.0, 0.1, uwLight.y / uwLightLen);
             float facing = smoothstep(0.0, 0.3, dot(uwN, -uwRs));          // faces turned away from the light get none
@@ -347,9 +362,10 @@ void main() {
                     CLOUD_REFL_STEPS, CLOUD_REFL_LSTEPS);
             }
 #endif
+            skyRefl = san(skyRefl);
             vec3 miss = mix(outColor, skyRefl, skyVisible);
-            vec3 hitColor = applyAerial(textureLod(s_DiffuseLighting, hitUv, 0.0).rgb, R, hitDist);
-            vec3 reflection = mix(miss, hitColor, confidence);
+            vec3 hitColor = san(applyAerial(textureLod(s_DiffuseLighting, hitUv, 0.0).rgb, R, hitDist));
+            vec3 reflection = mix(miss, hitColor, san(confidence));
 
             outColor = mix(outColor, reflection, clamp(fresnel * smoothness, 0.0, 1.0));
         }
@@ -413,7 +429,7 @@ void main() {
     outColor = preExposeLighting(outColor,
         texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
 
-    if (!(dot(outColor, outColor) < 1e8)) outColor = vec3(0.0);   // NaN / Inf guard
+    outColor = san(outColor);   // NaN / Inf guard, per channel
     fragData0 = vec4(outColor, 1.0);
 }
 #endif //SURFACE_RADIANCE_UPSCALE_PASS

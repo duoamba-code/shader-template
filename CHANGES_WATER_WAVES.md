@@ -73,3 +73,30 @@
   `CLOUD_REACH_Y = CLOUD_BASE_Y` turns it off. All cloud rays use the same `clLocal`, so light shafts / reflections stay consistent.
 - Terrain blocks clouds: the final pass marches each cloud ray only up to the depth buffer distance (`tScene`), so a mountain in front hides the
   cloud behind it and cloud inside the mountain is not drawn.
+
+# Magenta fix + caustics seen from outside (fix4)
+
+- Magenta on the water (outside and inside): the caustic colour dispersion looped over the channels with a dynamic `r[c]` index and a
+  strong red/blue split; `waterCaustics` now uses three explicit taps, `CAUSTIC_COLOR_KEEP` 0.5 (0 = white caustics) and a clamp.
+- The sky + cloud colour used by the water reflection and the Snell window is capped (`CLOUD_HDR_MAX` 24).
+- New `WATER_DEBUG 4` (caustic multiplier only) and `WATER_DEBUG 5` (reflected sky + clouds only), both shown x0.5: set the one that
+  shows magenta to find the culprit if it is still there.
+- Caustics from outside the water: the vanilla pack does it in `DeferredMixedResolutionCaustics` (CausticsMultiplierPass, a
+  per-pixel multiplier on the sun light in `DirectionalLightingPass`) without any water mask. Here the final pass
+  (`deferred_mixed_resolution.glsl`) now also applies `waterCaustics` to pixels below `WATER_SURFACE_Y` that are open to the sky
+  (sky light > 0.55) when the camera is NOT under water, so the lake / sea bed seen through the surface has caustics even where the
+  refraction redraw in the water pass is rejected. Same sun-shadow / facing / lit-by-sun masks as the under-water version.
+
+# NaN guards + water body mask from Mirai (fix5)
+
+- How Mirai detects water: no depth tricks. `DeferredMixedResolutionCaustics` (CausticsMultiplierPass) writes `vec4(0, 1, 1, 1)`; the engine only
+  runs that pass over the pixels inside a water body (buffer cleared to 1 elsewhere), so `CausticsMultiplier.r < 1` = under water.
+  `DirectionalLightingPass` copies it to `fragData1.r` (SpecularLighting), the final pass reads `s_SpecularLighting.r < 1` as `isWaterbody`.
+  Mirai multiplies the sun light by its caustic there; it has no SSR / refraction in its water pass.
+- Template now does the same: caustics pass writes the mask, lighting prepass forwards it, the final pass uses it
+  (`WATERMASK_ENABLED 1`; set 0 for the old "below sea level + open sky" fallback) for the caustics seen from OUTSIDE the water.
+  Still needs `uwD > 0.5` (sea level `WATER_SURFACE_Y`), so lakes at other heights get no caustics yet.
+- Magenta = probably NaN (SSR / glint / blend): `san()` / `san(vec3)` in `lib/common.glsl` (NaN fails both compares -> 0). Applied to the SSR
+  confidence + hit colour, sky/cloud reflection, glint, refraction result, fresnel, final colour PER CHANNEL, and the ALPHA (it was never
+  guarded: a NaN alpha poisons the blend). The refraction result is only blended `if (v > 0.0)` because `mix(a, NaN, 0.0)` is NaN.
+  Final pass: reflection hit/sky colour scrubbed, per channel guard instead of `dot < 1e8`.

@@ -14,6 +14,7 @@
 #define CAUSTIC_SCALE_B 6.0
 #define CAUSTIC_SPEED 3.0          // drift speed of the patterns (0.6 was barely visible)
 #define CAUSTIC_DISPERSION 0.006   // uv offset between red and blue
+#define CAUSTIC_COLOR_KEEP 0.5     // 0 = white caustics, 1 = full colour dispersion (a strong colour split looks magenta / green)
 #define CAUSTIC_MAX 4.0
 #define CAUSTIC_MEAN 0.10          // mean of min(a,b)^2 for layers 2 + 5 (measured on the atlas)
 
@@ -26,17 +27,22 @@ vec3 waterCaustics(vec2 cu, float t, float fw) {
     vec2 qa = mat2(ca, -sa, sa, ca) * cu / CAUSTIC_SCALE_A - vec2(0.045, 0.020) * (t * CAUSTIC_SPEED);
     vec2 qb = mat2(0.8, 0.6, -0.6, 0.8) * cu / CAUSTIC_SCALE_B + vec2(0.37, 0.61)
             + vec2(0.030, -0.050) * (t * CAUSTIC_SPEED);
-    vec3 r;
-    for (int c = 0; c < 3; c++) {
-        vec2 o = vec2(float(c - 1) * CAUSTIC_DISPERSION, 0.0);
-        float a = atlasBilinear(qa + o, CAUSTIC_LAYER_A, ivec2(0), tile).r;
-        float b = atlasBilinear(qb + o, CAUSTIC_LAYER_B, ivec2(0), tile).r;
-        float m = min(a, b);
-        r[c] = m * m;
-    }
+    // three explicit taps (no dynamic vector indexing: that misbehaves on some mobile compilers)
+    vec2 oR = vec2(-CAUSTIC_DISPERSION, 0.0);
+    vec2 oB = vec2( CAUSTIC_DISPERSION, 0.0);
+    float mR = min(atlasBilinear(qa + oR, CAUSTIC_LAYER_A, ivec2(0), tile).r,
+                   atlasBilinear(qb + oR, CAUSTIC_LAYER_B, ivec2(0), tile).r);
+    float mG = min(atlasBilinear(qa, CAUSTIC_LAYER_A, ivec2(0), tile).r,
+                   atlasBilinear(qb, CAUSTIC_LAYER_B, ivec2(0), tile).r);
+    float mB = min(atlasBilinear(qa + oB, CAUSTIC_LAYER_A, ivec2(0), tile).r,
+                   atlasBilinear(qb + oB, CAUSTIC_LAYER_B, ivec2(0), tile).r);
+    vec3 r = vec3(mR * mR, mG * mG, mB * mB);
     r = 0.25 + 0.75 * r / CAUSTIC_MEAN;
+    // keep the caustic close to neutral white: the channels may differ only by a limited amount around their mean
+    float lum = dot(r, vec3(0.3333));
+    r = mix(vec3(lum), r, CAUSTIC_COLOR_KEEP);
     float k = 1.0 - smoothstep(0.3, 1.2, fw);
-    return min(mix(vec3(1.0), r, k), vec3(CAUSTIC_MAX));
+    return clamp(mix(vec3(1.0), r, k), vec3(0.0), vec3(CAUSTIC_MAX));
 }
 
 // Direction the sun travels inside the water (lightDir points TOWARDS the light), kept away from horizontal.

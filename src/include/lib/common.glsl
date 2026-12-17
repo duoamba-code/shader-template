@@ -73,6 +73,11 @@ float nightFromSunHeight(float h) {
 float clamp01(float x) { return clamp(x, 0.0, 1.0); }
 vec3 clamp01(vec3 x) { return clamp(x, vec3(0.0), vec3(1.0)); }
 
+// NaN / Inf scrubbers. A NaN fails both comparisons, so it becomes 0. NaN * 0 is still NaN (mix(a, NaN, 0.0) is NaN),
+// so scrub a value BEFORE it is blended, not after.
+float san(float x) { return (x > -1e6 && x < 1e6) ? x : 0.0; }
+vec3 san(vec3 x) { return vec3(san(x.x), san(x.y), san(x.z)); }
+
 // Vanilla AO is baked in the vertex color (corner AO + per-face shading). It is ignored unless
 // USE_VANILLA_AO is 1; the hemisphere ambient replaces the per-face shading.
 float vanillaAOTerm(float ao) {

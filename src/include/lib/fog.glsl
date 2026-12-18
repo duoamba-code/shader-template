@@ -21,8 +21,19 @@
 #define AERIAL_DEPTH 0.6             // air depth given to phaseSunZenith: higher = stronger / bluer haze
 #define AERIAL_FOG_START 24.0        // blocks without haze in clear weather
 
+// Camera under water = the engine's water fog: fog start 0. The threshold used to be 1e-4 (exact zero only); if a game
+// version / biome leaves a small non zero start the whole under water look (fog, window, caustics, shafts) switches off.
+// UW_DETECT_START_MAX: fog start (blocks) below which the camera counts as under water. Normal air fog starts much further out.
+// UW_DETECT_END_MAX: optional, > 0 also accepts a fog END below it while the start is below UW_DETECT_END_START (0 = off).
+#define UW_DETECT_START_MAX 0.05
+#define UW_DETECT_END_MAX 0.0
+#define UW_DETECT_END_START 8.0
 bool isUnderwaterFog() {
-    return FogAndDistanceControl.r < EPS_4;
+    bool byStart = FogAndDistanceControl.r < UW_DETECT_START_MAX;
+#if UW_DETECT_END_MAX > 0.0
+    byStart = byStart || (FogAndDistanceControl.r < UW_DETECT_END_START && FogAndDistanceControl.g < UW_DETECT_END_MAX);
+#endif
+    return byStart;
 }
 
 // Must run once before calcSkyColor() / applyAerialFog().

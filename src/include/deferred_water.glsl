@@ -93,7 +93,7 @@ uniform vec4 MoonDir;
 // DeferredWater blend state is set by the engine. 1 = it adds the colour as is (premultiplied), so the
 // colour must be multiplied by alpha here; 0 = it multiplies by alpha itself. Test with WATER_DEBUG 6.
 #define WATER_PREMULTIPLY 1
-#define WATER_DEBUG 0                 // 3 = surface depth source: R WaterDepth ok, G sea plane fallback | 2 = fract(time * 0.5) as grey (flashes if the clock works) | 5 = reflected sky + clouds
+#define WATER_DEBUG 1                 // 3 = surface depth source: R WaterDepth ok, G sea plane fallback | 2 = fract(time * 0.5) as grey (flashes if the clock works) | 5 = reflected sky + clouds
                                       // 6 = blend test: red with alpha 0. Water turns red = WATER_PREMULTIPLY 1, no change = 0
 #define UW_TERRAIN_MIRROR 0.85        // mirror share over terrain seen through the surface from below (0 = never mirror terrain)
 #define UW_RIPPLE 2.5                 // ripple contrast of the mirror seen from below (0 = off)

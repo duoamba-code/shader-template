@@ -276,6 +276,25 @@ uniform vec4 FogSkyBlend;
 #include "lib/water_waves.glsl"
 
 #define UW_OUTSIDE_FOG 1
+// WaterDepth is not always usable (it made the water effect vanish, from outside and from inside). Two guards:
+//  1. the buffer is only believed when it makes geometric sense: seen from outside the surface is BELOW the camera and in front of
+//     the scene; from under water it is ABOVE the camera and the ray goes up. Anything else is ignored (it was treated as a surface
+//     on pixels that never cross one, which cut the fog / caustics / light loss of the whole under water view).
+//  2. WATER_SEA_FALLBACK 1: when it is not there from outside, the surface is the sea plane (WATER_SURFACE_Y) at pixels inside the
+//     water body mask (the way fix 26 did it), so the fog + refraction still show.
+#define WATER_SEA_FALLBACK 1
+#define WATERMASK_ENABLED 1   // 1 = water body mask from the caustics pass (SpecularLighting.r < 1), 0 = below sea level + open sky
+bool waterBodyAt(vec2 uv) {
+#if WATERMASK_ENABLED
+    return texture(s_SpecularLighting, uv).r < 1.0;
+#else
+    return float(texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(
+        uv * vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0))), 0).a & 0xFFu) / 255.0 > 0.55;
+#endif
+}
+// 1 = bars top left: FogAndDistanceControl x, y, z, w on a log scale (1e-5 .. 1e3), green = below UW_DETECT_START_MAX;
+// the square right of them is green when isUnderwaterFog() is true. Take a screenshot above and under water.
+#define UW_DETECT_DEBUG 0
 // Camera OUTSIDE the water: where there is water, and how thick, comes from the real surface (WaterDepth) only.
 // No water mask, no sky light, no sea level (those made fog areas with straight edges that followed the sun / player).
 #define REFRACT_AMOUNT 1.0         // 1 = physical bend (IOR 1.33), 0 = off; the picture is refracted for real, not offset
@@ -341,6 +360,21 @@ void main() {
     float wdepth = sampleDepth(s_WaterDepth, uv);
     bool wdOk = WATER_DEPTH_ENABLED != 0 && waterDepthValid(wdepth, depth);
     vec3 waterSurfPos = wdOk ? projToWorld(vec3(v_projPos, wdepth), u_invViewProj) : vec3(0.0);
+    vec3 pixRay0 = worldPos / max(length(worldPos), EPS_4);
+    if (wdOk) {
+        if (isUnderwaterFog()) wdOk = waterSurfPos.y > 0.0 && pixRay0.y > 0.03;
+        else wdOk = waterSurfPos.y < 0.0 && pixRay0.y < -0.005 && length(waterSurfPos) <= length(worldPos) + 0.01;
+    }
+#if WATER_SEA_FALLBACK
+    {
+        float ySeaRel = WATER_SURFACE_Y - WAVE_WORLD_SIGN * WorldOrigin.y;
+        if (!wdOk && !isUnderwaterFog() && depth < 1.0 && ySeaRel < 0.0 && pixRay0.y < -0.01
+            && worldPos.y < ySeaRel - 0.05 && waterBodyAt(uv)) {
+            waterSurfPos = pixRay0 * (ySeaRel / pixRay0.y);
+            wdOk = true;
+        }
+    }
+#endif
     float surfYAbs = wdOk ? waterSurfPos.y + WAVE_WORLD_SIGN * WorldOrigin.y : WATER_SURFACE_Y;
 
     // ---- camera OUTSIDE the water ----------------------------------------------------------------
@@ -726,6 +760,21 @@ void main() {
 
     outColor = san(outColor);   // NaN / Inf guard, per channel
     fragData0 = vec4(outColor, 1.0);
+#if UW_DETECT_DEBUG
+    {
+        vec2 f = v_texcoord0;
+        float vals[4] = float[4](FogAndDistanceControl.x, FogAndDistanceControl.y, FogAndDistanceControl.z, FogAndDistanceControl.w);
+        for (int k = 0; k < 4; k++) {
+            if (f.y > 0.03 + 0.045 * float(k) && f.y < 0.03 + 0.045 * float(k) + 0.035 && f.x > 0.03 && f.x < 0.33) {
+                float frac = clamp((log2(max(vals[k], 1e-5)) / 3.3219 + 5.0) / 8.0, 0.0, 1.0);
+                bool on = (f.x - 0.03) / 0.3 < frac;
+                fragData0.rgb = on ? (vals[k] < UW_DETECT_START_MAX ? vec3(0.0, 1.0, 0.0) : vec3(1.0)) : vec3(0.1);
+            }
+        }
+        if (f.x > 0.35 && f.x < 0.40 && f.y > 0.03 && f.y < 0.205)
+            fragData0.rgb = isUnderwaterFog() ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    }
+#endif
 #if UW_SURF_DEBUG
     if (uwThroughSurface) fragData0.rgb = mix(fragData0.rgb, vec3(0.0, 1.0, 0.0), 0.5);
     else if (window) fragData0.rgb = mix(fragData0.rgb, wdOk ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0), 0.5);

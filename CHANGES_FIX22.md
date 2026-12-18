@@ -64,3 +64,14 @@ POM sekarang memeriksa isi datanya sendiri (`POM_AUTO`, lib/materials.glsl) dan 
 - `POM_DEBUG_SOURCE 1`: cyan = data kosong lalu dialihkan ke kecerahan warna. Warna lain: hijau heightmap, biru normal RGB, kuning normal ter-encode,
   magenta kecerahan warna, merah frame tile ditolak, abu-abu dilewati (jarak / sudut / tangga).
 - `POM_AUTO 0` mematikan semuanya. Belum dikompilasi.
+
+# Fix 29 — kamera di dalam air tidak terdeteksi
+- `isUnderwaterFog()` (lib/fog.glsl): ambang awal fog `1e-4` -> `UW_DETECT_START_MAX 0.05`; opsional lewat fog end (`UW_DETECT_END_MAX`).
+- `UW_DETECT_DEBUG 1` (deferred_mixed_resolution.glsl): batang nilai `FogAndDistanceControl` + kotak hijau/merah = hasil deteksi.
+- Belum dikompilasi.
+
+# Fix 30 — efek air hilang di luar dan di dalam
+Dibandingkan dengan fix20..26: sejak fix25 (dari dalam) dan fix27 (dari luar) keputusan "ada air di ray ini" hanya dari `WaterDepth` (`wdOk`).
+- `wdOk` sekarang diperiksa secara geometri: dari luar permukaan harus di bawah kamera dan di depan scene, dari dalam harus di atas kamera dan ray ke atas.
+- `WATER_SEA_FALLBACK 1`: kalau `WaterDepth` tidak ada dari luar, permukaan = bidang laut di dalam mask badan air (cara fix 26).
+- Deteksi kamera (fix 29) tetap. Belum dikompilasi.

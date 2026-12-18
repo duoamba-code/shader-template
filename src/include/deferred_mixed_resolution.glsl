@@ -332,18 +332,20 @@ out vec4 fragData0;
 #define UW_CAUSTIC_STRENGTH 1.0
 
 // caustic relief: all offsets are in BLOCKS, so the effect scales with perspective and never leaves the pattern size
-#define CAUSTIC_RELIEF 0.40          // light / shadow side of the caustic lines (0 = off)
-#define CAUSTIC_RELIEF_OFFSET 0.14   // blocks
+#define CAUSTIC_RELIEF 0.22          // light / shadow side of the caustic lines (0 = off)
+#define CAUSTIC_RELIEF_OFFSET 0.35   // blocks (the same taps also give the refraction gradient)
 // Refraction of the bed through the surface (what the Gerstner waves already do on the outside), NOT the caustic light pattern:
 // it comes from a soft, wide gradient of the pattern field and does not depend on sun / shadow / facing, so shaded parts bend too.
-#define CAUSTIC_BEND 0.9             // gradient -> blocks of shift (0 = off)
-#define CAUSTIC_BEND_MAX 0.17        // blocks: largest shift (lower = gentler)
-#define CAUSTIC_BEND_OFFSET 0.5      // blocks: distance of the gradient taps (larger = wider, softer swirls)
-#define CAUSTIC_BEND_SPREAD 1.0      // 0 = one tap, 1 = the shift is smeared over 3 taps (soft, like SEUS)
+// The bend is an ANGLE (radians), like real refraction: the shift in blocks = angle * distance, so a nearby block barely moves and
+// the picture no longer swims (before it was a fixed 0.17 blocks, which at 2 blocks distance warped everything).
+#define CAUSTIC_BEND 0.010           // radians per unit slope of the pattern (0 = off)
+#define CAUSTIC_BEND_MAX 0.018       // radians: largest bend (lower = gentler)
+#define CAUSTIC_BEND_DIST 18.0       // blocks: distance beyond which the shift stops growing
+#define CAUSTIC_BEND_SPREAD 0.5      // 0 = one tap, 1 = the shift is smeared over 3 taps (soft, like SEUS)
 
 // water body seen from above: darker looking straight down, clear towards grazing angles
-#define WATER_CENTER_TINT vec3(0.42, 0.62, 0.72)   // vec3(1) = off
-#define WATER_CENTER_POWER 2.5
+#define WATER_CENTER_TINT vec3(0.62, 0.80, 0.86)   // vec3(1) = off (was 0.42 0.62 0.72: too dark, the bed is clear in SEUS)
+#define WATER_CENTER_POWER 3.0
 
 // Snell window: what lies above the surface, seen along the refracted ray
 #define SNELL_HDR_MAX 24.0
@@ -658,9 +660,12 @@ void main() {
             // ONE caustic function: three taps give the value, the relief (light / shadow side of the lines) and a
             // small colour split along the slope. Offsets are in blocks: the relief keeps its size at any distance.
             float tc = waterTime();
-            float c0 = waterCaustic(uwCu, tc, uwFw, CAUSTIC_CONTRAST);
-            float cx = waterCaustic(uwCu + vec2(CAUSTIC_RELIEF_OFFSET, 0.0), tc, uwFw, CAUSTIC_CONTRAST);
-            float cz = waterCaustic(uwCu + vec2(0.0, CAUSTIC_RELIEF_OFFSET), tc, uwFw, CAUSTIC_CONTRAST);
+            float m0 = waterCausticM(uwCu, tc);
+            float mx = waterCausticM(uwCu + vec2(CAUSTIC_RELIEF_OFFSET, 0.0), tc);
+            float mz = waterCausticM(uwCu + vec2(0.0, CAUSTIC_RELIEF_OFFSET), tc);
+            float c0 = waterCausticShape(m0, uwFw, CAUSTIC_CONTRAST);
+            float cx = waterCausticShape(mx, uwFw, CAUSTIC_CONTRAST);
+            float cz = waterCausticShape(mz, uwFw, CAUSTIC_CONTRAST);
             vec2 slope = clamp(vec2(cx - c0, cz - c0), vec2(-1.0), vec2(1.0));
             float sunOn = lUp * reach * facing * belowSurf;
             float split = clamp((slope.x + slope.y) * 0.12, -0.2, 0.2);
@@ -668,10 +673,9 @@ void main() {
                 * vec3(1.0 + split, 1.0, 1.0 - split);
             cau = min(cau, vec3(CAUSTIC_MAX));
             // refraction: own gradient, wider and softer than the light lines, only needs the pixel to be under the water
-            float h0 = waterCausticM(uwCu, tc);
-            float hx = waterCausticM(uwCu + vec2(CAUSTIC_BEND_OFFSET, 0.0), tc);
-            float hz = waterCausticM(uwCu + vec2(0.0, CAUSTIC_BEND_OFFSET), tc);
-            vec2 bend = clamp(vec2(hx - h0, hz - h0) * CAUSTIC_BEND, vec2(-CAUSTIC_BEND_MAX), vec2(CAUSTIC_BEND_MAX))
+            vec2 bendAng = clamp(vec2(mx - m0, mz - m0) / CAUSTIC_RELIEF_OFFSET * CAUSTIC_BEND,
+                vec2(-CAUSTIC_BEND_MAX), vec2(CAUSTIC_BEND_MAX));
+            vec2 bend = bendAng * min(bedDist, CAUSTIC_BEND_DIST)
                 * ((1.0 - smoothstep(0.3, 1.2, uwFw)) * belowSurf);
             vec3 bendAcc = vec3(0.0);
             float bendW = 0.0;
@@ -681,7 +685,7 @@ void main() {
                 vec2 buv;
                 if (ssrProject(worldPos + vec3(bend.x, 0.0, bend.y) * bs, buv)) {
                     vec3 bp = projToWorld(vec3(ssrUvToNdc(buv), sampleDepth(s_SceneDepth, buv)), u_invViewProj);
-                    if (length(bp - worldPos) < 0.5 + CAUSTIC_BEND_MAX * 4.0) {
+                    if (length(bp - worldPos) < 0.5 + CAUSTIC_BEND_MAX * CAUSTIC_BEND_DIST * 2.0) {
                         bendAcc += textureLod(s_DiffuseLighting, buv, 0.0).rgb * bw;
                         bendW += bw;
                     }

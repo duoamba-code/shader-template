@@ -145,6 +145,7 @@ void main() {
                 lightDir,
                 v_absorbColor,
                 skyLightmap,
+                unpackSubsurface(data.a),
                 shadow,
                 lambert
             );

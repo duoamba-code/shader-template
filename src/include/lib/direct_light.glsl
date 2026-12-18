@@ -73,6 +73,16 @@ vec3 calcPenumbraBand(float sunF, float shadow, vec3 absorbColor) {
     return PENUMBRA_BAND_COLOR * (band * sunUp * hasLight);
 }
 
+// Translucent foliage (crops, grass, leaves, kelp): thin double sided quads. Mirai lit them with a wrapped diffuse on the front and
+// light transmitted through the leaf on the back (subsurface). Without it the side turned away from the sun gets no direct light, is
+// shadowed by its own quad in the shadow map and has its sky ambient cut by shadowLambertFactor: it looks missing.
+#define FOLIAGE_WRAP 0.5            // wrap of the front side (0 = plain Lambert)
+#define FOLIAGE_TRANSLUCENCY 0.55   // share of the sun that goes through the leaf to the back side (0 = off)
+
+float wrapNorm(vec3 n, vec3 l, float w) {
+    return clamp((dot(n, l) + w) / (1.0 + w), 0.0, 1.0);
+}
+
 // Lambert diffuse (normal-mapped) + GGX specular, with normal-map self shadowing.
 //   diffuseColor : albedo * (1 - metalness)
 //   f0           : mix(0.04, albedo, metalness)
@@ -90,6 +100,7 @@ vec3 calcDirectionalLightPBR(
     vec3 lightDir,
     vec3 absorbColor,
     float skyLightmap,
+    float subsurface,
     out float shadowOut,
     out float lambertOut
 ) {
@@ -97,13 +108,30 @@ vec3 calcDirectionalLightPBR(
     float shadow = shadowMap * calcReliefBlock(normal, nGeo, lightDir);
     float lambert = diffuseDirect(normal, lightDir);
 
-    vec3 diffuse = diffuseColor * lambert;
     vec3 spec = specularGGX(normal, viewDir, lightDir, pbrRoughness(roughness), f0);
 
-    shadowOut = shadow;
-    lambertOut = lambert;
+    vec3 transmitted = vec3(0.0);
+    float lambertSky = lambert;
+    float shadowSky = shadow;
+    if (subsurface > 0.001) {
+        // front: wrapped diffuse
+        lambert = mix(lambert, wrapNorm(normal, lightDir, FOLIAGE_WRAP), subsurface);
+        // back: light through the leaf. The shadow is looked up from the SUN side of the quad (offset along -nGeo), otherwise
+        // the quad shadows itself and the back side stays black.
+        float shadowT = calcDirectionalShadow(worldPos, -nGeo, lightDir, skyLightmap);
+        transmitted = diffuseColor * (wrapNorm(-normal, lightDir, FOLIAGE_WRAP) * subsurface
+            * FOLIAGE_TRANSLUCENCY * shadowT);
+        // keep the sky ambient (shadowLambertFactor) from darkening foliage that is lit through the leaf
+        lambertSky = mix(lambertSky, 1.0, subsurface * 0.85);
+        shadowSky = max(shadow, shadowT * subsurface);
+    }
 
-    return absorbColor * (diffuse + spec) * shadow
+    vec3 diffuse = diffuseColor * lambert;
+
+    shadowOut = shadowSky;
+    lambertOut = lambertSky;
+
+    return absorbColor * (diffuse * shadow + transmitted + spec * shadow)
         + diffuseColor * calcPenumbraBand(lambert, shadow, absorbColor);
 }
 

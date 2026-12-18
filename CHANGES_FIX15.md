@@ -61,3 +61,10 @@ Tidak ada lagi tinggi permukaan, cap y, atau tebakan dunia di kode bawah air:
   jadi di piksel yang di belakangnya ada terrain (dinding), SSR mulai dari terrain, bukan dari permukaan, dan sering miss -> seluruh piksel diganti warna fog datar.
   Tepi area itu = garis air di dinding, yang bergeser mengikuti kedalaman kamera. Sekarang alpha dikalikan `confidence` SSR (x `UW_TERRAIN_MIRROR`)
   bila ada terrain di belakang permukaan, jadi bila trace gagal, dinding + fog dari final pass tetap terlihat.
+
+# Fix 21
+- Snell window dari bawah air: lookup gelombang memakai `viewDir * tSurf` (panjang nominal dari kamera), jadi xz-nya bergeser saat pemain naik / turun.
+  Sekarang lookup di titik ray memotong bidang tetap di y absolut `UW_WAVE_PLANE_Y` (= `WATER_SURFACE_Y`, atur ke tinggi air world-mu). Fog window tetap nominal.
+- Refraksi caustic lebih terasa: `CAUSTIC_BEND` 0.05 -> 0.26, `CAUSTIC_RELIEF` 0.22 -> 0.40, toleransi sampel bengkok dilonggarkan.
+- Shadow map: cascade jauh digambar engine tanpa alpha cut-out (kelp / daun jadi kotak penuh). Kekuatan bayangan memudar dengan jarak
+  (`SHADOW_FAR_START/END/STRENGTH` di lib/shadow.glsl) di shadow permukaan dan di `volShadow` (caustic reach + sinar).

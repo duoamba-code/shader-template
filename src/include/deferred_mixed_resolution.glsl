@@ -255,6 +255,7 @@ uniform vec4 DirectionalLightSourceWorldSpaceDirection;
 uniform vec4 SubPixelOffset;
 
 SAMPLER2D(s_SceneDepth);
+SAMPLER2D(s_WaterDepth);
 SAMPLER2D(s_DiffuseLighting);
 SAMPLER2D(s_SpecularLighting);
 SAMPLER2D(s_PreviousFrameAverageLuminance);
@@ -346,9 +347,9 @@ out vec4 fragData0;
 #define UW_CAUSTIC_STRENGTH 1.0
 
 // caustic relief: all offsets are in BLOCKS, so the effect scales with perspective and never leaves the pattern size
-#define CAUSTIC_RELIEF 0.22          // light / shadow side of the caustic lines (0 = off)
+#define CAUSTIC_RELIEF 0.40          // light / shadow side of the caustic lines (0 = off)
 #define CAUSTIC_RELIEF_OFFSET 0.14   // blocks
-#define CAUSTIC_BEND 0.05            // blocks: the bed texture is bent by the caustic slope (0 = off)
+#define CAUSTIC_BEND 0.26            // blocks: the bed texture is bent by the caustic slope (0 = off)
 
 // water body seen from above: darker looking straight down, clear towards grazing angles
 #define WATER_CENTER_TINT vec3(0.42, 0.62, 0.72)   // vec3(1) = off
@@ -356,6 +357,8 @@ out vec4 fragData0;
 
 // Snell window: what lies above the surface, seen along the refracted ray
 #define SNELL_HDR_MAX 24.0
+// absolute y of the plane the window waves are looked up on: the real surface where WaterDepth is valid, else this
+#define UW_WAVE_PLANE_Y WATER_SURFACE_Y
 #define UW_WINDOW_PATH 4.0         // blocks: nominal water path of the window (fog + wave lookup). A constant on purpose: the engine does
                            // not give these passes the surface height, and anything measured from the screen flickers
 #define UW_DRY_DEPTH 3.0           // blocks of water (from sky light) below which a pixel above the camera counts as dry / above the water.
@@ -369,6 +372,12 @@ void main() {
     vec2 uv = v_texcoord0;
     float depth = sampleDepth(s_SceneDepth, uv);
     vec3 worldPos = projToWorld(vec3(v_projPos, depth), u_invViewProj);
+
+    // The real water surface at this pixel (any water body, any height), before the refraction moves the uv.
+    float wdepth = sampleDepth(s_WaterDepth, uv);
+    bool wdOk = WATER_DEPTH_ENABLED != 0 && waterDepthValid(wdepth, depth);
+    vec3 waterSurfPos = wdOk ? projToWorld(vec3(v_projPos, wdepth), u_invViewProj) : vec3(0.0);
+    float surfYAbs = wdOk ? waterSurfPos.y + WAVE_WORLD_SIGN * WorldOrigin.y : WATER_SURFACE_Y;
 
     // dasar air dilihat dari luar: panjang jalur di dalam air = kedalaman / kemiringan pandangan
     float bedDist = length(worldPos);
@@ -424,7 +433,7 @@ void main() {
     // depth of this pixel below the water level (used for the light that reaches it)
     float uwD = bedDepth;      // the same expression as bedDepth above (and bedDepth follows the refracted uv)
     // caustic coordinates only: projected to the water level (just shifts the pattern)
-    float cauPlane = WATER_SURFACE_Y - (worldPos.y + WAVE_WORLD_SIGN * WorldOrigin.y);
+    float cauPlane = surfYAbs - (worldPos.y + WAVE_WORLD_SIGN * WorldOrigin.y);
 
 #if UW_CAUSTICS
     // caustic coordinates + pixel footprint, in uniform control flow (derivatives)
@@ -460,7 +469,12 @@ void main() {
     vec3 outColor;
     if (window) {
         vec3 surf = viewDir * tSurf;
-        vec3 wn = waveNormal(surf.xz + WAVE_WORLD_SIGN * WorldOrigin.xz, ViewPositionAndTime.w);
+        // Wave lookup position: where the ray crosses a WORLD-FIXED plane (absolute y). tSurf is a nominal length measured from
+        // the camera, so the xz it gave moved when the player moved up / down (the pattern followed the player's height).
+        float camY = WAVE_WORLD_SIGN * WorldOrigin.y;
+        float tWave = max((wdOk ? surfYAbs : UW_WAVE_PLANE_Y) - camY, 1.0) / max(viewDir.y, 0.03);
+        vec3 surfW = wdOk ? waterSurfPos : viewDir * tWave;
+        vec3 wn = waveNormal(surfW.xz + WAVE_WORLD_SIGN * WorldOrigin.xz, ViewPositionAndTime.w);
         wn = normalize(mix(wn, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, tSurf)));
 #if UW_SURFACE_NORMAL
         if (depth >= 1.0) {
@@ -545,7 +559,7 @@ void main() {
             vec2 buv;
             if (ssrProject(worldPos + vec3(slope.x, 0.0, slope.y) * (CAUSTIC_BEND * sunOn), buv)) {
                 vec3 bp = projToWorld(vec3(ssrUvToNdc(buv), sampleDepth(s_SceneDepth, buv)), u_invViewProj);
-                if (length(bp - worldPos) < 0.5) outColor = textureLod(s_DiffuseLighting, buv, 0.0).rgb;
+                if (length(bp - worldPos) < 0.5 + CAUSTIC_BEND * 4.0) outColor = textureLod(s_DiffuseLighting, buv, 0.0).rgb;
             }
             outColor *= mix(vec3(1.0), cau, UW_CAUSTIC_STRENGTH * CAUSTIC_DIRECT_SHARE * sunOn);
         }

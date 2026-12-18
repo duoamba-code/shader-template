@@ -17,6 +17,15 @@
 // Water surface height (absolute y) used when the camera is UNDER water: there is no water mask in those
 // passes, so the depth below the surface is taken from a fixed level. 62.9 = top of sea level water.
 #define WATER_SURFACE_Y 62.9
+// WaterDepth = depth of the water SURFACE seen at a pixel (engine buffer, the one WaterExtinction reads; added to the
+// DeferredWater and SurfaceRadiance materials on free slots). With it every water body is measured where it really is
+// (sea, cave pool, mountain lake, waterfall), no sea level needed. WATER_SURFACE_Y is only the fallback when the buffer is
+// not valid at a pixel. WATER_DEBUG 3 in the water pass shows which one is used.
+#define WATER_DEPTH_ENABLED 1
+bool waterDepthValid(float wd, float sceneDepth) {
+    // a cleared texel reads 1 (or 0): neither is a surface. A real surface is in front of (or at) what the scene depth holds.
+    return wd > 0.01 && wd < 0.9999 && wd <= sceneDepth + 3e-5;
+}
 // Snell window: wave slope multiplier seen from below (shared by the water pass and the final pass).
 // 1 = same waves as above; higher = more broken window edge.
 #define UW_WAVE_GAIN 1.0

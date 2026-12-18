@@ -52,6 +52,7 @@ uniform vec4 SunDir;
 uniform vec4 SunColor;
 
 SAMPLER2D(s_SceneDepth);
+SAMPLER2D(s_WaterDepth);
 SAMPLER2D(s_PreviousFrameAverageLuminance);
 SAMPLER2D(s_ColorMetalnessSubsurface);
 SAMPLER2D(s_Normal);
@@ -91,7 +92,7 @@ uniform vec4 MoonDir;
 // DeferredWater blend state is set by the engine. 1 = it adds the colour as is (premultiplied), so the
 // colour must be multiplied by alpha here; 0 = it multiplies by alpha itself. Test with WATER_DEBUG 6.
 #define WATER_PREMULTIPLY 1
-#define WATER_DEBUG 0                 // 2 = fract(time * 0.5) as grey (flashes if the clock works) | 5 = reflected sky + clouds
+#define WATER_DEBUG 0                 // 3 = surface depth source: R WaterDepth ok, G sea plane fallback | 2 = fract(time * 0.5) as grey (flashes if the clock works) | 5 = reflected sky + clouds
                                       // 6 = blend test: red with alpha 0. Water turns red = WATER_PREMULTIPLY 1, no change = 0
 #define UW_TERRAIN_MIRROR 0.85        // mirror share over terrain seen through the surface from below (0 = never mirror terrain)
 #define UW_RIPPLE 2.5                 // ripple contrast of the mirror seen from below (0 = off)
@@ -140,16 +141,23 @@ vec3 shadeHit(vec2 uv, vec3 fallback) {
 }
 
 void main() {
-    // SceneDepth is the bed under the water (the surface has no depth of its own here). If that point lies under the
-    // sea level, the water surface is where the view ray crosses the sea plane. (Sea level water only.)
+    // SceneDepth is the bed under the water. The surface has its own depth in WaterDepth: the position of this pixel is
+    // the surface itself, wherever it is (sea, cave pool, mountain lake, waterfall).
     float depth = sampleDepth(s_SceneDepth, v_texcoord0);
-    float ySurfRel = WATER_SURFACE_Y - WAVE_WORLD_SIGN * WorldOrigin.y;   // sea level, camera relative
-    vec3 worldPos = projToWorld(vec3(v_projPos, depth), u_invViewProj);
-    {
+    float wdepth = sampleDepth(s_WaterDepth, v_texcoord0);
+    bool wdOk = WATER_DEPTH_ENABLED != 0 && waterDepthValid(wdepth, depth);
+    vec3 worldPos = projToWorld(vec3(v_projPos, wdOk ? wdepth : depth), u_invViewProj);
+    bool seaFallback = false;
+    if (!wdOk) {
+        // fallback when the buffer is not valid: a point under sea level is the bed, the surface is the sea plane
+        float ySurfRel = WATER_SURFACE_Y - WAVE_WORLD_SIGN * WorldOrigin.y;   // sea level, camera relative
         float dOne = length(worldPos);
         vec3 vd = worldPos / max(dOne, EPS_4);
         float tS = vd.y < -1e-3 ? ySurfRel / vd.y : -1.0;
-        if (worldPos.y < ySurfRel - 0.15 && tS > 0.0 && tS < dOne - 0.05) worldPos = vd * tS;
+        if (worldPos.y < ySurfRel - 0.15 && tS > 0.0 && tS < dOne - 0.05) {
+            worldPos = vd * tS;
+            seaFallback = true;
+        }
     }
     vec3 dbgCloud = vec3(0.0);
 
@@ -268,7 +276,8 @@ void main() {
         // colour over the terrain wherever the trace misses, with a hard edge where the surface meets it (it follows the
         // camera depth). There the mirror is only blended in as far as the trace found something; otherwise the scene
         // (terrain + fog from the final pass) stays visible.
-        if (depth < 1.0) alpha *= UW_TERRAIN_MIRROR * confidence;
+        // (with a valid WaterDepth the trace starts at the real surface, so the mirror is exact and stays full)
+        if (depth < 1.0 && !wdOk) alpha *= UW_TERRAIN_MIRROR * confidence;
     }
 
     // The glint is added on top of the alpha blended water: raise the alpha where it is bright and
@@ -299,6 +308,9 @@ void main() {
     fragColor = vec4(outColor, alpha);
 #if WATER_DEBUG == 6
     fragColor = vec4(1.0, 0.0, 0.0, 0.0);
+#elif WATER_DEBUG == 3
+    // R = WaterDepth valid (real surface) | G = sea plane fallback used | B = the scene behind has geometry
+    fragColor = vec4(wdOk ? 1.0 : 0.0, seaFallback ? 1.0 : 0.0, depth < 1.0 ? 1.0 : 0.0, 1.0);
 #elif WATER_DEBUG == 2
     fragColor = vec4(vec3(fract(ViewPositionAndTime.w * 0.5)), 1.0);
 #endif

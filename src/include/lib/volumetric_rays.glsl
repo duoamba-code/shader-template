@@ -129,7 +129,7 @@ float volShadow(vec3 worldPos) {
         }
         setBase = setEnd;
     }
-    return result;
+    return mix(1.0, result, shadowFarStrength(worldPos));    // far cascades lose the alpha cut-out, see shadow.glsl
 }
 
 float volJitter(vec2 fragCoord, vec4 subPixelOffset) {

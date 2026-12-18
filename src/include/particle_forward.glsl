@@ -85,6 +85,10 @@ SAMPLER2D(s_NormalTexture);
 SAMPLER2D(s_PreviousFrameAverageLuminance);
 
 #include "lib/materials.glsl"
+// underwater detection signals (read by lib/fog.glsl isUnderwaterFog)
+uniform vec4 CausticsParameters;
+#define CAUSTICS_PARAMS_UNIFORM
+#define CAMERA_IS_UNDERWATER_UNIFORM
 #include "lib/forward_shading.glsl"
 
 layout(location = 2) flat in vec3 v_absorbColor;

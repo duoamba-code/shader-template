@@ -39,6 +39,10 @@ bool isUnderwaterFog() {
 #if UW_FORCE
     return true;      // test switch: every under water branch on, whatever the engine says
 #endif
+#ifdef CAUSTICS_PARAMS_UNIFORM
+    // vanilla's own flag in the forward passes (Mirai's forward shading used exactly this): .a > 0 = camera in water
+    if (CausticsParameters.a > 0.0) return true;
+#endif
 #ifdef CAMERA_IS_UNDERWATER_UNIFORM
     // same test as Mirai's water pass (any value above 0), not only a clean 1.0
     if (CameraIsUnderwater.x > 0.0) return true;

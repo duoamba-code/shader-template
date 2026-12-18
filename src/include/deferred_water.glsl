@@ -88,6 +88,7 @@ uniform vec4 MoonDir;
 #define WATER_REFL_MAX 0.65           // ceiling of the reflection seen from above
 #define WATER_FRESNEL_F0 0.02         // base reflectance looking straight down (physical water: 0.02)
 #define WATER_FRESNEL_GAIN 1.0        // multiplier on the whole curve (1.0 = plain split-sum BRDF with the F0 above)
+#define WATER_SIDE_REFL 0.3           // share of the reflection kept on non-horizontal water faces (1 = off)
 
 // DeferredWater blend state is set by the engine. 1 = it adds the colour as is (premultiplied), so the
 // colour must be multiplied by alpha here; 0 = it multiplies by alpha itself. Test with WATER_DEBUG 6.
@@ -180,6 +181,10 @@ void main() {
         // plain Schlick, so the reflection of the sky / scene follows the same BRDF as the sun glint.
         float fresnel = clamp01(san(envBRDFApprox(vec3(WATER_FRESNEL_F0), WATER_ROUGHNESS, nDotV).g * WATER_FRESNEL_GAIN));
         fresnel = min(fresnel, WATER_REFL_MAX);
+        // Faces of the water that are not horizontal (waterfalls, the side of a pool next to a bank): seen at a grazing angle
+        // their Fresnel is huge and they became pale glass sheets with straight edges laid over the scene. They keep only a
+        // share of the reflection; the scene behind them already carries the water (fog + refraction, final pass).
+        fresnel *= mix(WATER_SIDE_REFL, 1.0, smoothstep(0.25, 0.75, abs(normal.y)));
 
         // sky for rays that hit nothing, only where the water itself is open to the sky
         uvec4 water16 = texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(

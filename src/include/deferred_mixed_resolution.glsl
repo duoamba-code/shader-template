@@ -275,65 +275,24 @@ uniform vec4 FogSkyBlend;
 #include "lib/water_common.glsl"
 #include "lib/water_waves.glsl"
 
-#define WATERMASK_ENABLED 1   // 1 = water body mask from the caustics pass (SpecularLighting.r < 1), 0 = fallback: below sea level + open sky
 #define UW_OUTSIDE_FOG 1
-#define REFRACT_STRENGTH 1.1       // kekuatan bengkok gelombang (1 = fisik)
-#define REFRACT_MIN_THICK 0.8      // blok: air dangkal tetap terlihat bergoyang
-#define REFRACT_DEBUG 0            // 1 = area yang dibiaskan diwarnai merah
-#define REFRACT_MAX_THICK 6.0      // blok
-#define REFRACT_TIME 0.45          // kecepatan gelombang untuk refraksi (1 = sama dengan permukaan); kecil = bergoyang pelan
-#define REFRACT_SOFT 0.6           // 0 = semua lapisan gelombang, 1 = hanya gelombang besar (lebih halus)
-#define WATER_MIN_DEPTH 1.0        // blok: kedalaman minimum di dalam badan air (air dangkal sky light-nya hampir tidak turun)
-#define WATER_FOG_MIN_DEPTH 2.5    // blok: kedalaman minimum KHUSUS fog air (air dangkal tetap berkabut, tidak hanya di bagian dalam)
-#define WATER_FOG_SMOOTH_PX 4.0    // piksel: jarak tap untuk meratakan kedalaman (sky light hanya 15 level -> tanpa ini fog berbercak / berundak)
-#define WATER_FOG_FREE_START 8.0   // blok: dari kedalaman (sky light) ini fog air mulai dibebaskan dari batas sky light
-#define WATER_FOG_FREE_END 13.0    // blok: di kedalaman ini jalur fog = seluruh jarak pandang di dalam badan air
-#define WATER_FOG_DENSITY 1.0      // pengali panjang jalur fog air (>1 = lebih pekat)
+// Camera OUTSIDE the water: where there is water, and how thick, comes from the real surface (WaterDepth) only.
+// No water mask, no sky light, no sea level (those made fog areas with straight edges that followed the sun / player).
+#define REFRACT_AMOUNT 1.0         // 1 = physical bend (IOR 1.33), 0 = off; the picture is refracted for real, not offset
+#define REFRACT_STEPS 8            // march steps of the refracted ray (through the depth buffer)
+#define REFRACT_REFINE 3           // bisection steps on the crossing
+#define REFRACT_MAX_PATH 24.0      // blocks: longest water path that is searched
+#define REFRACT_DEBUG 0            // 1 = refracted pixels red, blue = the march found nothing (straight view)
+#define REFRACT_TIME 0.45          // wave speed used for the refraction (1 = same as the surface); small = slow sway
+#define REFRACT_SOFT 0.6           // 0 = all wave layers, 1 = only the big waves (smoother)
+#define WATER_FOG_DENSITY 1.0      // multiplier of the water path used for the fog (>1 = thicker)
 
-bool waterBodyAt(vec2 uv) {
-#if WATERMASK_ENABLED
-    return texture(s_SpecularLighting, uv).r < 1.0;
-#else
-    return float(texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(
-        uv * vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0))), 0).a & 0xFFu) / 255.0 > 0.55;
-#endif
-}
-
-// Blocks of water above a pixel, from its sky light (water takes about one light level per block).
-// Works at any world height, no sea level needed.
+// Blocks of water above a pixel, from its sky light (water takes about one light level per block). Only used when the
+// camera is UNDER water (no WaterDepth for the walls seen from below).
 float waterDepthAt(vec2 uv) {
     ivec2 p = ivec2(uv * vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0)));
     float sky = float(texelFetch(s_EmissiveAmbientLinearRoughness, p, 0).a & 0xFFu) / 255.0;
     return (1.0 - sky) * WATER_SKY_BLOCKS;
-}
-
-// Water depth used to decide whether a pixel is a water bed: only pixels inside the water body mask count, and shallow
-// water (where the sky light barely drops) still gets at least WATER_MIN_DEPTH, so ponds / shores are detected too.
-float waterBedDepthAt(vec2 uv) {
-    return waterBodyAt(uv) ? max(waterDepthAt(uv), WATER_MIN_DEPTH) : 0.0;
-}
-
-// Kedalaman air untuk fog, versi halus. Sky light cuma 15 level, jadi waterDepthAt() berundak per blok dan kedalaman
-// air dangkal sama (WATER_MIN_DEPTH) -> fog hanya terlihat di bercak kecil yang lebih dalam. Di sini kedalaman dirata-rata
-// dari beberapa tap, hanya dari piksel yang benar-benar badan air (tap di darat / tepi tidak merusak nilainya),
-// lalu diberi lantai WATER_FOG_MIN_DEPTH supaya seluruh permukaan air terdeteksi berkabut, bukan hanya yang dalam.
-float waterFogDepthAt(vec2 uv) {
-    vec2 sz = vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0));
-    vec2 px = WATER_FOG_SMOOTH_PX / sz;
-    vec2 offs[5] = vec2[5](vec2(0.0), vec2(px.x, 0.0), vec2(-px.x, 0.0), vec2(0.0, px.y), vec2(0.0, -px.y));
-    float sum = 0.0;
-    float wsum = 0.0;
-    bool body0 = false;
-    for (int i = 0; i < 5; i++) {
-        vec2 tuv = clamp(uv + offs[i], vec2(0.002), vec2(0.998));
-        bool body = waterBodyAt(tuv);
-        if (i == 0) body0 = body;       // the centre tap is the pixel itself: no extra mask read
-        float w = body ? ((i == 0) ? 2.0 : 1.0) : 0.0;
-        if (body) sum += waterDepthAt(tuv) * w;   // outside the body the weight is 0: skip the fetch
-        wsum += w;
-    }
-    float d = wsum > 0.0 ? sum / wsum : 0.0;
-    return body0 ? max(d, WATER_FOG_MIN_DEPTH) : 0.0;
 }
 
 layout(location = 2) flat in vec3 v_absorbColor;   // colour of the light, computed once per vertex
@@ -384,72 +343,98 @@ void main() {
     vec3 waterSurfPos = wdOk ? projToWorld(vec3(v_projPos, wdepth), u_invViewProj) : vec3(0.0);
     float surfYAbs = wdOk ? waterSurfPos.y + WAVE_WORLD_SIGN * WorldOrigin.y : WATER_SURFACE_Y;
 
-    // dasar air dilihat dari luar: panjang jalur di dalam air = kedalaman / kemiringan pandangan
+    // ---- camera OUTSIDE the water ----------------------------------------------------------------
+    // The ray enters the water at its REAL surface (WaterDepth). The water on this ray is what lies between that point and
+    // the first thing behind it. The pixel is refracted for real: the ray is bent at the surface point (wave normal), marched
+    // through the depth buffer, and the colour / light / fog of the point it hits is shown here. Nothing of the unbent
+    // picture is left under it (an offset copy of the scene looked like a second, stiff layer).
     float bedDist = length(worldPos);
     float bedDown = -worldPos.y / max(bedDist, EPS_4);
-    float bedDepth = isUnderwaterFog() ? waterDepthAt(uv) : waterBedDepthAt(uv);
-    // From outside with a real surface (WaterDepth): the bed is a bed only if it lies BELOW the surface point of this pixel. Then the water
-    // path and the depth are plain geometry (no sky light, no cap, no mask edge); dry terrain behind a water mesh gets no water at all.
-    bool geoWater = !isUnderwaterFog() && wdOk && depth < 1.0 && worldPos.y < waterSurfPos.y - 0.05
-        && bedDist - length(waterSurfPos) > 0.05;
-    if (!isUnderwaterFog() && wdOk && !geoWater) bedDepth = 0.0;
-    if (geoWater) bedDepth = max(waterSurfPos.y - worldPos.y, 0.05);
-    bool seeThrough = !isUnderwaterFog() && depth < 1.0 && bedDown > 0.0 && bedDepth > 0.05;
-    float surfDist0 = wdOk ? length(waterSurfPos) : 0.0;
-    float waterPath = 0.0;
+    float bedDepth = isUnderwaterFog() ? waterDepthAt(uv) : 0.0;
+    bool seeThrough = !isUnderwaterFog() && wdOk && depth < 1.0;
+    vec3 pixelRay = worldPos / max(bedDist, EPS_4);   // the ray of this pixel, whatever the refraction finds
+    vec3 waterDir = pixelRay;                         // direction of the light inside the water
+    float surfDistOut = 0.0;                          // air leg: camera -> surface
+    float waterPath = 0.0;                            // water leg: surface -> what is seen
+    bool refrFound = false;
     if (seeThrough) {
-        // refraksi: geser sampel dasar air mengikuti normal gelombang yang sama dengan permukaan (versi halus + pelan)
-        vec3 vd = worldPos / max(bedDist, EPS_4);
-        float thick = geoWater ? max(bedDist - surfDist0, 0.0) : min(bedDepth / max(bedDown, 0.08), bedDist);
-        vec3 surf = vd * (bedDist - thick);
-        vec3 wn = waveNormalSoft(surf.xz + WAVE_WORLD_SIGN * WorldOrigin.xz, waterTime() * REFRACT_TIME, REFRACT_SOFT);
-        wn = normalize(mix(wn, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, length(surf))));
-        vec3 bend = refract(vd, wn, 1.0 / WATER_IOR) - refract(vd, vec3(0.0, 1.0, 0.0), 1.0 / WATER_IOR);
-        float tk = clamp(thick, REFRACT_MIN_THICK, REFRACT_MAX_THICK);
-        bool found = false;
-        // kalau titik bias jatuh di luar air (tepi kolam / pemain / daratan) coba offset yang lebih kecil, bukan langsung batal:
-        // pergeseran mengecil halus ke tepi air, tidak ada potongan keras
-        for (int i = 0; i < 3; i++) {
-            if (found) break;
-            float sc = (i == 0) ? 1.0 : ((i == 1) ? 0.5 : 0.25);
-            vec2 ruv;
-            if (ssrProject(worldPos + bend * tk * REFRACT_STRENGTH * sc, ruv)) {
-                float rDepth = sampleDepth(s_SceneDepth, ruv);
-                vec3 rPos = projToWorld(vec3(ssrUvToNdc(ruv), rDepth), u_invViewProj);
-                float rBed = waterBedDepthAt(ruv);
-                // hanya terima piksel yang juga dasar air (bukan pemain / daratan / langit) dan tidak jauh beda jaraknya
-                if (rDepth < 1.0 && rBed > 0.05 && abs(length(rPos) - bedDist) < 3.0 + 0.1 * bedDist) {
-                    uv = ruv;
-                    depth = rDepth;
-                    worldPos = rPos;
-                    bedDepth = rBed;
-                    bedDist = length(rPos);
-                    bedDown = -rPos.y / max(bedDist, EPS_4);
-                    found = true;
+        vec3 S = waterSurfPos;
+        surfDistOut = length(S);
+        float straightPath = max(bedDist - surfDistOut, 0.0);
+        waterPath = straightPath;
+        if (pixelRay.y < -0.01) {
+            vec3 wn = waveNormalSoft(S.xz + WAVE_WORLD_SIGN * WorldOrigin.xz, waterTime() * REFRACT_TIME, REFRACT_SOFT);
+            wn = normalize(mix(wn, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, surfDistOut)));
+            vec3 rdFull = refract(pixelRay, wn, 1.0 / WATER_IOR);
+            float maxL = clamp(straightPath * 1.6 + 1.0, 2.0, REFRACT_MAX_PATH);
+            // second attempt with half the bend: where the full bend leaves the screen or finds nothing the picture
+            // shrinks smoothly towards the straight view instead of being cut
+            for (int att = 0; att < 2; att++) {
+                if (refrFound) break;
+                vec3 rd = normalize(mix(pixelRay, rdFull, (att == 0 ? 1.0 : 0.45) * REFRACT_AMOUNT));
+                float prevL = 0.0;
+                for (int i = 1; i <= REFRACT_STEPS; i++) {
+                    float Lc = maxL * float(i) / float(REFRACT_STEPS);
+                    vec3 P = S + rd * Lc;
+                    vec2 suv;
+                    if (!ssrProject(P, suv)) break;
+                    float sd = sampleDepth(s_SceneDepth, suv);
+                    bool behind = false;
+                    if (sd < 1.0) {
+                        vec3 sp = projToWorld(vec3(ssrUvToNdc(suv), sd), u_invViewProj);
+                        behind = length(P) > length(sp);
+                    }
+                    if (behind) {
+                        float lo = prevL;
+                        float hi = Lc;
+                        for (int j = 0; j < REFRACT_REFINE; j++) {
+                            float mid = 0.5 * (lo + hi);
+                            vec3 Pm = S + rd * mid;
+                            vec2 muv;
+                            bool mb = false;
+                            if (ssrProject(Pm, muv)) {
+                                float msd = sampleDepth(s_SceneDepth, muv);
+                                if (msd < 1.0) mb = length(Pm) > length(projToWorld(vec3(ssrUvToNdc(muv), msd), u_invViewProj));
+                            }
+                            if (mb) hi = mid; else lo = mid;
+                        }
+                        vec3 Ph = S + rd * hi;
+                        vec2 huv;
+                        if (ssrProject(Ph, huv)) {
+                            float hsd = sampleDepth(s_SceneDepth, huv);
+                            if (hsd < 1.0) {
+                                vec3 hp = projToWorld(vec3(ssrUvToNdc(huv), hsd), u_invViewProj);
+                                // a real hit: something UNDER the surface, and on the ray (not the face of a thing in front of
+                                // the water, not a block that stands above it)
+                                if (hp.y < S.y + 0.1 && length(Ph - hp) < 0.4 + 0.15 * hi) {
+                                    uv = huv;
+                                    depth = hsd;
+                                    worldPos = hp;
+                                    waterPath = length(hp - S);
+                                    waterDir = rd;
+                                    refrFound = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    prevL = Lc;
                 }
             }
-        }
-        if (geoWater) {
-            // true geometry: the leg between the surface and the (refracted) bed point, the vertical depth below the surface point
-            bedDepth = max(waterSurfPos.y - worldPos.y, 0.05);
-            waterPath = max(bedDist - surfDist0, 0.0) * WATER_FOG_DENSITY;
-        } else {
-        // fog: pakai kedalaman halus + lantai sendiri (bukan bedDepth mentah yang berundak dan dangkal)
-        float fogDepth = max(bedDepth, waterFogDepthAt(uv));
-        waterPath = min(fogDepth * WATER_FOG_DENSITY / max(bedDown, 0.08), bedDist);
-        // Sky light only has 15 levels: below ~WATER_SKY_BLOCKS blocks the depth stops growing, so the fog path stopped
-        // growing too and a hard fog edge appeared that followed the camera height. Once the depth saturates, the whole
-        // ray inside the water body counts (the mask already limits this to water pixels), blended in smoothly.
-        float deepK = smoothstep(WATER_FOG_FREE_START, WATER_FOG_FREE_END, fogDepth);
-        waterPath = mix(waterPath, bedDist * WATER_FOG_DENSITY, deepK);
         }
     }
     float dist = length(worldPos);
     vec3 viewDir = worldPos / max(dist, EPS_4);
+    if (seeThrough) {
+        // everything that happens in the AIR (haze, shafts, clouds) follows the ray of this pixel up to the surface
+        dist = surfDistOut;
+        viewDir = pixelRay;
+    }
     vec3 ngRaw = cross(dFdx(worldPos), dFdy(worldPos));   // derivatives: uniform control flow
 
     // depth of this pixel below the water level (used for the light that reaches it)
-    float uwD = bedDepth;      // the same expression as bedDepth above (and bedDepth follows the refracted uv)
+    // depth of what is seen below the water level: from the real surface when the camera is outside (geometry, no sky light)
+    float uwD = seeThrough ? max(surfYAbs - (worldPos.y + WAVE_WORLD_SIGN * WorldOrigin.y), 0.0) : bedDepth;
     // caustic coordinates only: projected to the water level (just shifts the pattern)
     float cauPlane = surfYAbs - (worldPos.y + WAVE_WORLD_SIGN * WorldOrigin.y);
 
@@ -615,7 +600,7 @@ void main() {
         // from OUTSIDE the water: a pixel below the sea level that is open to the sky is a lake / sea bed seen through the surface
         // (the water pass blends over it), so it gets the same caustics. Caves below sea level have no sky light and are skipped.
         // outside the water uwD > 0 only inside the water body mask, so the mask is not read a second time
-        bool uwOutsideBed = !isUnderwaterFog() && uwD > 0.15 && (!wdOk || geoWater);
+        bool uwOutsideBed = !isUnderwaterFog() && uwD > 0.15;
         if ((isUnderwaterFog() || uwOutsideBed) && !uwThroughSurface && uwLightLen > 0.5) {
             vec3 uwN = octToNdirSnorm(texture(s_Normal, uv).rg);
             float lUp = smoothstep(0.0, 0.1, uwLight.y / uwLightLen);
@@ -646,7 +631,7 @@ void main() {
 #endif
 
         // light that reaches a surface under water: same attenuation the water pass applies to the bed seen from above
-        if (isUnderwaterFog() && !uwThroughSurface) outColor = waterAttenDirect(outColor, uwD) * waterLightAtten(uwD);
+        if (isUnderwaterFog() && !uwThroughSurface) outColor *= waterLightAtten(uwD);
 
         // mirror reflections on smooth surfaces
         uvec4 data16 = texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(
@@ -695,10 +680,9 @@ void main() {
         float airDist = dist;
 #if UW_OUTSIDE_FOG
         if (seeThrough) {
-            // fog air sepanjang jalur di dalam air, sama dengan fungsi saat kamera menyelam
-            airDist = max(dist - waterPath, 0.0);
-            outColor = applyWaterFog(waterAttenDirect(outColor, uwD) * waterLightAtten(uwD), waterPath, viewDir);
-            outColor *= mix(WATER_CENTER_TINT, vec3(1.0), pow(1.0 - clamp01(bedDown), WATER_CENTER_POWER));
+            // water leg: same fog function as when the camera dives, along the path the light really took
+            outColor = applyWaterFog(outColor * waterLightAtten(uwD), waterPath * WATER_FOG_DENSITY, waterDir);
+            outColor *= mix(WATER_CENTER_TINT, vec3(1.0), pow(1.0 - clamp01(-pixelRay.y), WATER_CENTER_POWER));
         }
 #endif
         if (uwThroughSurface) {
@@ -710,7 +694,7 @@ void main() {
     } else {
         outColor = calcSkyOrFogColor(viewDir);
         // seen from outside: water with nothing behind it shows the water medium (as under water), not the sky
-        if (!isUnderwaterFog() && viewDir.y < 0.0 && waterBodyAt(uv)) {
+        if (!isUnderwaterFog() && viewDir.y < 0.0 && wdOk) {
             outColor = waterFogColor(refract(viewDir, vec3(0.0, 1.0, 0.0), 1.0 / WATER_IOR));
         }
     }
@@ -743,14 +727,11 @@ void main() {
     outColor = san(outColor);   // NaN / Inf guard, per channel
     fragData0 = vec4(outColor, 1.0);
 #if UW_SURF_DEBUG
-    // yellow = dry face looking up from under the water but no waterline was found (the search failed)
-    if (isUnderwaterFog() && depth < 1.0 && viewDir.y > 0.03 && waterDepthAt(uv) < UW_DRY_STRICT && !haveSurf)
-        fragData0.rgb = mix(fragData0.rgb, vec3(1.0, 1.0, 0.0), 0.6);
-    else if (uwThroughSurface) fragData0.rgb = mix(fragData0.rgb, vec3(0.0, 1.0, 0.0), 0.5);
+    if (uwThroughSurface) fragData0.rgb = mix(fragData0.rgb, vec3(0.0, 1.0, 0.0), 0.5);
     else if (window) fragData0.rgb = mix(fragData0.rgb, wdOk ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0), 0.5);
 #endif
 #if REFRACT_DEBUG
-    if (seeThrough) fragData0.rgb = mix(fragData0.rgb, vec3(1.0, 0.0, 0.0), 0.6);
+    if (seeThrough) fragData0.rgb = mix(fragData0.rgb, refrFound ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0), 0.6);
 #endif
 #if CLOUD_CLOCK_DEBUG
     if (v_texcoord0.x < 0.1 && abs(v_texcoord0.y - 0.5) < 0.04) {

@@ -33,10 +33,22 @@ Dugaan: `WaterDepth` tidak berisi permukaan yang dilihat dari BAWAH, jadi `wdOk`
   titik silang ray, jalur fog air, dan awal ray refraksi dihitung dari sana. Kalau `WaterDepth` valid, ia yang dipakai.
 - Tidak ada estimasi global (yang dulu berkedip): hasilnya per piksel dan berhenti di batas blok yang sama dengan batas sky light.
 
-## Fog air dari luar + sinar matahari di dasar (screenshot: garis lurus pada fog, patch terang seperti digambar, lempeng transparan di bukit)
-- `geoWater` (final pass, kamera di atas air, `WaterDepth` valid): dasar = piksel yang LETAKNYA DI BAWAH titik permukaan piksel itu. Jalur fog = jarak asli
-  permukaan -> dasar, kedalaman = selisih tinggi. Tanpa sky light (15 level, berundak), tanpa batas `WATER_FOG_FREE_*`, tanpa tepi mask -> tidak ada garis yang ikut pemain.
-  Terrain kering di belakang mesh air (lempeng di bukit) tidak diberi air sama sekali (`bedDepth = 0`). Tanpa `WaterDepth` jalur lama tetap.
-- `waterAttenDirect` (water_medium.glsl): bagian langsung (matahari) dari cahaya dasar diredam menurut KEDALAMAN (`WATER_SUN_DEPTH_K` 0.14 / blok),
-  jauh lebih cepat daripada bagian ambient. Dulu hanya `exp(-sigmaA * depth * 0.35)` dan depth mentok 15 -> bercak terkena matahari tetap terang di kedalaman berapa pun.
-- `UW_SURF_DEBUG 1`: kuning = dinding kering dilihat dari bawah tapi waterline tidak ketemu.
+# Fix 27 — air dari luar: tanpa mask, refraksi sungguhan
+Dua gejala dari screenshot: (1) fog air berbentuk poligon bergaris lurus di pasir yang mengikuti matahari / pemain, (2) refraksi tampak seperti
+geseran tekstur (mirip POM) dengan lapisan kaku di atasnya.
+- Akar masalah: kamera di luar air memutuskan "ada air di sini" dari MASK caustic (`SpecularLighting.r < 1`) dan sky light. Mask itu hanya area yang
+  cahayanya lewat air (proyeksi badan air searah matahari, hanya di sekitar pemain), bukan badan air. Poligon di pasir = proyeksi blok air itu.
+  Penerimaan refraksi juga memakai mask yang sama, jadi sebagian piksel dibiaskan + berkabut dan tetangganya tidak -> dua perlakuan berdampingan.
+- Sekarang SEMUANYA dari `WaterDepth`: air ada di sebuah ray bila permukaan asli ada di depan scene (`wdOk`). Jalur air = jarak permukaan -> titik yang
+  dilihat; kedalaman cahaya (`uwD`) = selisih tinggi permukaan dan titik itu. Tidak ada mask, sky light, tinggi laut, atau penghalusan tap.
+  Dihapus: `waterBodyAt`, `waterBedDepthAt`, `waterFogDepthAt`, `WATERMASK_ENABLED`, `WATER_MIN_DEPTH`, `WATER_FOG_MIN_DEPTH/SMOOTH_PX/FREE_*`.
+- Refraksi sungguhan (bukan geseran uv): ray piksel dibengkokkan di titik permukaan dengan normal gelombang (IOR 1.33), di-march ke depth buffer
+  (`REFRACT_STEPS` + `REFRACT_REFINE` bisection), dan yang dilihat adalah titik yang kena. Warna, lampu, caustic, bayangan, dan fog diambil dari titik itu,
+  jalur fog = panjang jalur terbias. Hit hanya diterima bila di bawah permukaan dan di sepanjang ray (bukan wajah benda di depan air).
+  Gagal -> coba setengah bengkok -> lurus, jadi tepinya mengecil halus, bukan terpotong.
+- Udara (haze, sinar volumetrik, awan) mengikuti ray piksel asli sampai permukaan. Sebelumnya sinar volumetrik dihitung sampai dasar, lalu pass air
+  menambah sinar lagi sampai permukaan: sinar muncul dua kali (lapisan kaku). Sekarang hanya sampai permukaan di kedua pass.
+- Pass air: wajah air yang tidak horizontal (air terjun, sisi kolam di tepi tanah) memantulkan hanya `WATER_SIDE_REFL` (0.3) dari Fresnel, supaya tidak
+  menjadi lembaran kaca pucat bertepi lurus di atas scene.
+- Debug: `REFRACT_DEBUG 1` merah = dibiaskan, biru = march tidak menemukan apa-apa (pandangan lurus).
+- Belum dikompilasi.

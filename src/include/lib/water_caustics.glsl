@@ -38,19 +38,29 @@ vec3 sunRayInWater(vec3 lightDir) {
 // rotation / drift, min() of both (lines only where both have light), squared, normalised to a mean of 1.
 // cu = position on the water surface the light passed through (absolute blocks), t = seconds,
 // fw = size of one pixel in blocks (distance fade: the atlas has no mip maps), contrast: 1 = as the atlas.
-float waterCaustic(vec2 cu, float t, float fw, float contrast) {
+// The raw pattern m (0..1): min() of both layers. The light (waterCausticShape) and the refraction of the bed (soft gradient of m,
+// see deferred_mixed_resolution.glsl) are two different things made from the same field.
+float waterCausticM(vec2 cu, float t) {
     int tile = textureSize(s_CausticsTexture, 0).x;
     float ca = cos(WAVE_WIND);
     float sa = sin(WAVE_WIND);
     vec2 qa = mat2(ca, -sa, sa, ca) * cu / CAUSTIC_SCALE_A - vec2(CAUSTIC_SPEED_A * WAVE_SPEED * t / CAUSTIC_SCALE_A, 0.0);
     vec2 qb = mat2(0.8, 0.6, -0.6, 0.8) * cu / CAUSTIC_SCALE_B + vec2(0.37, 0.61)
             - causticDriftB(t);
-    float m = min(atlasBilinear(qa, CAUSTIC_LAYER_A, ivec2(0), tile).r,
-                  atlasBilinear(qb, CAUSTIC_LAYER_B, ivec2(0), tile).r);
+    return min(atlasBilinear(qa, CAUSTIC_LAYER_A, ivec2(0), tile).r,
+               atlasBilinear(qb, CAUSTIC_LAYER_B, ivec2(0), tile).r);
+}
+
+// Light pattern from m: squared, normalised to a mean of 1.
+float waterCausticShape(float m, float fw, float contrast) {
     float r = 0.25 + 0.75 * m * m / CAUSTIC_MEAN;
     r = max(1.0 + (r - 1.0) * contrast, 0.35);
     float k = (1.0 - smoothstep(0.3, 1.2, fw)) * CAUSTIC_INTENSITY;
     return min(mix(1.0, r, k), CAUSTIC_MAX);
+}
+
+float waterCaustic(vec2 cu, float t, float fw, float contrast) {
+    return waterCausticShape(waterCausticM(cu, t), fw, contrast);
 }
 
 #endif

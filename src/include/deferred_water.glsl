@@ -51,6 +51,7 @@ uniform vec4 RenderChunkFogAlpha;
 uniform vec4 SunDir;
 uniform vec4 SunColor;
 uniform vec4 CameraIsUnderwater;
+uniform vec4 CameraUnderwaterAndWaterSurfaceBiasAndFalloff;   // second engine flag, x > 0 = camera in water
 #define CAMERA_IS_UNDERWATER_UNIFORM
 
 SAMPLER2D(s_SceneDepth);

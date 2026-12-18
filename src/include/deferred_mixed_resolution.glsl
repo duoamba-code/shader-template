@@ -254,6 +254,7 @@ uniform vec4 SunColor;
 uniform vec4 DirectionalLightSourceWorldSpaceDirection;
 uniform vec4 SubPixelOffset;
 uniform vec4 CameraIsUnderwater;          // engine flag (listed in src/vanilla/DeferredMixedResolutionSurfaceRadiance.material.json)
+uniform vec4 CameraUnderwaterAndWaterSurfaceBiasAndFalloff;   // second engine flag, x > 0 = camera in water
 #define CAMERA_IS_UNDERWATER_UNIFORM
 
 SAMPLER2D(s_SceneDepth);
@@ -333,7 +334,12 @@ out vec4 fragData0;
 // caustic relief: all offsets are in BLOCKS, so the effect scales with perspective and never leaves the pattern size
 #define CAUSTIC_RELIEF 0.40          // light / shadow side of the caustic lines (0 = off)
 #define CAUSTIC_RELIEF_OFFSET 0.14   // blocks
-#define CAUSTIC_BEND 0.26            // blocks: the bed texture is bent by the caustic slope (0 = off)
+// Refraction of the bed through the surface (what the Gerstner waves already do on the outside), NOT the caustic light pattern:
+// it comes from a soft, wide gradient of the pattern field and does not depend on sun / shadow / facing, so shaded parts bend too.
+#define CAUSTIC_BEND 0.9             // gradient -> blocks of shift (0 = off)
+#define CAUSTIC_BEND_MAX 0.17        // blocks: largest shift (lower = gentler)
+#define CAUSTIC_BEND_OFFSET 0.5      // blocks: distance of the gradient taps (larger = wider, softer swirls)
+#define CAUSTIC_BEND_SPREAD 1.0      // 0 = one tap, 1 = the shift is smeared over 3 taps (soft, like SEUS)
 
 // water body seen from above: darker looking straight down, clear towards grazing angles
 #define WATER_CENTER_TINT vec3(0.42, 0.62, 0.72)   // vec3(1) = off
@@ -661,11 +667,27 @@ void main() {
             vec3 cau = c0 * (1.0 - clamp((slope.x + slope.y) * CAUSTIC_RELIEF, -0.3, 0.3))
                 * vec3(1.0 + split, 1.0, 1.0 - split);
             cau = min(cau, vec3(CAUSTIC_MAX));
-            vec2 buv;
-            if (ssrProject(worldPos + vec3(slope.x, 0.0, slope.y) * (CAUSTIC_BEND * sunOn), buv)) {
-                vec3 bp = projToWorld(vec3(ssrUvToNdc(buv), sampleDepth(s_SceneDepth, buv)), u_invViewProj);
-                if (length(bp - worldPos) < 0.5 + CAUSTIC_BEND * 4.0) outColor = textureLod(s_DiffuseLighting, buv, 0.0).rgb;
+            // refraction: own gradient, wider and softer than the light lines, only needs the pixel to be under the water
+            float h0 = waterCausticM(uwCu, tc);
+            float hx = waterCausticM(uwCu + vec2(CAUSTIC_BEND_OFFSET, 0.0), tc);
+            float hz = waterCausticM(uwCu + vec2(0.0, CAUSTIC_BEND_OFFSET), tc);
+            vec2 bend = clamp(vec2(hx - h0, hz - h0) * CAUSTIC_BEND, vec2(-CAUSTIC_BEND_MAX), vec2(CAUSTIC_BEND_MAX))
+                * ((1.0 - smoothstep(0.3, 1.2, uwFw)) * belowSurf);
+            vec3 bendAcc = vec3(0.0);
+            float bendW = 0.0;
+            for (int bt = 0; bt < 3; bt++) {
+                float bs = bt == 0 ? 1.0 : (bt == 1 ? 1.0 - 0.6 * CAUSTIC_BEND_SPREAD : 1.0 + 0.6 * CAUSTIC_BEND_SPREAD);
+                float bw = bt == 0 ? 0.5 : 0.25;
+                vec2 buv;
+                if (ssrProject(worldPos + vec3(bend.x, 0.0, bend.y) * bs, buv)) {
+                    vec3 bp = projToWorld(vec3(ssrUvToNdc(buv), sampleDepth(s_SceneDepth, buv)), u_invViewProj);
+                    if (length(bp - worldPos) < 0.5 + CAUSTIC_BEND_MAX * 4.0) {
+                        bendAcc += textureLod(s_DiffuseLighting, buv, 0.0).rgb * bw;
+                        bendW += bw;
+                    }
+                }
             }
+            if (bendW > 0.0) outColor = bendAcc / bendW;
             outColor *= mix(vec3(1.0), cau, UW_CAUSTIC_STRENGTH * CAUSTIC_DIRECT_SHARE * sunOn);
         }
 #endif
@@ -781,7 +803,10 @@ void main() {
             fragData0.rgb = isUnderwaterFog() ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
         // second square: the engine flag alone (green = 1)
         if (f.x > 0.42 && f.x < 0.47 && f.y > 0.03 && f.y < 0.205)
-            fragData0.rgb = CameraIsUnderwater.x > 0.5 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+            fragData0.rgb = CameraIsUnderwater.x > 0.0 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+        // third square: the second engine flag
+        if (f.x > 0.49 && f.x < 0.54 && f.y > 0.03 && f.y < 0.205)
+            fragData0.rgb = CameraUnderwaterAndWaterSurfaceBiasAndFalloff.x > 0.0 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
     }
 #endif
 #if UW_SURF_DEBUG

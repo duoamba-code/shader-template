@@ -76,15 +76,12 @@ Dibandingkan dengan fix20..26: sejak fix25 (dari dalam) dan fix27 (dari luar) ke
 - `WATER_SEA_FALLBACK 1`: kalau `WaterDepth` tidak ada dari luar, permukaan = bidang laut di dalam mask badan air (cara fix 26).
 - Deteksi kamera (fix 29) tetap; `#if` dengan float diganti saklar `UW_DETECT_END_ENABLED` (log build). Belum dikompilasi.
 
-# Fix 32 — kamera di dalam air: efek hilang
-Akar masalah yang paling mungkin: seluruh efek bawah air (kabut, caustic, Snell window, sinar) bergantung pada satu tes, `FogAndDistanceControl.r < ambang`.
-Nilai itu bukan bendera "kamera di air", hanya awal fog; kalau pack / versi game / biome memberi nilai lain, semuanya mati sekaligus.
-- Deteksi utama sekarang bendera engine `CameraIsUnderwater` (yang dipakai pass air vanilla). Dideklarasikan di pass akhir (SurfaceRadiance) dan pass air;
-  uniform-nya ditambahkan ke `src/vanilla/DeferredMixedResolutionSurfaceRadiance.material.json` (tanpa itu pass akhir tidak mengenal uniform-nya).
-  Tes fog lama tetap sebagai sinyal kedua (atau saja: `UW_DETECT_FLAG_ONLY 1` = hanya bendera). Makro `CAMERA_IS_UNDERWATER_UNIFORM` menjaga pass lain
-  yang meng-include fog.glsl tetap jalan.
-- Dari dalam air tidak lagi memakai `WaterDepth` (`UW_USE_WATERDEPTH 0`, di kedua pass). Kalau buffer itu berisi hal lain dari dalam, semua piksel di atas
-  horizon dianggap "terrain di balik permukaan" -> tanpa fog / caustic / sinar. Kembali ke cara sebelum fix 25: garis air dicari dari sky light + jalur
-  window nominal.
-- `UW_DETECT_DEBUG 1`: kotak kedua = bendera engine saja (hijau = 1). Kotak pertama = hasil gabungan. Bandingkan di atas dan di bawah air.
-- Belum dikompilasi.
+# Fix 32
+- `UW_DETECT_DEBUG` default 1 (diagnosis): 4 kotak = isUnderwaterFog, WaterDepth valid, mask air di tengah, FogColor. Kembalikan ke 0 setelah screenshot.
+
+# Fix 33
+- Underwater: penyebabnya `fogs` json belum terpasang; overlay debug dimatikan lagi.
+- Tanaman silang tak terlihat dari belakang: `NORMAL_FLIP_MODE 1` (normal selalu menghadap kamera) + `ALPHA_FACING_DEBUG` (merah = front, hijau = back) di renderchunk_prepass.glsl. Belum dikompilasi.
+
+# Fix 33 — patch cyan yang menempel di bawah air
+- Jendela Snell menutup ke warna fog datar (`windowW` = 0 di sudut oblique, atau TIR penuh) untuk piksel TERRAIN yang dianggap di balik permukaan. Sekarang yang ditampilkan warna piksel itu sendiri yang berkabut (`winFallback`); hanya langit terbuka yang jatuh ke warna fog.

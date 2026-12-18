@@ -29,25 +29,7 @@
 #define UW_DETECT_END_ENABLED 0   // 1 = also use the fog end (UW_DETECT_END_MAX)
 #define UW_DETECT_END_MAX 0.0
 #define UW_DETECT_END_START 8.0
-// CAMERA_IS_UNDERWATER_UNIFORM: defined by the passes that declare `uniform vec4 CameraIsUnderwater;` (the engine's own flag, the one the
-// vanilla water passes use). It is checked FIRST; the fog test below stays as a second signal (a pass / version where the flag is not
-// filled in still works through it). UW_DETECT_FLAG_ONLY 1 = trust the flag alone (when it is available).
-#define UW_DETECT_FLAG_ONLY 0
-// 1 = treat the camera as always under water (test: shows whether the under water look itself renders; detection is then not the problem)
-#define UW_FORCE 0
 bool isUnderwaterFog() {
-#if UW_FORCE
-    return true;      // test switch: every under water branch on, whatever the engine says
-#endif
-#ifdef CAMERA_IS_UNDERWATER_UNIFORM
-    // same test as Mirai's water pass (any value above 0), not only a clean 1.0
-    if (CameraIsUnderwater.x > 0.0) return true;
-    // second engine signal (the one Mirai's volume pass uses): .x > 0 = camera in water
-    if (CameraUnderwaterAndWaterSurfaceBiasAndFalloff.x > 0.0) return true;
-#if UW_DETECT_FLAG_ONLY
-    return false;
-#endif
-#endif
     bool byStart = FogAndDistanceControl.r < UW_DETECT_START_MAX;
 #if UW_DETECT_END_ENABLED
     byStart = byStart || (FogAndDistanceControl.r < UW_DETECT_END_START && FogAndDistanceControl.g < UW_DETECT_END_MAX);

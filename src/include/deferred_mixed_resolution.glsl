@@ -145,7 +145,6 @@ void main() {
                 lightDir,
                 v_absorbColor,
                 skyLightmap,
-                unpackSubsurface(data.a),
                 shadow,
                 lambert
             );
@@ -254,9 +253,6 @@ uniform vec4 MoonDir;
 uniform vec4 SunColor;
 uniform vec4 DirectionalLightSourceWorldSpaceDirection;
 uniform vec4 SubPixelOffset;
-uniform vec4 CameraIsUnderwater;          // engine flag (listed in src/vanilla/DeferredMixedResolutionSurfaceRadiance.material.json)
-uniform vec4 CameraUnderwaterAndWaterSurfaceBiasAndFalloff;   // second engine flag, x > 0 = camera in water
-#define CAMERA_IS_UNDERWATER_UNIFORM
 
 SAMPLER2D(s_SceneDepth);
 SAMPLER2D(s_WaterDepth);
@@ -298,11 +294,7 @@ bool waterBodyAt(vec2 uv) {
 }
 // 1 = bars top left: FogAndDistanceControl x, y, z, w on a log scale (1e-5 .. 1e3), green = below UW_DETECT_START_MAX;
 // the square right of them is green when isUnderwaterFog() is true. Take a screenshot above and under water.
-#define UW_DETECT_DEBUG 0
-// Camera INSIDE the water: 0 = never use WaterDepth (what is seen through the surface comes from the sky light waterline search + the nominal
-// window path, as before fix 25). 1 = use the real surface where WaterDepth has it. Off by default: if the buffer holds anything else from
-// inside, every pixel above the horizon is taken for terrain behind the surface and the under water look disappears.
-#define UW_USE_WATERDEPTH 0
+#define UW_DETECT_DEBUG 0          // underwater sudah terdeteksi (fogs json terpasang)
 // Camera OUTSIDE the water: where there is water, and how thick, comes from the real surface (WaterDepth) only.
 // No water mask, no sky light, no sea level (those made fog areas with straight edges that followed the sun / player).
 #define REFRACT_AMOUNT 1.0         // 1 = physical bend (IOR 1.33), 0 = off; the picture is refracted for real, not offset
@@ -333,20 +325,13 @@ out vec4 fragData0;
 #define UW_CAUSTIC_STRENGTH 1.0
 
 // caustic relief: all offsets are in BLOCKS, so the effect scales with perspective and never leaves the pattern size
-#define CAUSTIC_RELIEF 0.22          // light / shadow side of the caustic lines (0 = off)
-#define CAUSTIC_RELIEF_OFFSET 0.35   // blocks (the same taps also give the refraction gradient)
-// Refraction of the bed through the surface (what the Gerstner waves already do on the outside), NOT the caustic light pattern:
-// it comes from a soft, wide gradient of the pattern field and does not depend on sun / shadow / facing, so shaded parts bend too.
-// The bend is an ANGLE (radians), like real refraction: the shift in blocks = angle * distance, so a nearby block barely moves and
-// the picture no longer swims (before it was a fixed 0.17 blocks, which at 2 blocks distance warped everything).
-#define CAUSTIC_BEND 0.010           // radians per unit slope of the pattern (0 = off)
-#define CAUSTIC_BEND_MAX 0.018       // radians: largest bend (lower = gentler)
-#define CAUSTIC_BEND_DIST 18.0       // blocks: distance beyond which the shift stops growing
-#define CAUSTIC_BEND_SPREAD 0.5      // 0 = one tap, 1 = the shift is smeared over 3 taps (soft, like SEUS)
+#define CAUSTIC_RELIEF 0.40          // light / shadow side of the caustic lines (0 = off)
+#define CAUSTIC_RELIEF_OFFSET 0.14   // blocks
+#define CAUSTIC_BEND 0.26            // blocks: the bed texture is bent by the caustic slope (0 = off)
 
 // water body seen from above: darker looking straight down, clear towards grazing angles
-#define WATER_CENTER_TINT vec3(0.62, 0.80, 0.86)   // vec3(1) = off (was 0.42 0.62 0.72: too dark, the bed is clear in SEUS)
-#define WATER_CENTER_POWER 3.0
+#define WATER_CENTER_TINT vec3(0.42, 0.62, 0.72)   // vec3(1) = off
+#define WATER_CENTER_POWER 2.5
 
 // Snell window: what lies above the surface, seen along the refracted ray
 #define SNELL_HDR_MAX 24.0
@@ -377,7 +362,7 @@ void main() {
     vec3 waterSurfPos = wdOk ? projToWorld(vec3(v_projPos, wdepth), u_invViewProj) : vec3(0.0);
     vec3 pixRay0 = worldPos / max(length(worldPos), EPS_4);
     if (wdOk) {
-        if (isUnderwaterFog()) wdOk = UW_USE_WATERDEPTH != 0 && waterSurfPos.y > 0.0 && pixRay0.y > 0.03;
+        if (isUnderwaterFog()) wdOk = waterSurfPos.y > 0.0 && pixRay0.y > 0.03;
         else wdOk = waterSurfPos.y < 0.0 && pixRay0.y < -0.005 && length(waterSurfPos) <= length(worldPos) + 0.01;
     }
 #if WATER_SEA_FALLBACK
@@ -578,6 +563,10 @@ void main() {
     vec3 outColor;
     if (window) {
         vec3 surf = viewDir * tSurf;
+        // What is shown where the window is closed (beyond the critical angle, or a wrongly classified wall): the pixel's own
+        // fogged colour, never a flat fog colour. Only open sky (nothing hit) falls back to the plain fog colour.
+        vec3 winFallback = depth < 1.0 ? applyWaterFog(san(texture(s_DiffuseLighting, uv).rgb), dist, viewDir)
+                                       : waterFogColor(viewDir);
         // Wave lookup position: where the ray crosses a WORLD-FIXED plane (absolute y). tSurf is a nominal length measured from
         // the camera, so the xz it gave moved when the player moved up / down (the pattern followed the player's height).
         float camY = WAVE_WORLD_SIGN * WorldOrigin.y;
@@ -638,9 +627,10 @@ void main() {
                 outColor = clamp(san(outColor), vec3(0.0), vec3(SNELL_HDR_MAX));
             }
             outColor = applyWaterFog(outColor, tSurf, viewDir);   // only the leg inside the water
-            outColor = mix(waterFogColor(viewDir), outColor, windowW);
+            outColor = mix(winFallback, outColor, windowW);
         } else {
-            windowTIR = true;
+            outColor = winFallback;
+            windowTIR = depth >= 1.0;
         }
     } else if (depth < 1.0) {
         outColor = texture(s_DiffuseLighting, uv).rgb;
@@ -661,38 +651,20 @@ void main() {
             // ONE caustic function: three taps give the value, the relief (light / shadow side of the lines) and a
             // small colour split along the slope. Offsets are in blocks: the relief keeps its size at any distance.
             float tc = waterTime();
-            float m0 = waterCausticM(uwCu, tc);
-            float mx = waterCausticM(uwCu + vec2(CAUSTIC_RELIEF_OFFSET, 0.0), tc);
-            float mz = waterCausticM(uwCu + vec2(0.0, CAUSTIC_RELIEF_OFFSET), tc);
-            float c0 = waterCausticShape(m0, uwFw, CAUSTIC_CONTRAST);
-            float cx = waterCausticShape(mx, uwFw, CAUSTIC_CONTRAST);
-            float cz = waterCausticShape(mz, uwFw, CAUSTIC_CONTRAST);
+            float c0 = waterCaustic(uwCu, tc, uwFw, CAUSTIC_CONTRAST);
+            float cx = waterCaustic(uwCu + vec2(CAUSTIC_RELIEF_OFFSET, 0.0), tc, uwFw, CAUSTIC_CONTRAST);
+            float cz = waterCaustic(uwCu + vec2(0.0, CAUSTIC_RELIEF_OFFSET), tc, uwFw, CAUSTIC_CONTRAST);
             vec2 slope = clamp(vec2(cx - c0, cz - c0), vec2(-1.0), vec2(1.0));
             float sunOn = lUp * reach * facing * belowSurf;
             float split = clamp((slope.x + slope.y) * 0.12, -0.2, 0.2);
             vec3 cau = c0 * (1.0 - clamp((slope.x + slope.y) * CAUSTIC_RELIEF, -0.3, 0.3))
                 * vec3(1.0 + split, 1.0, 1.0 - split);
             cau = min(cau, vec3(CAUSTIC_MAX));
-            // refraction: own gradient, wider and softer than the light lines, only needs the pixel to be under the water
-            vec2 bendAng = clamp(vec2(mx - m0, mz - m0) / CAUSTIC_RELIEF_OFFSET * CAUSTIC_BEND,
-                vec2(-CAUSTIC_BEND_MAX), vec2(CAUSTIC_BEND_MAX));
-            vec2 bend = bendAng * min(bedDist, CAUSTIC_BEND_DIST)
-                * ((1.0 - smoothstep(0.3, 1.2, uwFw)) * belowSurf);
-            vec3 bendAcc = vec3(0.0);
-            float bendW = 0.0;
-            for (int bt = 0; bt < 3; bt++) {
-                float bs = bt == 0 ? 1.0 : (bt == 1 ? 1.0 - 0.6 * CAUSTIC_BEND_SPREAD : 1.0 + 0.6 * CAUSTIC_BEND_SPREAD);
-                float bw = bt == 0 ? 0.5 : 0.25;
-                vec2 buv;
-                if (ssrProject(worldPos + vec3(bend.x, 0.0, bend.y) * bs, buv)) {
-                    vec3 bp = projToWorld(vec3(ssrUvToNdc(buv), sampleDepth(s_SceneDepth, buv)), u_invViewProj);
-                    if (length(bp - worldPos) < 0.5 + CAUSTIC_BEND_MAX * CAUSTIC_BEND_DIST * 2.0) {
-                        bendAcc += textureLod(s_DiffuseLighting, buv, 0.0).rgb * bw;
-                        bendW += bw;
-                    }
-                }
+            vec2 buv;
+            if (ssrProject(worldPos + vec3(slope.x, 0.0, slope.y) * (CAUSTIC_BEND * sunOn), buv)) {
+                vec3 bp = projToWorld(vec3(ssrUvToNdc(buv), sampleDepth(s_SceneDepth, buv)), u_invViewProj);
+                if (length(bp - worldPos) < 0.5 + CAUSTIC_BEND * 4.0) outColor = textureLod(s_DiffuseLighting, buv, 0.0).rgb;
             }
-            if (bendW > 0.0) outColor = bendAcc / bendW;
             outColor *= mix(vec3(1.0), cau, UW_CAUSTIC_STRENGTH * CAUSTIC_DIRECT_SHARE * sunOn);
         }
 #endif
@@ -804,14 +776,13 @@ void main() {
                 fragData0.rgb = on ? (vals[k] < UW_DETECT_START_MAX ? vec3(0.0, 1.0, 0.0) : vec3(1.0)) : vec3(0.1);
             }
         }
-        if (f.x > 0.35 && f.x < 0.40 && f.y > 0.03 && f.y < 0.205)
-            fragData0.rgb = isUnderwaterFog() ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-        // second square: the engine flag alone (green = 1)
-        if (f.x > 0.42 && f.x < 0.47 && f.y > 0.03 && f.y < 0.205)
-            fragData0.rgb = CameraIsUnderwater.x > 0.0 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-        // third square: the second engine flag
-        if (f.x > 0.49 && f.x < 0.54 && f.y > 0.03 && f.y < 0.205)
-            fragData0.rgb = CameraUnderwaterAndWaterSurfaceBiasAndFalloff.x > 0.0 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+        // kotak: 1 isUnderwaterFog, 2 WaterDepth valid (setelah pemeriksaan), 3 mask badan air di tengah layar, 4 FogColor
+        if (f.x > 0.35 && f.x < 0.40) {
+            if (f.y > 0.03 && f.y < 0.075) fragData0.rgb = isUnderwaterFog() ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+            else if (f.y > 0.08 && f.y < 0.125) fragData0.rgb = wdOk ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+            else if (f.y > 0.13 && f.y < 0.175) fragData0.rgb = waterBodyAt(vec2(0.5)) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+            else if (f.y > 0.18 && f.y < 0.225) fragData0.rgb = FogColor.rgb;
+        }
     }
 #endif
 #if UW_SURF_DEBUG

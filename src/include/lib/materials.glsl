@@ -133,10 +133,6 @@ float packMetalnessSubsurface(float metalness, float subsurface) {
     return 127.0 / 255.0 - 127.0 / 255.0 * subsurface;
 }
 
-float unpackSubsurface(float metalnessSubsurface) {
-    return clamp(255.0 / 127.0 * (127.0 / 255.0 - metalnessSubsurface), 0.0, 1.0);
-}
-
 float unpackMetalness(float metalnessSubsurface) {
     return clamp(255.0 / 127.0 * (metalnessSubsurface - 128.0 / 255.0), 0.0, 1.0);
 }

@@ -50,9 +50,6 @@ uniform vec4 FogAndDistanceControl;
 uniform vec4 RenderChunkFogAlpha;
 uniform vec4 SunDir;
 uniform vec4 SunColor;
-uniform vec4 CameraIsUnderwater;
-uniform vec4 CameraUnderwaterAndWaterSurfaceBiasAndFalloff;   // second engine flag, x > 0 = camera in water
-#define CAMERA_IS_UNDERWATER_UNIFORM
 
 SAMPLER2D(s_SceneDepth);
 SAMPLER2D(s_WaterDepth);
@@ -80,7 +77,7 @@ uniform vec4 MoonDir;
 #define WATER_ALPHA 0.0       // warna badan air datang dari fog di pass akhir
 
 // ---- water BRDF (flat surface for now; roughness is what the waves will drive later) ----
-#define WATER_ROUGHNESS 0.08          // perceptual roughness of the surface (lobe width of reflection + glint)
+#define WATER_ROUGHNESS 0.14          // perceptual roughness of the surface (lobe width of reflection + glint)
 #define WATER_SUN_RADIUS 0.08         // angular radius of the sun / moon for the glint (round disc, not a needle)
 #define WATER_GLINT_STRETCH 4.0       // how much longer than wide the glint becomes when the sun is low (and the view is grazing)
 #define WATER_GLINT_STRETCH_ELEV 0.65 // sun height (sin of elevation) at and above which the glint is round
@@ -88,9 +85,9 @@ uniform vec4 MoonDir;
 #define WATER_SPEC_MAX 14.0           // cap of the glint (HDR; the bloom takes the rest)
 #define WATER_SPEC_INTENSITY 1.0
 // Reflection strength of the surface seen from above: a stronger Fresnel than the physical F0 = 0.02.
-#define WATER_REFL_MAX 0.92           // ceiling of the reflection seen from above
+#define WATER_REFL_MAX 0.65           // ceiling of the reflection seen from above
 #define WATER_FRESNEL_F0 0.02         // base reflectance looking straight down (physical water: 0.02)
-#define WATER_FRESNEL_GAIN 1.15       // multiplier on the whole curve (1.0 = plain split-sum BRDF with the F0 above)
+#define WATER_FRESNEL_GAIN 1.0        // multiplier on the whole curve (1.0 = plain split-sum BRDF with the F0 above)
 #define WATER_SIDE_REFL 0.3           // share of the reflection kept on non-horizontal water faces (1 = off)
 
 // DeferredWater blend state is set by the engine. 1 = it adds the colour as is (premultiplied), so the
@@ -149,8 +146,7 @@ void main() {
     // the surface itself, wherever it is (sea, cave pool, mountain lake, waterfall).
     float depth = sampleDepth(s_SceneDepth, v_texcoord0);
     float wdepth = sampleDepth(s_WaterDepth, v_texcoord0);
-    // camera inside the water: same rule as the final pass (UW_USE_WATERDEPTH 0 there), so both passes see the same surface
-    bool wdOk = WATER_DEPTH_ENABLED != 0 && waterDepthValid(wdepth, depth) && !isUnderwaterFog();
+    bool wdOk = WATER_DEPTH_ENABLED != 0 && waterDepthValid(wdepth, depth);
     vec3 worldPos = projToWorld(vec3(v_projPos, wdOk ? wdepth : depth), u_invViewProj);
     bool seaFallback = false;
     if (!wdOk) {

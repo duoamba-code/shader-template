@@ -32,3 +32,11 @@ Dugaan: `WaterDepth` tidak berisi permukaan yang dilihat dari BAWAH, jadi `wdOk`
   (6 langkah world-space + 3 bisection) sampai piksel pertama yang basah. Itu waterline dinding / pantai itu, di tinggi berapa pun. Bidang permukaan = tinggi itu;
   titik silang ray, jalur fog air, dan awal ray refraksi dihitung dari sana. Kalau `WaterDepth` valid, ia yang dipakai.
 - Tidak ada estimasi global (yang dulu berkedip): hasilnya per piksel dan berhenti di batas blok yang sama dengan batas sky light.
+
+## Fog air dari luar + sinar matahari di dasar (screenshot: garis lurus pada fog, patch terang seperti digambar, lempeng transparan di bukit)
+- `geoWater` (final pass, kamera di atas air, `WaterDepth` valid): dasar = piksel yang LETAKNYA DI BAWAH titik permukaan piksel itu. Jalur fog = jarak asli
+  permukaan -> dasar, kedalaman = selisih tinggi. Tanpa sky light (15 level, berundak), tanpa batas `WATER_FOG_FREE_*`, tanpa tepi mask -> tidak ada garis yang ikut pemain.
+  Terrain kering di belakang mesh air (lempeng di bukit) tidak diberi air sama sekali (`bedDepth = 0`). Tanpa `WaterDepth` jalur lama tetap.
+- `waterAttenDirect` (water_medium.glsl): bagian langsung (matahari) dari cahaya dasar diredam menurut KEDALAMAN (`WATER_SUN_DEPTH_K` 0.14 / blok),
+  jauh lebih cepat daripada bagian ambient. Dulu hanya `exp(-sigmaA * depth * 0.35)` dan depth mentok 15 -> bercak terkena matahari tetap terang di kedalaman berapa pun.
+- `UW_SURF_DEBUG 1`: kuning = dinding kering dilihat dari bawah tapi waterline tidak ketemu.

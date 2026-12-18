@@ -70,6 +70,19 @@ vec3 waterSoftenDirect(vec3 color, float d) {
     return color * ((min(l, 1.0) + over * k) / l);
 }
 
+// The direct (sun) share of what lights a surface dies with its DEPTH below the water level, much faster than the ambient share
+// (the sky light the G-buffer carries already follows the depth). Without this a sunlit patch of the bed keeps its full sun
+// brightness at any depth and looks painted over the fog, while the shadowed neighbour is fogged correctly.
+#define WATER_SUN_DEPTH_K 0.14       // extinction per block of depth of the sun share (0 = off)
+#define WATER_SUN_AMBIENT 0.6        // luminance up to which a lit colour counts as ambient
+
+vec3 waterAttenDirect(vec3 color, float depth) {
+    float l = max(dot(color, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
+    float over = max(l - WATER_SUN_AMBIENT, 0.0);
+    float k = exp(-WATER_SUN_DEPTH_K * max(depth, 0.0));
+    return color * ((min(l, WATER_SUN_AMBIENT) + over * k) / l);
+}
+
 vec3 applyWaterFog(vec3 color, float d, vec3 dir) {
     color = waterSoftenDirect(color, d);
     return color * waterTransmittance(d) + waterInscatter(d, dir);

@@ -364,6 +364,9 @@ out vec4 fragData0;
 #define UW_DRY_DEPTH 3.0           // blocks of water (from sky light) below which a pixel above the camera counts as dry / above the water.
                            // Wide on purpose: shaded dry faces have a lower sky light, and for terrain within 3 blocks of the surface
                            // the water / air split barely changes the picture
+#define UW_THROUGH_MARGIN 0.3      // blocks: terrain this much behind the real surface counts as above the water
+#define UW_REFRACT_ABOVE 1         // 1 = terrain above the water, seen from below, is refracted through the surface like the sky
+#define UW_SURF_DEBUG 0            // 1 = tint: green = terrain seen through the surface, red = window with a real surface, blue = window on the nominal path
 #define UW_SURFACE_NORMAL 1        // 1 = refract the window with the normal stored at the pixel (the one the water pass uses)
 #define SNELL_EDGE_START 0.78      // sin^2 of the refracted angle where the window starts to fade (1 = critical angle, hard edge)
 
@@ -459,11 +462,18 @@ void main() {
     // classifying it by sky light (a depth guess) cut every wall at the camera's horizon (viewDir.y > 0.03) into a flat fog
     // colour, a border that followed the player's height.
     bool terrainAbove = false;
-    bool window = isUnderwaterFog() && viewDir.y > 0.03 && depth >= 1.0;
+    // Camera under water with a REAL surface (WaterDepth) in front of the pixel: the water leg is the true distance to it.
+    float surfDist = wdOk ? length(waterSurfPos) : 0.0;
+    // terrain BEHIND the surface (an island, a building above the water): seen through the surface, not part of the water body
+    bool uwThroughSurface = isUnderwaterFog() && wdOk && depth < 1.0 && dist - surfDist > UW_THROUGH_MARGIN;
+    // Open sky AND the terrain above the water are both seen through the surface: both go through the refracted ray below,
+    // so the geometry above the waterline is bent too (it used to stay where it is, only the sky was refracted).
+    bool window = isUnderwaterFog() && viewDir.y > 0.03 && (depth >= 1.0 || (uwThroughSurface && UW_REFRACT_ABOVE != 0));
     // Geometric fact, no measurement: the water surface is in FRONT of the dry terrain this ray hits. Without this the
     // nominal path put the "surface" behind nearby terrain, the refracted ray never found it and a hard border that
     // followed the player cut the picture.
     if (depth < 1.0) tSurf = min(tSurf, dist * 0.95);
+    if (isUnderwaterFog() && wdOk) tSurf = max(surfDist, 0.5);
 
     bool windowTIR = false;     // total internal reflection: only the mirror (water pass) is seen here
     vec3 outColor;
@@ -504,7 +514,9 @@ void main() {
                     float sd = sampleDepth(s_SceneDepth, suv);
                     vec3 sp = projToWorld(vec3(ssrUvToNdc(suv), sd), u_invViewProj);
                     float behind = length(P) - length(sp);
-                    if (sd < 1.0 && waterDepthAt(suv) < UW_DRY_DEPTH && behind > 0.0 && behind < 2.0 + L * 0.6) {
+                    // dry = above the real surface (WaterDepth), else guessed from the sky light
+                    bool dry = wdOk ? (sp.y + camY > surfYAbs - 0.05) : (waterDepthAt(suv) < UW_DRY_DEPTH);
+                    if (sd < 1.0 && dry && behind > 0.0 && behind < 2.0 + L * 0.6) {
                         outColor = san(textureLod(s_DiffuseLighting, suv, 0.0).rgb);
                         hit = true;
                         break;
@@ -512,7 +524,10 @@ void main() {
                 }
                 L *= 1.7;
             }
-            if (!hit && terrainAbove) {
+            if (!hit && uwThroughSurface) {
+                // the march left the screen: keep the terrain of this pixel instead of punching a sky hole
+                outColor = san(textureLod(s_DiffuseLighting, uv, 0.0).rgb);
+            } else if (!hit && terrainAbove) {
                 // the march did not find it again (off screen): keep the terrain itself instead of punching a sky hole
                 outColor = san(textureLod(s_DiffuseLighting, uv, 0.0).rgb);
             } else if (!hit) {
@@ -536,7 +551,7 @@ void main() {
         // (the water pass blends over it), so it gets the same caustics. Caves below sea level have no sky light and are skipped.
         // outside the water uwD > 0 only inside the water body mask, so the mask is not read a second time
         bool uwOutsideBed = !isUnderwaterFog() && uwD > 0.15;
-        if ((isUnderwaterFog() || uwOutsideBed) && uwLightLen > 0.5) {
+        if ((isUnderwaterFog() || uwOutsideBed) && !uwThroughSurface && uwLightLen > 0.5) {
             vec3 uwN = octToNdirSnorm(texture(s_Normal, uv).rg);
             float lUp = smoothstep(0.0, 0.1, uwLight.y / uwLightLen);
             float facing = smoothstep(0.0, 0.3, dot(uwN, -uwRs));          // faces turned away from the light get none
@@ -566,7 +581,7 @@ void main() {
 #endif
 
         // light that reaches a surface under water: same attenuation the water pass applies to the bed seen from above
-        if (isUnderwaterFog()) outColor *= waterLightAtten(uwD);
+        if (isUnderwaterFog() && !uwThroughSurface) outColor *= waterLightAtten(uwD);
 
         // mirror reflections on smooth surfaces
         uvec4 data16 = texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(
@@ -621,7 +636,12 @@ void main() {
             outColor *= mix(WATER_CENTER_TINT, vec3(1.0), pow(1.0 - clamp01(bedDown), WATER_CENTER_POWER));
         }
 #endif
-        outColor = applyAerial(outColor, viewDir, airDist);
+        if (uwThroughSurface) {
+            // only the leg inside the water is fogged; the terrain beyond the surface keeps its own (air) colour
+            outColor = applyWaterFog(outColor, surfDist, viewDir);
+        } else {
+            outColor = applyAerial(outColor, viewDir, airDist);
+        }
     } else {
         outColor = calcSkyOrFogColor(viewDir);
         // seen from outside: water with nothing behind it shows the water medium (as under water), not the sky
@@ -646,7 +666,7 @@ void main() {
         if (!uwRay) cloudVis = mix(VOL_CLOUD_VIEW_MIN, 1.0, gCloudViewT);
 #endif
         float rayLen = depth < 1.0 ? dist : (uwRay ? VOL_UW_MAX_DIST : VOL_MAX_DIST);
-        if (window) rayLen = tSurf;       // the shafts stop at the surface; above it the air is not water
+        if (window || uwThroughSurface) rayLen = min(rayLen, window ? tSurf : surfDist);   // the shafts stop at the surface; above it the air is not water
         outColor += volSceneRays(viewDir, rayLen, depth < 1.0 ? dist : 1e6, v_absorbColor, cloudVis,
             gl_FragCoord.xy, SubPixelOffset);
     }
@@ -657,6 +677,10 @@ void main() {
 
     outColor = san(outColor);   // NaN / Inf guard, per channel
     fragData0 = vec4(outColor, 1.0);
+#if UW_SURF_DEBUG
+    if (uwThroughSurface) fragData0.rgb = mix(fragData0.rgb, vec3(0.0, 1.0, 0.0), 0.5);
+    else if (window) fragData0.rgb = mix(fragData0.rgb, wdOk ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0), 0.5);
+#endif
 #if REFRACT_DEBUG
     if (seeThrough) fragData0.rgb = mix(fragData0.rgb, vec3(1.0, 0.0, 0.0), 0.6);
 #endif

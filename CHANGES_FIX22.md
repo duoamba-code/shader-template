@@ -12,3 +12,16 @@ Build pertama gagal: `s_WaterDepth_REG` tidak dikenal, karena buffer hanya ditam
 - `WATER_SURFACE_Y` tinggal fallback bila `WaterDepth` tidak valid di piksel itu (`waterDepthValid`, water_common.glsl). `WATER_DEPTH_ENABLED 0` mematikan semuanya.
 - `WATER_DEBUG 3`: R = WaterDepth valid, G = fallback bidang laut dipakai. Air harus merah (bukan kuning/hijau) di mana-mana.
 - Belum diubah: sinar volumetrik bawah air (`lib/volumetric_rays.glsl`) masih memakai `WATER_SURFACE_Y` untuk lookup caustic di dalam march.
+
+## Tambahan (screenshot: daratan di atas air tampak berkabut seperti di dalam air)
+- Kamera bawah air + `WaterDepth` valid: terrain DI BELAKANG permukaan (pulau, tebing di atas air) tidak lagi memakai fog / redaman / caustic air
+  pada seluruh jarak; hanya jalur kamera -> permukaan yang diberi fog air (`uwThroughSurface`, `UW_THROUGH_MARGIN`).
+- Jalur air Snell window = jarak asli ke permukaan (`surfDist`), bukan `UW_WINDOW_PATH` nominal. Sinar volumetrik berhenti di permukaan.
+- `UW_SURF_DEBUG 1` (pass akhir): hijau = terrain terlihat lewat permukaan, merah = window dengan permukaan asli, biru = window jalur nominal (WaterDepth tidak valid).
+
+## Refraksi daratan di atas air dari bawah (screenshot: bentuk blok asli tertinggal, hanya bagian atas bangunan kena Snell window)
+- Sebelumnya piksel langit dibelokkan lewat ray refraksi, tapi piksel terrain di atas air digambar lurus apa adanya -> bentuk asli tertinggal
+  ("hantu" blok) dan hanya tekstur yang terlihat bergeser. Sekarang terrain di belakang permukaan (`uwThroughSurface`) ikut jalur window:
+  ray dibelokkan di permukaan asli (titik + normal gelombang), hit dicari lewat march layar, jadi GEOMETRINYA ikut bergeser. `UW_REFRACT_ABOVE 0` mematikan.
+- Penentuan "kering" di march memakai tinggi permukaan asli (`surfYAbs`), bukan tebakan sky light, bila `WaterDepth` valid.
+- Bagian bangunan di bawah garis air tetap terlihat di dalam air (berkabut): itu benar secara fisik, ada patahan di garis air.

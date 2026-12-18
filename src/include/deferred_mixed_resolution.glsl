@@ -446,8 +446,11 @@ void main() {
     // tSurf is only the length of the leg through the water used for fog and for the wave lookup: a fixed nominal path
     // (UW_WINDOW_PATH), so nothing changes from frame to frame.
     float tSurf = UW_WINDOW_PATH / max(viewDir.y, 0.03);
-    bool terrainAbove = depth < 1.0 && bedDepth < UW_DRY_DEPTH;
-    bool window = isUnderwaterFog() && viewDir.y > 0.03 && (depth >= 1.0 || terrainAbove);
+    // Only open water (nothing hit) is a window to the sky. Terrain that is hit stays a normal, fogged under-water surface:
+    // classifying it by sky light (a depth guess) cut every wall at the camera's horizon (viewDir.y > 0.03) into a flat fog
+    // colour, a border that followed the player's height.
+    bool terrainAbove = false;
+    bool window = isUnderwaterFog() && viewDir.y > 0.03 && depth >= 1.0;
     // Geometric fact, no measurement: the water surface is in FRONT of the dry terrain this ray hits. Without this the
     // nominal path put the "surface" behind nearby terrain, the refracted ray never found it and a hard border that
     // followed the player cut the picture.

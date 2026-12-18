@@ -59,7 +59,19 @@ vec3 waterInscatter(float d, vec3 dir) {
     return waterMediumLight(dir) * (WATER_SIGMA_S / WATER_SIGMA_T) * (1.0 - waterTransmittance(d));
 }
 
+// Direct light is the brightest part of a lit surface (HDR) and used to punch through the fog far away. The part of the
+// colour above 1.0 (the sun) is attenuated faster than the ambient part, so the distance fog stays on top of it.
+#define WATER_DIRECT_EXTRA 0.07      // extra extinction per block for the HDR (direct light) share of a colour
+
+vec3 waterSoftenDirect(vec3 color, float d) {
+    float l = max(dot(color, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
+    float over = max(l - 1.0, 0.0);
+    float k = exp(-WATER_DIRECT_EXTRA * max(d, 0.0));
+    return color * ((min(l, 1.0) + over * k) / l);
+}
+
 vec3 applyWaterFog(vec3 color, float d, vec3 dir) {
+    color = waterSoftenDirect(color, d);
     return color * waterTransmittance(d) + waterInscatter(d, dir);
 }
 

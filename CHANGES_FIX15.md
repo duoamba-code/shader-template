@@ -48,3 +48,10 @@ Tidak ada lagi tinggi permukaan, cap y, atau tebakan dunia di kode bawah air:
 - Fog air dari luar (kamera di atas air): panjang jalur fog dulu dibatasi `kedalaman sky light / kemiringan pandang`. Sky light cuma 15 level,
   jadi di laut dalam kedalaman mentok -> ada batas fog lurus yang ikut tinggi pemain, dan hanya beberapa area kecil yang berkabut penuh.
   Sekarang kedalaman 8..13 blok (`WATER_FOG_FREE_START/END`) berpindah mulus ke jalur penuh (seluruh jarak pandang di dalam badan air, sesuai mask).
+
+# Fix 19
+- Batas fog biru-hijau di bawah air yang ikut tinggi kamera: dinding/terrain yang kena ray dan berada di atas horizon kamera (viewDir.y > 0.03)
+  dianggap "terrain kering" lewat tebakan sky light (`UW_DRY_DEPTH`) lalu diganti warna window/TIR yang datar. Sekarang hanya ray yang tidak kena apa-apa
+  (langit / permukaan) yang jadi Snell window; terrain tetap permukaan bawah air biasa dengan fog.
+- Direct light menembus fog: bagian HDR (di atas 1.0, = matahari) sebuah warna sekarang diredam lebih cepat per blok (`WATER_DIRECT_EXTRA`, water_medium.glsl)
+  sebelum transmittance + in-scatter, supaya fog menutupi direct light di kejauhan. 0 = mati.

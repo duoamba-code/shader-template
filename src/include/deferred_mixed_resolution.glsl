@@ -253,6 +253,8 @@ uniform vec4 MoonDir;
 uniform vec4 SunColor;
 uniform vec4 DirectionalLightSourceWorldSpaceDirection;
 uniform vec4 SubPixelOffset;
+uniform vec4 CameraIsUnderwater;          // engine flag (listed in src/vanilla/DeferredMixedResolutionSurfaceRadiance.material.json)
+#define CAMERA_IS_UNDERWATER_UNIFORM
 
 SAMPLER2D(s_SceneDepth);
 SAMPLER2D(s_WaterDepth);
@@ -295,6 +297,10 @@ bool waterBodyAt(vec2 uv) {
 // 1 = bars top left: FogAndDistanceControl x, y, z, w on a log scale (1e-5 .. 1e3), green = below UW_DETECT_START_MAX;
 // the square right of them is green when isUnderwaterFog() is true. Take a screenshot above and under water.
 #define UW_DETECT_DEBUG 0
+// Camera INSIDE the water: 0 = never use WaterDepth (what is seen through the surface comes from the sky light waterline search + the nominal
+// window path, as before fix 25). 1 = use the real surface where WaterDepth has it. Off by default: if the buffer holds anything else from
+// inside, every pixel above the horizon is taken for terrain behind the surface and the under water look disappears.
+#define UW_USE_WATERDEPTH 0
 // Camera OUTSIDE the water: where there is water, and how thick, comes from the real surface (WaterDepth) only.
 // No water mask, no sky light, no sea level (those made fog areas with straight edges that followed the sun / player).
 #define REFRACT_AMOUNT 1.0         // 1 = physical bend (IOR 1.33), 0 = off; the picture is refracted for real, not offset
@@ -362,7 +368,7 @@ void main() {
     vec3 waterSurfPos = wdOk ? projToWorld(vec3(v_projPos, wdepth), u_invViewProj) : vec3(0.0);
     vec3 pixRay0 = worldPos / max(length(worldPos), EPS_4);
     if (wdOk) {
-        if (isUnderwaterFog()) wdOk = waterSurfPos.y > 0.0 && pixRay0.y > 0.03;
+        if (isUnderwaterFog()) wdOk = UW_USE_WATERDEPTH != 0 && waterSurfPos.y > 0.0 && pixRay0.y > 0.03;
         else wdOk = waterSurfPos.y < 0.0 && pixRay0.y < -0.005 && length(waterSurfPos) <= length(worldPos) + 0.01;
     }
 #if WATER_SEA_FALLBACK
@@ -773,6 +779,9 @@ void main() {
         }
         if (f.x > 0.35 && f.x < 0.40 && f.y > 0.03 && f.y < 0.205)
             fragData0.rgb = isUnderwaterFog() ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+        // second square: the engine flag alone (green = 1)
+        if (f.x > 0.42 && f.x < 0.47 && f.y > 0.03 && f.y < 0.205)
+            fragData0.rgb = CameraIsUnderwater.x > 0.5 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
     }
 #endif
 #if UW_SURF_DEBUG

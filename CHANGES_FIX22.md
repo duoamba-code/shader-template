@@ -75,3 +75,16 @@ Dibandingkan dengan fix20..26: sejak fix25 (dari dalam) dan fix27 (dari luar) ke
 - `wdOk` sekarang diperiksa secara geometri: dari luar permukaan harus di bawah kamera dan di depan scene, dari dalam harus di atas kamera dan ray ke atas.
 - `WATER_SEA_FALLBACK 1`: kalau `WaterDepth` tidak ada dari luar, permukaan = bidang laut di dalam mask badan air (cara fix 26).
 - Deteksi kamera (fix 29) tetap; `#if` dengan float diganti saklar `UW_DETECT_END_ENABLED` (log build). Belum dikompilasi.
+
+# Fix 32 — kamera di dalam air: efek hilang
+Akar masalah yang paling mungkin: seluruh efek bawah air (kabut, caustic, Snell window, sinar) bergantung pada satu tes, `FogAndDistanceControl.r < ambang`.
+Nilai itu bukan bendera "kamera di air", hanya awal fog; kalau pack / versi game / biome memberi nilai lain, semuanya mati sekaligus.
+- Deteksi utama sekarang bendera engine `CameraIsUnderwater` (yang dipakai pass air vanilla). Dideklarasikan di pass akhir (SurfaceRadiance) dan pass air;
+  uniform-nya ditambahkan ke `src/vanilla/DeferredMixedResolutionSurfaceRadiance.material.json` (tanpa itu pass akhir tidak mengenal uniform-nya).
+  Tes fog lama tetap sebagai sinyal kedua (atau saja: `UW_DETECT_FLAG_ONLY 1` = hanya bendera). Makro `CAMERA_IS_UNDERWATER_UNIFORM` menjaga pass lain
+  yang meng-include fog.glsl tetap jalan.
+- Dari dalam air tidak lagi memakai `WaterDepth` (`UW_USE_WATERDEPTH 0`, di kedua pass). Kalau buffer itu berisi hal lain dari dalam, semua piksel di atas
+  horizon dianggap "terrain di balik permukaan" -> tanpa fog / caustic / sinar. Kembali ke cara sebelum fix 25: garis air dicari dari sky light + jalur
+  window nominal.
+- `UW_DETECT_DEBUG 1`: kotak kedua = bendera engine saja (hijau = 1). Kotak pertama = hasil gabungan. Bandingkan di atas dan di bawah air.
+- Belum dikompilasi.

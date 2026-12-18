@@ -50,6 +50,8 @@ uniform vec4 FogAndDistanceControl;
 uniform vec4 RenderChunkFogAlpha;
 uniform vec4 SunDir;
 uniform vec4 SunColor;
+uniform vec4 CameraIsUnderwater;
+#define CAMERA_IS_UNDERWATER_UNIFORM
 
 SAMPLER2D(s_SceneDepth);
 SAMPLER2D(s_WaterDepth);
@@ -146,7 +148,8 @@ void main() {
     // the surface itself, wherever it is (sea, cave pool, mountain lake, waterfall).
     float depth = sampleDepth(s_SceneDepth, v_texcoord0);
     float wdepth = sampleDepth(s_WaterDepth, v_texcoord0);
-    bool wdOk = WATER_DEPTH_ENABLED != 0 && waterDepthValid(wdepth, depth);
+    // camera inside the water: same rule as the final pass (UW_USE_WATERDEPTH 0 there), so both passes see the same surface
+    bool wdOk = WATER_DEPTH_ENABLED != 0 && waterDepthValid(wdepth, depth) && !isUnderwaterFog();
     vec3 worldPos = projToWorld(vec3(v_projPos, wdOk ? wdepth : depth), u_invViewProj);
     bool seaFallback = false;
     if (!wdOk) {

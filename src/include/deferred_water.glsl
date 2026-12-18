@@ -93,6 +93,7 @@ uniform vec4 MoonDir;
 #define WATER_PREMULTIPLY 1
 #define WATER_DEBUG 0                 // 2 = fract(time * 0.5) as grey (flashes if the clock works) | 5 = reflected sky + clouds
                                       // 6 = blend test: red with alpha 0. Water turns red = WATER_PREMULTIPLY 1, no change = 0
+#define UW_TERRAIN_MIRROR 0.85        // mirror share over terrain seen through the surface from below (0 = never mirror terrain)
 #define UW_RIPPLE 2.5                 // ripple contrast of the mirror seen from below (0 = off)
 #define CLOUD_HDR_MAX 24.0            // cap on the sky + cloud colour used by the water reflection / Snell window
 // absorption / scattering / in-scatter light: lib/water_medium.glsl (shared with the under-water fog, so both sides match)
@@ -262,6 +263,12 @@ void main() {
         // final pass), so only the mirror part is blended on top: alpha = Fresnel (1 outside the critical angle).
         outColor = reflection;
         alpha = fresnelUw;
+        // The surface has no depth of its own: where terrain (a wall, the bed) is behind it, SceneDepth is that terrain and the
+        // reflected ray starts at the terrain, not at the surface. Total reflection (alpha = 1) would then paint the flat water
+        // colour over the terrain wherever the trace misses, with a hard edge where the surface meets it (it follows the
+        // camera depth). There the mirror is only blended in as far as the trace found something; otherwise the scene
+        // (terrain + fog from the final pass) stays visible.
+        if (depth < 1.0) alpha *= UW_TERRAIN_MIRROR * confidence;
     }
 
     // The glint is added on top of the alpha blended water: raise the alpha where it is bright and

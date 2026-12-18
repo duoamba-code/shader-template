@@ -55,3 +55,9 @@ Tidak ada lagi tinggi permukaan, cap y, atau tebakan dunia di kode bawah air:
   (langit / permukaan) yang jadi Snell window; terrain tetap permukaan bawah air biasa dengan fog.
 - Direct light menembus fog: bagian HDR (di atas 1.0, = matahari) sebuah warna sekarang diredam lebih cepat per blok (`WATER_DIRECT_EXTRA`, water_medium.glsl)
   sebelum transmittance + in-scatter, supaya fog menutupi direct light di kejauhan. 0 = mati.
+
+# Fix 20
+- Pembatas fog saat kamera di bawah air: water pass memantulkan permukaan dengan alpha = Fresnel (1 di luar sudut kritis). Permukaan tidak punya depth sendiri,
+  jadi di piksel yang di belakangnya ada terrain (dinding), SSR mulai dari terrain, bukan dari permukaan, dan sering miss -> seluruh piksel diganti warna fog datar.
+  Tepi area itu = garis air di dinding, yang bergeser mengikuti kedalaman kamera. Sekarang alpha dikalikan `confidence` SSR (x `UW_TERRAIN_MIRROR`)
+  bila ada terrain di belakang permukaan, jadi bila trace gagal, dinding + fog dari final pass tetap terlihat.

@@ -7,7 +7,7 @@
 #ifndef POM_ENABLED
 #define POM_ENABLED 1
 #endif
-#if POM_ENABLED && GEOMETRY_PREPASS_PASS && !defined(MATERIAL_RENDERCHUNK_PREPASS_BILLBOARD)
+#if POM_ENABLED && GEOMETRY_PREPASS_PASS && !GEOMETRY_PREPASS_ALPHA_TEST_PASS && !defined(MATERIAL_RENDERCHUNK_PREPASS_BILLBOARD)
 #define POM_ACTIVE 1
 #else
 #define POM_ACTIVE 0
@@ -92,7 +92,11 @@ void main() {
         vec3 axis = vec3(step(max(an.y, an.z), an.x), step(max(an.x, an.z), an.y),
             step(max(an.x, an.y), an.z));
         vec3 fr = abs(a_position - floor(a_position + 0.5)) * (vec3(1.0) - axis);
-        v_partialFace = max(fr.x, max(fr.y, fr.z)) > 0.01 ? 1.0 : 0.0;
+        // plants / crops are NOT block faces: crossed quads are tilted, crop quads are axis aligned but sit off the grid (0.25 / 0.75)
+        float offPlane = dot(abs(a_position - floor(a_position + 0.5)), axis);
+        bool tilted = max(an.x, max(an.y, an.z)) < 0.99;
+        bool offGridWall = an.y < 0.5 && offPlane > 0.01;
+        v_partialFace = (max(fr.x, max(fr.y, fr.z)) > 0.01 || tilted || offGridWall) ? 1.0 : 0.0;
     }
 #endif
     v_color0 = color;
@@ -191,6 +195,13 @@ void main() {
         pomCavity,
         pomSrc
     );
+    // Cutout geometry (plants, crops, leaves, panes) has no tile frame: a shifted uv lands in the transparent part of the tile and the
+    // whole plant is cut away. The unshifted texel decides (the sample is outside any branch, the derivatives stay uniform).
+    if (texture(s_MatTexture, v_texcoord0).a < 0.999) {
+        uv = v_texcoord0;
+        pomCavity = 1.0;
+        pomShadow = 1.0;
+    }
 #endif
 
     texturePBRMaterialsGrad(
@@ -205,7 +216,11 @@ void main() {
         mers
     );
 
+#if POM_ACTIVE
     vec4 albedo = textureGrad(s_MatTexture, uv, gradX, gradY);
+#else
+    vec4 albedo = texture(s_MatTexture, v_texcoord0);   // exactly what Mirai does where POM is off (no explicit gradients)
+#endif
     albedo.rgb *= mix(1.0, pomCavity, POM_ALBEDO_DARKEN);
 #if POM_DEBUG_TILE && POM_ACTIVE
     albedo.rgb = vec3(fract(v_blockPos));   // gradient must restart at every block edge
@@ -227,8 +242,17 @@ void main() {
     albedo.rgb = vec3(pomCavity);           // rebuilt height: raised = bright, deep = dark
 #endif
 
+// DIAGNOSTIC (set back to 0 after the test):
+//   1 = alpha tested pixels that would be cut away are painted MAGENTA instead. Look at the plant that is missing:
+//       magenta rectangle there  -> the quad is drawn but its alpha is < 0.5 (alpha / texture sampling problem)
+//       no magenta, nothing at all -> the quad never reaches this pass
+#define PLANT_DEBUG 0
 #if GEOMETRY_PREPASS_ALPHA_TEST_PASS
+#if PLANT_DEBUG == 1
+    if (albedo.a < 0.5) albedo = vec4(1.0, 0.0, 1.0, 1.0);
+#else
     if (albedo.a < 0.5) discard;
+#endif
 #endif
 
 #if SEASONS__ON

@@ -213,7 +213,8 @@ void main() {
 #if POM_DEBUG_SOURCE && POM_ACTIVE
     {
         vec3 dc = vec3(0.0);
-        if (pomSrc > 5.5) dc = vec3(0.4);
+        if (pomSrc > 6.5) dc = vec3(0.0, 1.0, 1.0);
+        else if (pomSrc > 5.5) dc = vec3(0.4);
         else if (pomSrc > 4.5) dc = vec3(1.0, 0.0, 0.0);
         else if (pomSrc > 3.5) dc = vec3(1.0, 0.0, 1.0);
         else if (pomSrc > 2.5) dc = vec3(1.0, 1.0, 0.0);

@@ -80,8 +80,23 @@
 #define POM_SMOOTH 1                 // 1 = hand made bilinear on the height / brightness / normal lookups of POM
 #define POM_SMOOTH_MAX_PX 96.0       // tiles up to this size (texels) use it; bigger tiles keep the old mip blurred lookup
 #define POM_SMOOTH_NORMAL 1          // also for the RGB-normal height (2 gathers per tap instead of 1 fetch: heavier)
+// ---- Auto relief for low-res tiles: look at what the tile really holds ----------------------------------------
+// 16x packs differ a lot in how much relief their height / encoded-normal / normal data holds (a weak map gave a flat,
+// invisible POM; a map with nothing in it gave none at all). Once per pixel the shader reads GRID x GRID texels of the
+// tile and measures the relief of the ACTIVE source: weak -> its contrast is raised (never lowered), empty -> the
+// brightness of the colour texture is used instead. Packs that already have strong relief are not touched.
+#define POM_AUTO 1
+#define POM_AUTO_MAX_PX 64.0          // tiles up to this size (texels) are probed; bigger tiles keep the plain path
+#define POM_AUTO_GRID 4               // GRID x GRID texel fetches per pixel
+#define POM_AUTO_MAX_GAIN 8.0         // largest contrast boost
+#define POM_AUTO_HEIGHT_TARGET 0.5    // heightmap range (max - min) that is left alone; less is stretched to it
+#define POM_AUTO_ENC_TARGET 0.30      // rms edge step of colour-encoded normals that is left alone
+#define POM_AUTO_NORMAL_TARGET 0.45   // rms slope of an RGB normal map that is left alone
+#define POM_AUTO_EMPTY_HEIGHT 0.04    // below this the source holds no relief: use the colour brightness
+#define POM_AUTO_EMPTY_ENC 0.015
+#define POM_AUTO_EMPTY_NORMAL 0.03
 #define POM_DEBUG_SOURCE 0      // 1 = colour per block: green heightmap / grey normal, blue RGB normal, yellow edge normal,
-                                //     magenta colour brightness, red tile frame rejected, grey skipped (distance, angle, stairs...)
+                                //     magenta colour brightness, cyan = data was empty -> brightness (POM_AUTO), red tile frame rejected, grey skipped (distance, angle, stairs...)
 #define POM_DEBUG_TILE 0        // 1 = show fract(block position) as colour, to check the tile frame
 
 const int kInvalidPBRTexture       = 0xFFFF;
@@ -377,6 +392,8 @@ struct PomTile {
     ivec2 encMin;      // tile corner in texels of the normal texture
     ivec2 encSize;     // tile size in texels of the normal texture
     float lumMean;     // mean brightness of the tile (the "surface level" of the albedo height)
+    float autoGain;    // POM_AUTO: contrast boost of the active source (1 = none)
+    float hTop;        // POM_AUTO: heightmap level that counts as the top when the range is stretched
 };
 
 vec2 pomTileUv(PomTile t, vec2 local) {
@@ -482,10 +499,44 @@ float pomHeightFromEnc(sampler2D tex, PomTile t, vec2 local) {
     return r;
 }
 
+// POM_AUTO: how much relief does the data of this tile hold? kind 0 = heightmap (range max - min, hTop = max),
+// 1 = colour-encoded edge normals (rms of the steps), 2 = RGB normal map (rms slope). GRID x GRID point fetches, wrapped in the tile.
+float pomProbe(sampler2D tex, PomTile t, int kind, out float hTop) {
+    float mx = 0.0;
+    float mn = 1.0;
+    float acc = 0.0;
+    for (int j = 0; j < POM_AUTO_GRID; j++) {
+        for (int i = 0; i < POM_AUTO_GRID; i++) {
+            vec2 g = (vec2(float(i), float(j)) + 0.5) / float(POM_AUTO_GRID);
+            vec4 c = pomFetchEnc(tex, t, ivec2(g * vec2(t.encSize)));
+            if (kind == 0) {
+#if POM_HEIGHT_INVERT
+                float hh = 1.0 - c.r;
+#else
+                float hh = c.r;
+#endif
+                mx = max(mx, hh);
+                mn = min(mn, hh);
+            } else if (kind == 1) {
+                vec4 e = abs(c * 2.0 - 1.0);
+                float dv = max(max(e.r, e.g), max(e.b, e.a));
+                acc += dv * dv;
+            } else {
+                vec2 nxy = c.rg * 2.0 - 1.0;
+                float nz = max(c.b * 2.0 - 1.0, 0.3);
+                acc += dot(nxy, nxy) / (nz * nz);
+            }
+        }
+    }
+    hTop = mx;
+    if (kind == 0) return max(mx - mn, 0.0);
+    return sqrt(acc / float(POM_AUTO_GRID * POM_AUTO_GRID));
+}
+
 // Depth 0 (top) .. 1 (deepest) at a tile local position.
 float pomDepthAt(sampler2D tex, PomTile t, vec2 local) {
     if (t.fromEnc) {
-        return 1.0 / (1.0 + exp(clamp(pomHeightFromEnc(tex, t, local) * POM_ENC_GAIN, -12.0, 12.0)));
+        return 1.0 / (1.0 + exp(clamp(pomHeightFromEnc(tex, t, local) * POM_ENC_GAIN * t.autoGain, -12.0, 12.0)));
     }
     if (t.fromAlbedo) {
         vec2 au = pomTileUvN(t, local);
@@ -510,10 +561,11 @@ float pomDepthAt(sampler2D tex, PomTile t, vec2 local) {
 #if POM_HEIGHT_INVERT
         h = 1.0 - h;
 #endif
+        if (t.autoGain > 1.001) return clamp((t.hTop - h) * t.autoGain, 0.0, 1.0);   // weak heightmap: stretched
         return 1.0 - h;
     }
     // logistic curve: the mean level sits at 0.5, domes rise towards 0 without a flat cut-off
-    return 1.0 / (1.0 + exp(clamp(pomHeightFromNormals(tex, t, local) * POM_NORMAL_GAIN * (POM_NORMAL_RADIUS / t.nRadius), -12.0, 12.0)));
+    return 1.0 / (1.0 + exp(clamp(pomHeightFromNormals(tex, t, local) * POM_NORMAL_GAIN * (POM_NORMAL_RADIUS / t.nRadius) * t.autoGain, -12.0, 12.0)));
 }
 
 // geoNormal : geometric normal of the face (chunk space, orientation does not matter)
@@ -643,6 +695,8 @@ vec2 pomParallax(
     tile.fromNormal = fromNormal;
     tile.fromAlbedo = fromAlbedo;
     tile.fromEnc = false;
+    tile.autoGain = 1.0;
+    tile.hTop = 1.0;
     tile.texSize = atlasSize;
     {
         vec2 e0 = tile.nOrigin * atlasSize;
@@ -668,6 +722,30 @@ vec2 pomParallax(
     }
     fromEnc = tile.fromEnc;
     dbgSource = fromEnc ? 3.0 : (fromNormal ? 2.0 : (fromAlbedo ? 4.0 : 1.0));
+#if POM_AUTO
+    if (!fromAlbedo && tile.tilePx.x <= POM_AUTO_MAX_PX) {
+        int kind = fromEnc ? 1 : (fromNormal ? 2 : 0);
+        float hTop;
+        float amp = pomProbe(matTexture, tile, kind, hTop);
+        float emptyBelow = kind == 0 ? POM_AUTO_EMPTY_HEIGHT : (kind == 1 ? POM_AUTO_EMPTY_ENC : POM_AUTO_EMPTY_NORMAL);
+        float target = kind == 0 ? POM_AUTO_HEIGHT_TARGET : (kind == 1 ? POM_AUTO_ENC_TARGET : POM_AUTO_NORMAL_TARGET);
+        if (amp < emptyBelow) {
+#if POM_ALBEDO_FALLBACK
+            // nothing in the data of this tile: the brightness of the colour texture is the only relief there is
+            fromAlbedo = true;
+            fromEnc = false;
+            fromNormal = false;
+            tile.fromAlbedo = true;
+            tile.fromEnc = false;
+            tile.fromNormal = false;
+            dbgSource = 7.0;
+#endif
+        } else if (amp < target) {
+            tile.autoGain = clamp(target / amp, 1.0, POM_AUTO_MAX_GAIN);
+            tile.hTop = hTop;
+        }
+    }
+#endif
     tile.lumMean = tile.fromAlbedo
         ? dot(textureLod(matTexture, tile.origin + J * vec2(0.5), log2(max(tile.tilePx.x, 1.0))).rgb,
             vec3(0.2126, 0.7152, 0.0722))

@@ -52,3 +52,15 @@ geseran tekstur (mirip POM) dengan lapisan kaku di atasnya.
   menjadi lembaran kaca pucat bertepi lurus di atas scene.
 - Debug: `REFRACT_DEBUG 1` merah = dibiaskan, biru = march tidak menemukan apa-apa (pandangan lurus).
 - Belum dikompilasi.
+
+# Fix 28 — POM di tekstur 16x
+Gejala: pack PBR 16x tidak menampilkan POM sama sekali, 128x normal. Penyebabnya tidak bisa dipastikan dari sini (isi texture set tidak ada), jadi
+POM sekarang memeriksa isi datanya sendiri (`POM_AUTO`, lib/materials.glsl) dan tidak lagi bergantung pada format pack:
+- Sekali per piksel, `pomProbe` membaca GRID x GRID (4 x 4) texel tile (hanya tile <= 64 px) dan mengukur relief sumber yang dipakai:
+  heightmap (range max - min), normal ter-encode (rms langkah tepi), atau normal RGB (rms kemiringan).
+- Relief lemah -> kontrasnya dinaikkan (tidak pernah diturunkan; maks `POM_AUTO_MAX_GAIN` 8): heightmap diregangkan dari level atas yang terukur,
+  normal ter-encode / normal RGB lewat gain. Pack yang sudah kuat tidak berubah (batas `POM_AUTO_*_TARGET`).
+- Data kosong (di bawah `POM_AUTO_EMPTY_*`) -> relief dari kecerahan tekstur warna (jalur albedo), jadi tidak ada lagi blok tanpa parallax.
+- `POM_DEBUG_SOURCE 1`: cyan = data kosong lalu dialihkan ke kecerahan warna. Warna lain: hijau heightmap, biru normal RGB, kuning normal ter-encode,
+  magenta kecerahan warna, merah frame tile ditolak, abu-abu dilewati (jarak / sudut / tangga).
+- `POM_AUTO 0` mematikan semuanya. Belum dikompilasi.

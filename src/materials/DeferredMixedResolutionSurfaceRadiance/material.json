@@ -12,6 +12,7 @@
         "ScatteringBuffer",
         "SceneDepth",
         "ShadowCascades",
-        "SpecularLighting"
+        "SpecularLighting",
+        "WaterDepth"
     ]
 }

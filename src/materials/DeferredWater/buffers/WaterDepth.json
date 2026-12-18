@@ -1,7 +1,7 @@
 {
     "name": "WaterDepth",
-    "register_slot": 9,
-    "binding_slot": 9,
+    "register_slot": 8,
+    "binding_slot": 8,
     "type": "texture2D",
     "precision": "lowp",
     "access": "readonly",

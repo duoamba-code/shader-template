@@ -1,10 +1,10 @@
 # Fix 22 — permukaan air punya depth sendiri
 
-Belum dikompilasi. Build dulu; kalau ada error / layar magenta, kirim lognya.
+Build pertama gagal: `s_WaterDepth_REG` tidak dikenal, karena buffer hanya ditambahkan di `src/vanilla` (bukan sumber materialnya). Sudah dipindah. Belum dikompilasi ulang.
 
 - Engine punya buffer `WaterDepth` (kedalaman PERMUKAAN air, dipakai pass `WaterExtinction`). Dulu ia pernah ditambahkan ke material
   di slot 8 dan 9, yang sudah dipakai `ScatteringBuffer` / `ShadowCascades` (itu sebabnya magenta, lalu dibuang). Sekarang dipasang di slot kosong:
-  `DeferredWater` slot 17, `SurfaceRadiance` slot 16 (`src/vanilla/*.material.json`).
+  `DeferredWater` slot 8, `SurfaceRadiance` slot 10 (`src/materials/<Nama>/material.json` + `buffers/WaterDepth.json`; `src/vanilla` tidak dipakai untuk ini).
 - `deferred_water.glsl`: posisi piksel air = titik permukaan dari `WaterDepth`, bukan lagi perpotongan dengan bidang laut `WATER_SURFACE_Y`.
   Laut, kolam gua, danau gunung, dan air terjun diukur di tempatnya masing-masing. Dari bawah air, trace cermin mulai dari permukaan asli,
   jadi pembatas `alpha *= UW_TERRAIN_MIRROR * confidence` hanya dipakai di fallback.

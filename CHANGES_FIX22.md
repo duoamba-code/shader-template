@@ -25,3 +25,10 @@ Build pertama gagal: `s_WaterDepth_REG` tidak dikenal, karena buffer hanya ditam
   ray dibelokkan di permukaan asli (titik + normal gelombang), hit dicari lewat march layar, jadi GEOMETRINYA ikut bergeser. `UW_REFRACT_ABOVE 0` mematikan.
 - Penentuan "kering" di march memakai tinggi permukaan asli (`surfYAbs`), bukan tebakan sky light, bila `WaterDepth` valid.
 - Bagian bangunan di bawah garis air tetap terlihat di dalam air (berkabut): itu benar secara fisik, ada patahan di garis air.
+
+## Waterline per dinding (screenshot: hanya puncak bangunan jernih, bagian di atas blok batas air masih berkabut)
+Dugaan: `WaterDepth` tidak berisi permukaan yang dilihat dari BAWAH, jadi `wdOk` salah di sana dan jalur terefraksi tidak jalan.
+- `UW_WATERLINE_SEARCH 1`: piksel terrain yang kering (sky light penuh, `UW_DRY_STRICT`) dilihat dari bawah air ditelusuri ke bawah di dinding yang sama
+  (6 langkah world-space + 3 bisection) sampai piksel pertama yang basah. Itu waterline dinding / pantai itu, di tinggi berapa pun. Bidang permukaan = tinggi itu;
+  titik silang ray, jalur fog air, dan awal ray refraksi dihitung dari sana. Kalau `WaterDepth` valid, ia yang dipakai.
+- Tidak ada estimasi global (yang dulu berkedip): hasilnya per piksel dan berhenti di batas blok yang sama dengan batas sky light.

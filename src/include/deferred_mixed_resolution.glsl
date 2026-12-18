@@ -365,6 +365,8 @@ out vec4 fragData0;
                            // Wide on purpose: shaded dry faces have a lower sky light, and for terrain within 3 blocks of the surface
                            // the water / air split barely changes the picture
 #define UW_THROUGH_MARGIN 0.3      // blocks: terrain this much behind the real surface counts as above the water
+#define UW_WATERLINE_SEARCH 1      // 1 = find the waterline of a wall / shore by itself (sky light edge) when WaterDepth is not there from below
+#define UW_DRY_STRICT 0.5          // blocks of water (sky light) below which a face counts as above the water: only full sky light
 #define UW_REFRACT_ABOVE 1         // 1 = terrain above the water, seen from below, is refracted through the surface like the sky
 #define UW_SURF_DEBUG 0            // 1 = tint: green = terrain seen through the surface, red = window with a real surface, blue = window on the nominal path
 #define UW_SURFACE_NORMAL 1        // 1 = refract the window with the normal stored at the pixel (the one the water pass uses)
@@ -463,9 +465,59 @@ void main() {
     // colour, a border that followed the player's height.
     bool terrainAbove = false;
     // Camera under water with a REAL surface (WaterDepth) in front of the pixel: the water leg is the true distance to it.
-    float surfDist = wdOk ? length(waterSurfPos) : 0.0;
+    bool haveSurf = wdOk;
+    vec3 surfPos = waterSurfPos;
+    float surfYEff = surfYAbs;
+    float camAbsY = WAVE_WORLD_SIGN * WorldOrigin.y;
+#if UW_WATERLINE_SEARCH
+    // WaterDepth is probably not drawn for the surface seen from BELOW. A face that is above the water has its sky light untouched,
+    // a face under the water has not: walk down the wall (world space, projected to the screen) to the first face that is wet. That is
+    // the waterline of THIS wall / shore, at whatever height the water stands there. The surface crosses the view ray at that height.
+    if (isUnderwaterFog() && !wdOk && depth < 1.0 && viewDir.y > 0.03 && waterDepthAt(uv) < UW_DRY_STRICT) {
+        float prevD = 0.0;
+        float hitD = -1.0;
+        float dd = 0.5;
+        for (int i = 0; i < 6; i++) {
+            vec3 tgt = worldPos + vec3(0.0, -dd, 0.0);
+            vec2 duv;
+            if (!ssrProject(tgt, duv)) break;
+            float sd = sampleDepth(s_SceneDepth, duv);
+            if (sd >= 1.0) break;
+            vec3 q = projToWorld(vec3(ssrUvToNdc(duv), sd), u_invViewProj);
+            if (length(q - tgt) < 0.6 + dd * 0.35) {             // still the same wall / ground
+                if (waterDepthAt(duv) >= UW_DRY_STRICT) { hitD = dd; break; }
+                prevD = dd;
+            }
+            dd *= 2.0;
+        }
+        if (hitD > 0.0) {
+            float lo = prevD;
+            float hi = hitD;
+            for (int j = 0; j < 3; j++) {
+                float mid = 0.5 * (lo + hi);
+                vec3 tgt = worldPos + vec3(0.0, -mid, 0.0);
+                vec2 muv;
+                bool wet = false;
+                if (ssrProject(tgt, muv)) {
+                    float sd = sampleDepth(s_SceneDepth, muv);
+                    vec3 q = projToWorld(vec3(ssrUvToNdc(muv), sd), u_invViewProj);
+                    wet = sd < 1.0 && length(q - tgt) < 0.6 + mid * 0.35 && waterDepthAt(muv) >= UW_DRY_STRICT;
+                }
+                if (wet) hi = mid; else lo = mid;
+            }
+            float yW = worldPos.y - hi;                         // waterline, camera relative
+            float tS = yW / viewDir.y;
+            if (tS > 0.3 && tS < dist - UW_THROUGH_MARGIN) {
+                surfPos = viewDir * tS;
+                surfYEff = yW + camAbsY;
+                haveSurf = true;
+            }
+        }
+    }
+#endif
+    float surfDist = haveSurf ? length(surfPos) : 0.0;
     // terrain BEHIND the surface (an island, a building above the water): seen through the surface, not part of the water body
-    bool uwThroughSurface = isUnderwaterFog() && wdOk && depth < 1.0 && dist - surfDist > UW_THROUGH_MARGIN;
+    bool uwThroughSurface = isUnderwaterFog() && haveSurf && depth < 1.0 && dist - surfDist > UW_THROUGH_MARGIN;
     // Open sky AND the terrain above the water are both seen through the surface: both go through the refracted ray below,
     // so the geometry above the waterline is bent too (it used to stay where it is, only the sky was refracted).
     bool window = isUnderwaterFog() && viewDir.y > 0.03 && (depth >= 1.0 || (uwThroughSurface && UW_REFRACT_ABOVE != 0));
@@ -473,7 +525,7 @@ void main() {
     // nominal path put the "surface" behind nearby terrain, the refracted ray never found it and a hard border that
     // followed the player cut the picture.
     if (depth < 1.0) tSurf = min(tSurf, dist * 0.95);
-    if (isUnderwaterFog() && wdOk) tSurf = max(surfDist, 0.5);
+    if (isUnderwaterFog() && haveSurf) tSurf = max(surfDist, 0.5);
 
     bool windowTIR = false;     // total internal reflection: only the mirror (water pass) is seen here
     vec3 outColor;
@@ -482,8 +534,8 @@ void main() {
         // Wave lookup position: where the ray crosses a WORLD-FIXED plane (absolute y). tSurf is a nominal length measured from
         // the camera, so the xz it gave moved when the player moved up / down (the pattern followed the player's height).
         float camY = WAVE_WORLD_SIGN * WorldOrigin.y;
-        float tWave = max((wdOk ? surfYAbs : UW_WAVE_PLANE_Y) - camY, 1.0) / max(viewDir.y, 0.03);
-        vec3 surfW = wdOk ? waterSurfPos : viewDir * tWave;
+        float tWave = max((haveSurf ? surfYEff : UW_WAVE_PLANE_Y) - camY, 1.0) / max(viewDir.y, 0.03);
+        vec3 surfW = haveSurf ? surfPos : viewDir * tWave;
         vec3 wn = waveNormal(surfW.xz + WAVE_WORLD_SIGN * WorldOrigin.xz, ViewPositionAndTime.w);
         wn = normalize(mix(wn, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, tSurf)));
 #if UW_SURFACE_NORMAL
@@ -515,7 +567,7 @@ void main() {
                     vec3 sp = projToWorld(vec3(ssrUvToNdc(suv), sd), u_invViewProj);
                     float behind = length(P) - length(sp);
                     // dry = above the real surface (WaterDepth), else guessed from the sky light
-                    bool dry = wdOk ? (sp.y + camY > surfYAbs - 0.05) : (waterDepthAt(suv) < UW_DRY_DEPTH);
+                    bool dry = haveSurf ? (sp.y + camY > surfYEff - 0.05) : (waterDepthAt(suv) < UW_DRY_DEPTH);
                     if (sd < 1.0 && dry && behind > 0.0 && behind < 2.0 + L * 0.6) {
                         outColor = san(textureLod(s_DiffuseLighting, suv, 0.0).rgb);
                         hit = true;

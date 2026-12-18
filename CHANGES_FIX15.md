@@ -43,3 +43,8 @@ Tidak ada lagi tinggi permukaan, cap y, atau tebakan dunia di kode bawah air:
 - Terrain di atas air dikenali dengan sky light < UW_DRY_DEPTH (3 blok): sebelumnya 0.5, sisi terrain yang agak teduh dianggap terendam -> blok gelap/datar ("lubang").
 - Jalur air window dibatasi di depan terrain yang kena ray (tSurf = min(nominal, 0.95*jarak)): menghilangkan batas lurus yang ikut pemain.
 - Terrain kering yang tidak ketemu oleh march memakai warnanya sendiri, bukan langit.
+
+# Fix 18
+- Fog air dari luar (kamera di atas air): panjang jalur fog dulu dibatasi `kedalaman sky light / kemiringan pandang`. Sky light cuma 15 level,
+  jadi di laut dalam kedalaman mentok -> ada batas fog lurus yang ikut tinggi pemain, dan hanya beberapa area kecil yang berkabut penuh.
+  Sekarang kedalaman 8..13 blok (`WATER_FOG_FREE_START/END`) berpindah mulus ke jalur penuh (seluruh jarak pandang di dalam badan air, sesuai mask).

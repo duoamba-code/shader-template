@@ -285,6 +285,8 @@ uniform vec4 FogSkyBlend;
 #define WATER_MIN_DEPTH 1.0        // blok: kedalaman minimum di dalam badan air (air dangkal sky light-nya hampir tidak turun)
 #define WATER_FOG_MIN_DEPTH 2.5    // blok: kedalaman minimum KHUSUS fog air (air dangkal tetap berkabut, tidak hanya di bagian dalam)
 #define WATER_FOG_SMOOTH_PX 4.0    // piksel: jarak tap untuk meratakan kedalaman (sky light hanya 15 level -> tanpa ini fog berbercak / berundak)
+#define WATER_FOG_FREE_START 8.0   // blok: dari kedalaman (sky light) ini fog air mulai dibebaskan dari batas sky light
+#define WATER_FOG_FREE_END 13.0    // blok: di kedalaman ini jalur fog = seluruh jarak pandang di dalam badan air
 #define WATER_FOG_DENSITY 1.0      // pengali panjang jalur fog air (>1 = lebih pekat)
 
 bool waterBodyAt(vec2 uv) {
@@ -409,6 +411,11 @@ void main() {
         // fog: pakai kedalaman halus + lantai sendiri (bukan bedDepth mentah yang berundak dan dangkal)
         float fogDepth = max(bedDepth, waterFogDepthAt(uv));
         waterPath = min(fogDepth * WATER_FOG_DENSITY / max(bedDown, 0.08), bedDist);
+        // Sky light only has 15 levels: below ~WATER_SKY_BLOCKS blocks the depth stops growing, so the fog path stopped
+        // growing too and a hard fog edge appeared that followed the camera height. Once the depth saturates, the whole
+        // ray inside the water body counts (the mask already limits this to water pixels), blended in smoothly.
+        float deepK = smoothstep(WATER_FOG_FREE_START, WATER_FOG_FREE_END, fogDepth);
+        waterPath = mix(waterPath, bedDist * WATER_FOG_DENSITY, deepK);
     }
     float dist = length(worldPos);
     vec3 viewDir = worldPos / max(dist, EPS_4);

@@ -348,6 +348,10 @@ out vec4 fragData0;
 #define UW_REFRACT_ABOVE 1         // 1 = terrain above the water, seen from below, is refracted through the surface like the sky
 #define UW_SURF_DEBUG 0            // 1 = tint: green = terrain seen through the surface, red = window with a real surface, blue = window on the nominal path
 #define UW_SURFACE_NORMAL 1        // 1 = refract the window with the normal stored at the pixel (the one the water pass uses)
+#define SNELL_BEND_TERRAIN 1.0     // 0..1: how much of the physical bend (IOR 1.33) is applied to land / buildings / blocks seen through the surface from below. 0 = no shift (stays in place), 1 = full physical
+#define SNELL_BEND_SKY 1.0         // 0..1: same for open sky + clouds (the Snell window itself)
+#define SNELL_SURFACE_DROP 1.0     // blocks: the surface used for the window / terrain-through-surface is moved this far DOWN (bigger = lower).
+                           // Use it when the Snell effect starts at the top of buildings instead of at the water line (e.g. a block on the surface)
 #define SNELL_EDGE_START 0.78      // sin^2 of the refracted angle where the window starts to fade (1 = critical angle, hard edge)
 
 // Final scene colour: lit surfaces with aerial fog, atmosphere sky + Mie sun/moon, volumetric light shafts.
@@ -537,7 +541,7 @@ void main() {
                 }
                 if (wet) hi = mid; else lo = mid;
             }
-            float yW = worldPos.y - hi;                         // waterline, camera relative
+            float yW = worldPos.y - hi - SNELL_SURFACE_DROP;   // waterline, camera relative (moved down by SNELL_SURFACE_DROP)
             float tS = yW / viewDir.y;
             if (tS > 0.3 && tS < dist - UW_THROUGH_MARGIN) {
                 surfPos = viewDir * tS;
@@ -570,7 +574,7 @@ void main() {
         // Wave lookup position: where the ray crosses a WORLD-FIXED plane (absolute y). tSurf is a nominal length measured from
         // the camera, so the xz it gave moved when the player moved up / down (the pattern followed the player's height).
         float camY = WAVE_WORLD_SIGN * WorldOrigin.y;
-        float tWave = max((haveSurf ? surfYEff : UW_WAVE_PLANE_Y) - camY, 1.0) / max(viewDir.y, 0.03);
+        float tWave = max((haveSurf ? surfYEff : UW_WAVE_PLANE_Y - SNELL_SURFACE_DROP) - camY, 1.0) / max(viewDir.y, 0.03);
         vec3 surfW = haveSurf ? surfPos : viewDir * tWave;
         vec3 wn = waveNormal(surfW.xz + WAVE_WORLD_SIGN * WorldOrigin.xz, ViewPositionAndTime.w);
         wn = normalize(mix(wn, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, tSurf)));
@@ -592,6 +596,8 @@ void main() {
         float windowW = 1.0 - smoothstep(SNELL_EDGE_START, 1.0, sin2t);
         if (dot(tdir, tdir) > 0.5) {
             tdir = normalize(tdir);
+            // weaker bend: blend the refracted ray back towards the straight view ray (terrain keeps its place much better)
+            tdir = normalize(mix(viewDir, tdir, uwThroughSurface ? SNELL_BEND_TERRAIN : SNELL_BEND_SKY));
             // screen space march of the refracted ray through the scene above the water
             bool hit = false;
             float L = 0.75;

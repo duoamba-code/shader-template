@@ -85,6 +85,7 @@
 // invisible POM; a map with nothing in it gave none at all). Once per pixel the shader reads GRID x GRID texels of the
 // tile and measures the relief of the ACTIVE source: weak -> its contrast is raised (never lowered), empty -> the
 // brightness of the colour texture is used instead. Packs that already have strong relief are not touched.
+#define POM_FRAME_TOLERANCE 0.30      // max difference (fraction) between the tile width and height in texels before the frame is rejected
 #define POM_AUTO 1
 #define POM_AUTO_MAX_PX 64.0          // tiles up to this size (texels) are probed; bigger tiles keep the plain path
 #define POM_AUTO_GRID 4               // GRID x GRID texel fetches per pixel
@@ -421,7 +422,7 @@ float pomHeightFromNormals(sampler2D tex, PomTile t, vec2 local) {
     for (int k = 0; k < POM_NORMAL_DIRS; k++) {
         float a = (float(k) + 0.5) * kStepAngle;
         vec2 dirUv = vec2(cos(a), sin(a));           // texture space: u right, v down
-        vec2 dirLocal = t.Rinv * dirUv;              // the same direction in tile-local axes
+        vec2 dirLocal = normalize(t.Rinv * dirUv);   // the same direction in tile-local axes
         for (int i = 0; i < POM_NORMAL_SAMPLES; i++) {
             float f = (float(i) + 0.5) / float(POM_NORMAL_SAMPLES);
             float dist = t.nRadius * f;
@@ -667,25 +668,34 @@ vec2 pomParallax(
     mat2 Qinv = mat2(dQy.y, -dQx.y, -dQy.x, dQx.x) / det;
     mat2 J = mat2(dux, duy) * Qinv;
 
-    // snap to an axis-aligned +-S matrix (tiles are never skewed): removes derivative noise
-    float S = 0.5 * (length(J[0]) + length(J[1]));
-    if (!(S > 1e-8)) { dbgSource = 5.0; return uv; }
-    if (abs(length(J[0]) - length(J[1])) > 0.2 * S) { dbgSource = 5.0; return uv; }
+    // snap to an axis-aligned matrix (tiles are never skewed): removes derivative noise.
+    // A tile is square in TEXELS, not in uv: on a non-square atlas (very common for small / 16x packs, e.g. 256 x 128)
+    // the two columns of J have different lengths. The old check (equal length in uv) rejected every block of such an
+    // atlas -> no parallax at all, only the normal map. Each column is now measured in texels of its own atlas axis.
+    vec2 atlasSize = vec2(textureSize(matTexture, 0));
     vec2 c0 = J[0];
     vec2 c1 = J[1];
-    c0 = abs(c0.x) > abs(c0.y) ? vec2(sign(c0.x) * S, 0.0) : vec2(0.0, sign(c0.y) * S);
-    c1 = abs(c1.x) > abs(c1.y) ? vec2(sign(c1.x) * S, 0.0) : vec2(0.0, sign(c1.y) * S);
-    // columns must be perpendicular, equally long and a plausible tile size, else the frame is garbage
-    if (abs(dot(c0, c1)) > 1e-12) { dbgSource = 5.0; return uv; }
+    bool c0u = abs(c0.x) > abs(c0.y);
+    bool c1u = abs(c1.x) > abs(c1.y);
+    float L0 = length(c0);
+    float L1 = length(c1);
+    if (!(L0 > 1e-8) || !(L1 > 1e-8)) { dbgSource = 5.0; return uv; }
+    float T0 = L0 * (c0u ? atlasSize.x : atlasSize.y);   // tile size in texels along column 0
+    float T1 = L1 * (c1u ? atlasSize.x : atlasSize.y);
+    float T = 0.5 * (T0 + T1);
+    if (abs(T0 - T1) > POM_FRAME_TOLERANCE * T) { dbgSource = 5.0; return uv; }
+    // columns must hit different atlas axes (perpendicular), else the frame is garbage
+    if (c0u == c1u) { dbgSource = 5.0; return uv; }
+    c0 = c0u ? vec2(sign(c0.x) * T / atlasSize.x, 0.0) : vec2(0.0, sign(c0.y) * T / atlasSize.y);
+    c1 = c1u ? vec2(sign(c1.x) * T / atlasSize.x, 0.0) : vec2(0.0, sign(c1.y) * T / atlasSize.y);
     J = mat2(c0, c1);
 
-    vec2 atlasSize = vec2(textureSize(matTexture, 0));
     vec2 localF = local0 - floor(local0);          // 0..1 inside the block face
     PomTile tile;
     tile.J = J;
     tile.origin = uv - J * localF;
-    tile.Rinv = transpose(J) / S;
-    tile.tilePx = vec2(S) * atlasSize;
+    tile.Rinv = inverse(J) * mat2(1.0 / atlasSize.x, 0.0, 0.0, 1.0 / atlasSize.y);   // texel direction -> tile-local (normalised where used)
+    tile.tilePx = vec2(T);
     if (tile.tilePx.x < 4.0 || tile.tilePx.x > 4096.0) { dbgSource = 5.0; return uv; }
     tile.nScale = nScale;
     tile.nBias = nBias;

@@ -74,4 +74,4 @@ POM sekarang memeriksa isi datanya sendiri (`POM_AUTO`, lib/materials.glsl) dan 
 Dibandingkan dengan fix20..26: sejak fix25 (dari dalam) dan fix27 (dari luar) keputusan "ada air di ray ini" hanya dari `WaterDepth` (`wdOk`).
 - `wdOk` sekarang diperiksa secara geometri: dari luar permukaan harus di bawah kamera dan di depan scene, dari dalam harus di atas kamera dan ray ke atas.
 - `WATER_SEA_FALLBACK 1`: kalau `WaterDepth` tidak ada dari luar, permukaan = bidang laut di dalam mask badan air (cara fix 26).
-- Deteksi kamera (fix 29) tetap. Belum dikompilasi.
+- Deteksi kamera (fix 29) tetap; `#if` dengan float diganti saklar `UW_DETECT_END_ENABLED` (log build). Belum dikompilasi.

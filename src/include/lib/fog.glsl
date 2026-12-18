@@ -26,11 +26,12 @@
 // UW_DETECT_START_MAX: fog start (blocks) below which the camera counts as under water. Normal air fog starts much further out.
 // UW_DETECT_END_MAX: optional, > 0 also accepts a fog END below it while the start is below UW_DETECT_END_START (0 = off).
 #define UW_DETECT_START_MAX 0.05
+#define UW_DETECT_END_ENABLED 0   // 1 = also use the fog end (UW_DETECT_END_MAX)
 #define UW_DETECT_END_MAX 0.0
 #define UW_DETECT_END_START 8.0
 bool isUnderwaterFog() {
     bool byStart = FogAndDistanceControl.r < UW_DETECT_START_MAX;
-#if UW_DETECT_END_MAX > 0.0
+#if UW_DETECT_END_ENABLED
     byStart = byStart || (FogAndDistanceControl.r < UW_DETECT_END_START && FogAndDistanceControl.g < UW_DETECT_END_MAX);
 #endif
     return byStart;

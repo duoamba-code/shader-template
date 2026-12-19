@@ -98,7 +98,7 @@ uniform vec4 MoonDir;
 #define WATER_PREMULTIPLY 1
 #define WATER_DEBUG 0                 // 3 = surface depth source: R WaterDepth ok, G sea plane fallback | 2 = fract(time * 0.5) as grey (flashes if the clock works) | 5 = reflected sky + clouds
                                       // 6 = blend test: red with alpha 0. Water turns red = WATER_PREMULTIPLY 1, no change = 0
-#define UW_DRY_DEPTH_W 3.0            // same as UW_DRY_DEPTH of the final pass (keep equal)
+#define UW_DRY_DEPTH_W 10.0           // blocks (sky light): terrain above the camera with more sky light than this is above the water (the final pass uses the mask for the same decision, Mirai). Low sky light = a cave roof / hull under water: no surface over it
 #define UW_WAVE_PLANE_Y_W WATER_SURFACE_Y   // same as UW_WAVE_PLANE_Y of the final pass
 #define UW_SURFACE_DROP_W 1.0         // same as SNELL_SURFACE_DROP of the final pass
 #define UW_TERRAIN_MIRROR 0.85        // mirror share over terrain seen through the surface from below (0 = never mirror terrain)

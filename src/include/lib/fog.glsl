@@ -32,6 +32,10 @@
 // Camera under water, like Mirai (deferred_water.glsl): the engine uniform CameraIsUnderwater.r. A pass that declares the uniform
 // defines UW_CAMERA_UNIFORM before including this file. The fog start test stays as a second source (OR) for game versions where
 // the uniform is not filled; the camera state is the same for the whole frame, there is no per pixel guess.
+// Per pixel medium override (Mirai: a pixel that is not in the water body gets air shading even when the camera is under water).
+// Set by a pass around the shading of such a pixel; default false = nothing changes.
+bool g_airOnly = false;
+
 bool isUnderwaterFog() {
 #if UW_CAMERA_UNIFORM
     if (CameraIsUnderwater.r > 0.0) return true;
@@ -73,7 +77,7 @@ vec3 calcAerialColor(vec3 viewDir) {
 
 // Aerial perspective on a surface at distance dist, seen in direction viewDir.
 vec3 applyAerial(vec3 color, vec3 viewDir, float dist) {
-    if (isUnderwaterFog()) {
+    if (isUnderwaterFog() && !g_airOnly) {
         return applyWaterFog(color, dist, viewDir);      // same function the water pass uses from outside
     }
     vec3 w = atmAerialWeight(viewDir, AERIAL_DEPTH, calcFogAmount(dist, viewDir));

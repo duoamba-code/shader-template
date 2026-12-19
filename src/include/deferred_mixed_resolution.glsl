@@ -347,7 +347,10 @@ out vec4 fragData0;
 #define UW_THROUGH_MARGIN 0.3      // blocks: terrain this much behind the real surface counts as above the water
 #define UW_WATERLINE_SEARCH 1      // 1 = find the waterline of a wall / shore by itself (sky light edge) when WaterDepth is not there from below
 #define UW_DRY_STRICT 0.5          // blocks of water (sky light) below which a face counts as above the water: only full sky light
-#define UW_REFRACT_ABOVE 1         // 1 = terrain above the water, seen from below, is refracted through the surface like the sky
+#define UW_CLASSIFY_MIRAI 1        // 1 = exactly Mirai: under water, a pixel looking up that is NOT in the water body (SpecularLighting.r == 1) is air: air shading, no water fog,
+                           // no refraction; the water pass covers it with the surface (opaque outside the Snell window). No sky light / nominal surface guesses.
+#define UW_DRY_WATER_TINT 0.0      // 0..1 water fog (nominal leg) on top of that dry terrain; 0 = none (Mirai)
+#define UW_REFRACT_ABOVE 0         // 1 = terrain above the water, seen from below, is refracted through the surface like the sky
 #define UW_SURF_DEBUG 0            // 1 = tint: green = terrain seen through the surface, red = window with a real surface, blue = window on the nominal path
 #define UW_SURFACE_NORMAL 1        // 1 = refract the window with the normal stored at the pixel (the one the water pass uses)
 #define UW_SNELL_REFRACT 1         // 1 = refracted window (march); 0 = the part above the water is seen straight
@@ -571,6 +574,11 @@ void main() {
         uwThroughSurface = true;
     }
 #endif
+#if UW_CLASSIFY_MIRAI
+    // Mirai's rule and nothing else: isWaterbody = SpecularLighting.r < 1. Looking up from under water and not in the body -> air.
+    // (a ray that goes down can only hit things under water, so it is always water)
+    uwThroughSurface = isUnderwaterFog() && depth < 1.0 && viewDir.y > 0.0 && !waterBodyAt(uv);
+#endif
     // Open sky AND the terrain above the water are both seen through the surface: both go through the refracted ray below,
     // so the geometry above the waterline is bent too (it used to stay where it is, only the sky was refracted).
     bool window = isUnderwaterFog() && viewDir.y > 0.03 && (depth >= 1.0 || (uwThroughSurface && UW_REFRACT_ABOVE != 0));
@@ -760,8 +768,16 @@ void main() {
         }
 #endif
         if (uwThroughSurface) {
+#if UW_CLASSIFY_MIRAI
+            // air: the same shading as above the water (air fog over the whole distance, no water medium)
+            g_airOnly = true;
+            vec3 uwAirCol = applyAerial(outColor, viewDir, dist);
+            g_airOnly = false;
+            outColor = mix(uwAirCol, applyWaterFog(uwAirCol, surfDist, viewDir), UW_DRY_WATER_TINT);
+#else
             // only the leg inside the water is fogged; the terrain beyond the surface keeps its own (air) colour
             outColor = applyWaterFog(outColor, surfDist, viewDir);
+#endif
         } else {
             outColor = applyAerial(outColor, viewDir, airDist);
         }

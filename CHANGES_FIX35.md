@@ -66,3 +66,12 @@ Dugaan penyebab (dari screenshot sudut landai):
 
 # Fix 42 — perbaikan error kompilasi DeferredWater
 - `dryAbove` tidak terdeklarasi (deferred_water.glsl:204): edit Fix 41 untuk trace SSR tidak sengaja mendarat di blok permukaan dari ATAS. Dikembalikan di sana, dan dipasang di blok dari bawah air (tempat `dryAbove` dideklarasikan).
+
+# Fix 43 — klasifikasi air/udara persis Mirai
+- Pembatas yang mengikuti player: permukaan "nominal" `UW_WINDOW_PATH / viewDir.y` adalah bidang 4 blok di atas KAMERA, ikut naik turun bersama player; klasifikasi dinding lewat sky light /
+  haveSurf bergantung padanya dan pada kuantisasi sky light (tepi bergerigi di dinding).
+- `UW_CLASSIFY_MIRAI 1`: aturan Mirai saja. Dari bawah air, piksel menghadap ke atas yang kena terrain dan TIDAK di badan air (`SpecularLighting.r` = 1) adalah udara: shading udara
+  (`g_airOnly` di lib/fog.glsl membuat `applyAerial` memakai fog udara), tanpa fog air (`UW_DRY_WATER_TINT 0`), tanpa refraksi (`UW_REFRACT_ABOVE 0`). Sinar ke bawah selalu air.
+  Pass air menutupnya dengan permukaan (opak di luar Snell window). Langit tetap lewat window berefraksi.
+- Pass air: `dryAbove` memakai ambang sky light longgar (`UW_DRY_DEPTH_W 10`) hanya untuk memutuskan permukaan menutup piksel itu (pass air tidak punya buffer mask).
+- Belum dikompilasi.

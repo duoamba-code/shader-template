@@ -9,11 +9,11 @@
         "EmissiveAmbientLinearRoughness",
         "Normal",
         "PreviousFrameAverageLuminance",
-        "SSRTexture",
         "ScatteringBuffer",
         "SceneDepth",
         "ShadowCascades",
         "SpecularLighting",
-        "WaterDepth"
+        "WaterDepth",
+        "SSRTexture"
     ]
 }

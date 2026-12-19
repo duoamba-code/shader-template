@@ -9,7 +9,7 @@
 //   SSRGetReflectedColor takes the previous frame colour (RasterColor) at the reprojected hit point, then resolves it over time:
 //                        reflection aware reprojection of the history, 3x3 neighbourhood colour clipping (variance box, tonemapped),
 //                        confidence clamped to the neighbourhood, faster blend on motion and where the history had to be clipped a lot.
-//                        This is the anti ghosting. Output rgb = colour * confidence (premultiplied), a = confidence.
+//                        This is the anti ghosting. Output rgb = tonemapped colour * confidence (premultiplied, 0..1), a = confidence.
 //
 // The shading passes (SurfaceRadiance, DeferredWater) only read s_SSRTexture through sampleSSR() (lib/ssr_sample.glsl).
 
@@ -254,7 +254,7 @@ void main() {
     float outA = curA;
     if (histOk) {
         float histA = clamp(san(hist.a), 0.0, 1.0);
-        vec3 histT = ssrTonemap(san(hist.rgb) / max(histA, 1e-3));
+        vec3 histT = clamp(san(hist.rgb) / max(histA, 1e-3), vec3(0.0), vec3(0.998));   // the buffer already holds the tonemapped colour
 
         // colour: clip into the variance box of the current neighbourhood (anything outside it is a ghost)
         vec3 clipped = max(ssrClipAabb(mean, sigma * SSR_TEMPORAL_GAMMA + vec3(0.004), histT), vec3(0.0));
@@ -278,7 +278,9 @@ void main() {
 
     outA = clamp(san(outA), 0.0, 1.0);
     if (outA < 0.002) return;                                  // fragData0 = 0
-    fragData0 = vec4(ssrInvTonemap(outT) * outA, outA);        // premultiplied: filters correctly where the confidence changes
+    // Stored TONEMAPPED (0..1) and premultiplied: the buffer format of SSRTexture is the engine's (it may be 8 bit / small float, which clips
+    // HDR per channel and turns a bright reflection magenta / cyan). sampleSSR() undoes the tonemap (lib/ssr_sample.glsl).
+    fragData0 = vec4(clamp(san(outT), vec3(0.0), vec3(0.998)) * outA, outA);
 #endif
 }
 #endif //SHADER_STAGE__FRAGMENT

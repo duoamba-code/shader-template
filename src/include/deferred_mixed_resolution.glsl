@@ -349,6 +349,8 @@ out vec4 fragData0;
 #define UW_DRY_STRICT 0.5          // blocks of water (sky light) below which a face counts as above the water: only full sky light
 #define UW_CLASSIFY_MIRAI 1        // 1 = exactly Mirai: under water, a pixel looking up that is NOT in the water body (SpecularLighting.r == 1) is air: air shading, no water fog,
                            // no refraction; the water pass covers it with the surface (opaque outside the Snell window). No sky light / nominal surface guesses.
+#define UW_SURF_BEYOND 0.85        // dry terrain must lie beyond (this x) the point where the ray crosses the nominal water surface. Far sea bed at the horizon (ray almost level)
+                           // crosses the surface hundreds of blocks away, so it is water, not land above the surface
 #define UW_DRY_WATER_TINT 0.0      // 0..1 water fog (nominal leg) on top of that dry terrain; 0 = none (Mirai)
 #define UW_REFRACT_ABOVE 0         // 1 = terrain above the water, seen from below, is refracted through the surface like the sky
 #define UW_SURF_DEBUG 0            // 1 = tint: green = terrain seen through the surface, red = window with a real surface, blue = window on the nominal path
@@ -577,7 +579,11 @@ void main() {
 #if UW_CLASSIFY_MIRAI
     // Mirai's rule and nothing else: isWaterbody = SpecularLighting.r < 1. Looking up from under water and not in the body -> air.
     // (a ray that goes down can only hit things under water, so it is always water)
-    uwThroughSurface = isUnderwaterFog() && depth < 1.0 && viewDir.y > 0.0 && !waterBodyAt(uv);
+    // The water mask only covers a limited range, so the FAR sea bed right at the horizon was not in the body -> air shading without water fog =
+    // a thin strip of unfogged coloured blocks along the horizon. Geometric guard: land above the water lies behind the surface crossing of its ray.
+    float tNomSurf = max(UW_WAVE_PLANE_Y - SNELL_SURFACE_DROP - camAbsY, 0.5) / max(viewDir.y, 1e-3);
+    uwThroughSurface = isUnderwaterFog() && depth < 1.0 && viewDir.y > 0.0 && !waterBodyAt(uv)
+        && (haveSurf || dist > tNomSurf * UW_SURF_BEYOND);
 #endif
     // Open sky AND the terrain above the water are both seen through the surface: both go through the refracted ray below,
     // so the geometry above the waterline is bent too (it used to stay where it is, only the sky was refracted).
@@ -633,7 +639,9 @@ void main() {
             // screen space march of the refracted ray through the scene above the water
             bool hit = false;
             float L = 0.75;
-#if UW_SNELL_REFRACT
+#if UW_SNELL_REFRACT && UW_REFRACT_ABOVE
+            // Only when the terrain above the water is refracted too. Otherwise it is drawn straight at its real place by the
+            // branch below, and a refracted copy of it in the sky pixels around it was the double scene.
             for (int i = 0; i < 8; i++) {
                 vec3 P = surf + tdir * L;
                 vec2 suv;

@@ -9,7 +9,7 @@
 #ifndef POM_ENABLED
 #define POM_ENABLED 1
 #endif
-#define POM_DEPTH 0.14          // depth of the surface in blocks (1.0 = a full block)
+#define POM_DEPTH 0.10          // depth of the surface in blocks (1.0 = a full block)
 #define POM_MIN_STEPS 6         // ray-march layers when the shift is tiny (the binary refine makes the hit exact)
 #define POM_MAX_STEPS 40        // ray-march layers at grazing angles
 #define POM_STEPS_PER_TEXEL 0.7 // layers per texel of parallax shift (more shift in texels = more layers)
@@ -17,12 +17,14 @@
 #define POM_REFINE_STEPS 5      // binary search steps after the linear search (exact hit, no banding)
 #define POM_FADE_START 16.0     // blocks: full effect up to here
 #define POM_FADE_END 30.0       // blocks: off beyond here
-#define POM_MAX_SHIFT 1.10      // max parallax shift in tiles (only reached at very grazing angles; a lower value bent the lines, see below)
-#define POM_MIN_VN 0.05         // no parallax below this cos(view, normal)
-#define POM_GRAZE_VN 0.18       // between POM_MIN_VN and this the depth fades in. The shift depth * V.xy / V.n of a flat face is a projective map (lines stay
+#define POM_MAX_SHIFT 0.60      // max parallax shift in tiles (only reached at very grazing angles; a lower value bent the lines, see below)
+#define POM_MIN_VN 0.06         // no parallax below this cos(view, normal)
+#define POM_GRAZE_VN 0.22       // between POM_MIN_VN and this the depth fades in. The shift depth * V.xy / V.n of a flat face is a projective map (lines stay
                                 // straight); any depth gain that changes with the angle from pixel to pixel (this fade, POM_MAX_SHIFT) bends the lines,
                                 // so both only act at really grazing angles now (they used to start at cos 0.45 and 0.34 tiles)
-#define POM_OUTWARD 1.0         // 1 = the relief stands OUT of the block face (the ray enters at the top of the relief, height above the face; the lowest
+#define POM_OUTWARD 0.5         // 0.5 = the MEAN level of the relief stays on the face (texels at mean height do not shift at all, so the picture does
+                                // not zoom / swim when the camera moves); highs stand out, lows sink. 1 = everything outside, 0 = old: everything inside.
+                                // 1 = the relief stands OUT of the block face (the ray enters at the top of the relief, height above the face; the lowest
                                 // texels sit on the face), 0 = the old way: the surface sinks into the block. Between = half and half
 #define POM_AO 0.60             // ambient occlusion from the depth of the hit (0 = off)
 #define POM_ALBEDO_DARKEN 0.25  // extra albedo darkening in deep texels
@@ -40,7 +42,7 @@
 #define POM_GREY_TOLERANCE 0.012    // max channel difference (~3/255) that still counts as a grey texel
 // Low resolution tiles need more depth (in blocks) to show the same relief in texels: 16px -> x1.6,
 // 64px and above -> x1 (hi-res look unchanged).
-#define POM_LOWRES_DEPTH_MUL 1.25
+#define POM_LOWRES_DEPTH_MUL 1.0
 #define POM_LOWRES_PX_FULL 64.0
 
 // ---- RGB normal map without a heightmap (pebbles, cobble, rounded stones...) ----------------

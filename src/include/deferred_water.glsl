@@ -199,9 +199,9 @@ void main() {
         float skyVisible = isOverworld(FogSkyBlend.g) ? smoothstep(0.5, 1.0, skyLight) : 0.0;
         vec3 skyRefl = skyVisible > 0.0 ? calcAerialColor(R) : vec3(0.0);
 
-        vec2 hitUv = vec2(0.0);
-        float hitDist = 0.0;
-        float confidence = dryAbove ? 0.0 : clamp01(san(traceSSR(s_SceneDepth, s_Normal,
+        vec2 hitUv;
+        float hitDist;
+        float confidence = clamp01(san(traceSSR(s_SceneDepth, s_Normal,
             worldPos + normal * (0.02 + dist * 0.002), R, hitUv, hitDist)));
         hitDist = san(hitDist);
 #if CLOUD_ENABLED
@@ -276,9 +276,9 @@ void main() {
         float fresnelUw = waterFresnelFromBelow(nDotV, WATER_IOR);
 
         vec3 reflection = waterFogColor(R);                        // miss: the medium
-        vec2 hitUv;
-        float hitDist;
-        float confidence = clamp01(san(traceSSR(s_SceneDepth, s_Normal,
+        vec2 hitUv = vec2(0.0);
+        float hitDist = 0.0;
+        float confidence = dryAbove ? 0.0 : clamp01(san(traceSSR(s_SceneDepth, s_Normal,
             worldPos + normal * (0.02 + dist * 0.002), R, hitUv, hitDist)));
         hitDist = san(hitDist);
         if (confidence > 0.0) {

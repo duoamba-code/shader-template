@@ -63,3 +63,6 @@ Dugaan penyebab (dari screenshot sudut landai):
   Normal G-buffer hanya dipakai bila benar-benar normal permukaan (WaterDepth valid atau langit terbuka); selain itu normal gelombang animasi (`waveNormal`, `ViewPositionAndTime.w`),
   sebelumnya texel yang tidak ditulis memberi normal datar sehingga cermin dari bawah tidak bergerak.
 - Belum dikompilasi.
+
+# Fix 42 — perbaikan error kompilasi DeferredWater
+- `dryAbove` tidak terdeklarasi (deferred_water.glsl:204): edit Fix 41 untuk trace SSR tidak sengaja mendarat di blok permukaan dari ATAS. Dikembalikan di sana, dan dipasang di blok dari bawah air (tempat `dryAbove` dideklarasikan).

@@ -1,5 +1,17 @@
 #include "lib/bgfx_uniforms.glsl"
 
+// ScreenSpaceReflections: the ONLY place where reflections are traced (fix 48).
+//
+//   SSRRayMarch          screen space march (lib/ssr.glsl traceSSR) from the G-buffer surface, or from the real water surface where
+//                        WaterDepth is valid. Writes the hit: rg = hit uv, b = distance from the origin, a = confidence (0 = no hit).
+//   SSRFillGaps          pass through (not needed, the march has no noise).
+//   SSRGetReflectedColor takes the previous frame colour (RasterColor) at the reprojected hit point, then resolves it over time:
+//                        reflection aware reprojection of the history, 3x3 neighbourhood colour clipping (variance box, tonemapped),
+//                        confidence clamped to the neighbourhood, faster blend on motion and where the history had to be clipped a lot.
+//                        This is the anti ghosting. Output rgb = colour * confidence (premultiplied), a = confidence.
+//
+// The shading passes (SurfaceRadiance, DeferredWater) only read s_SSRTexture through sampleSSR() (lib/ssr_sample.glsl).
+
 ///////////////////////////////////////////////////////////
 // VERTEX SHADER
 ///////////////////////////////////////////////////////////
@@ -7,8 +19,20 @@
 in vec3 a_position;
 in vec2 a_texcoord0;
 
+#if !SSR_RAY_MARCH_HZB_PASS
+layout(location = 0) out vec2 v_texcoord0;
+#endif
+#if SSR_RAY_MARCH_PASS || SSR_GET_REFLECTED_COLOR_PASS
+layout(location = 1) out vec2 v_projPos;
+#endif
 
 void main() {
+#if !SSR_RAY_MARCH_HZB_PASS
+    v_texcoord0 = a_texcoord0;
+#endif
+#if SSR_RAY_MARCH_PASS || SSR_GET_REFLECTED_COLOR_PASS
+    v_projPos = a_position.xy * 2.0 - 1.0;
+#endif
     gl_Position = vec4(a_position.xy * 2.0 - 1.0, 0.0, 1.0);
 }
 #endif
@@ -17,15 +41,240 @@ void main() {
 // FRAGMENT SHADER
 ///////////////////////////////////////////////////////////
 #if SHADER_STAGE__FRAGMENT
+uniform vec4 ViewportScale;
+
+SAMPLER2D(s_GbufferDepth);
+SAMPLER2D(s_GbufferNormal);
+SAMPLER2D(s_InputTexture);
+SAMPLER2D(s_RasterColor);
+SAMPLER2D(s_PreviousReflectionBuffer);
+SAMPLER2D(s_WaterDepth);
+USAMPLER2D(s_GbufferRoughness);
+
+#include "lib/common.glsl"
+#include "lib/materials.glsl"
+#include "lib/space_transf.glsl"
+#include "lib/ssr.glsl"
+
+// ---- temporal resolve ----------------------------------------------------------------------------------------------
+#define SSR_TEMPORAL 1                // 0 = no accumulation (the raw reprojected colour of this frame)
+#define SSR_TEMPORAL_BLEND 0.12       // weight of the new frame at rest (lower = smoother, slower to follow)
+#define SSR_TEMPORAL_BLEND_FAST 0.60  // weight of the new frame when the pixel moves fast on the screen
+#define SSR_MOTION_START_PX 1.5       // screen motion (pixels per frame) where the blend starts to speed up
+#define SSR_MOTION_END_PX 24.0        // ... and where it is at SSR_TEMPORAL_BLEND_FAST
+#define SSR_TEMPORAL_GAMMA 1.25       // half size of the colour box, in standard deviations of the 3x3 neighbourhood
+#define SSR_TEMPORAL_MIRROR 1.0       // 1 = smooth surfaces reproject the history by the mirror image (virtual point behind the surface), 0 = by the surface
+#define SSR_CLIP_REJECT_START 0.04    // history clipped by more than this (tonemapped colour distance) = the image changed: ...
+#define SSR_CLIP_REJECT_END 0.35      // ... the new frame takes over completely at this distance
+#define SSR_MISS_DECAY 0.5            // history confidence kept per frame on a pixel whose ray hit nothing (kills the ghost fade out)
+
+// WaterDepth is only a surface where it is in front of the scene depth (same test as the water passes)
+bool ssrWaterDepthValid(float wd, float sceneDepth) {
+    return wd > 0.01 && wd < 0.9999 && wd <= sceneDepth + 3e-5;
+}
+
+// Previous frame uv of a camera relative world position (same convention as the motion vectors of the prepass:
+// the point is moved back by u_prevWorldPosOffset). false = behind the camera or outside the previous frame.
+bool ssrPrevUv(vec3 worldPos, out vec2 prevUv) {
+    vec4 c = u_prevViewProj * vec4(worldPos - u_prevWorldPosOffset.xyz, 1.0);
+    prevUv = ssrNdcToUv(c.xy / max(c.w, 1e-4));
+    return c.w > 0.05 && all(greaterThan(prevUv, vec2(0.0))) && all(lessThan(prevUv, vec2(1.0)));
+}
+
+// Tonemapped space for the temporal filter: one very bright texel (sun glint) cannot dominate the statistics.
+vec3 ssrTonemap(vec3 c) {
+    return c / (1.0 + max(c.r, max(c.g, c.b)));
+}
+vec3 ssrInvTonemap(vec3 t) {
+    return t / max(1.0 - max(t.r, max(t.g, t.b)), 0.002);
+}
+
+// Pull p towards the box centre until it is inside the box (clip, not clamp: keeps the hue of the history)
+vec3 ssrClipAabb(vec3 center, vec3 ext, vec3 p) {
+    vec3 v = p - center;
+    vec3 a = abs(v) / max(ext, vec3(1e-4));
+    float m = max(a.x, max(a.y, a.z));
+    return m > 1.0 ? center + v / m : p;
+}
+
+// Colour of the reflection stored at pixel p: the previous frame at the hit point (found by reprojecting the hit).
+bool ssrHitColor(ivec2 p, out vec3 color, out float conf, out float hitDist) {
+    color = vec3(0.0);
+    conf = 0.0;
+    hitDist = 0.0;
+    ivec2 sz = textureSize(s_InputTexture, 0);
+    vec4 h = texelFetch(s_InputTexture, clamp(p, ivec2(0), sz - 1), 0);
+    if (!(h.a > 0.0)) return false;
+
+    float d = ssrFetchDepth(s_GbufferDepth, h.xy);          // point sampled, the same way the march found the hit
+    vec3 hp = projToWorld(vec3(ssrUvToNdc(h.xy), d), u_invViewProj);
+    vec2 puv;
+    if (!ssrPrevUv(hp, puv)) return false;
+
+    color = san(textureLod(s_RasterColor, puv, 0.0).rgb);
+    conf = clamp(h.a, 0.0, 1.0);
+    hitDist = h.b;
+    return true;
+}
+
+#if !SSR_RAY_MARCH_HZB_PASS
+layout(location = 0) in vec2 v_texcoord0;
+#endif
+#if SSR_RAY_MARCH_PASS || SSR_GET_REFLECTED_COLOR_PASS
+layout(location = 1) in vec2 v_projPos;
+#endif
 
 out vec4 fragData0;
 
-// Screen space reflections are disabled in the template: every pass outputs nothing.
 void main() {
-#if SSR_RAY_MARCH_PASS
-    fragData0 = vec4(0.0, 0.0, 0.0, -1.0);
-#else
     fragData0 = vec4(0.0);
+
+#if SSR_RAY_MARCH_PASS
+    // ---- surface of this pixel: the opaque G-buffer surface, or the real water surface -------------------------------
+    float sceneDepth = sampleDepth(s_GbufferDepth, v_texcoord0);
+    float wdepth = sampleDepth(s_WaterDepth, v_texcoord0);
+    bool isWater = ssrWaterDepthValid(wdepth, sceneDepth);
+    vec3 worldPos = projToWorld(vec3(v_projPos, isWater ? wdepth : sceneDepth), u_invViewProj);
+    // geometric normal from the screen derivatives: must be taken in uniform control flow, before any return
+    vec3 ngRaw = cross(dFdx(worldPos), dFdy(worldPos));
+
+    if (sceneDepth >= 0.99999 && !isWater) return;          // sky
+
+    ivec2 nsz = textureSize(s_GbufferNormal, 0);
+    vec3 normal = octToNdirSnorm(texelFetch(s_GbufferNormal,
+        clamp(ivec2(v_texcoord0 * vec2(nsz)), ivec2(0), nsz - 1), 0).rg);
+    ivec2 rsz = textureSize(s_GbufferRoughness, 0);
+    uvec4 data16 = texelFetch(s_GbufferRoughness,
+        clamp(ivec2(v_texcoord0 * vec2(rsz)), ivec2(0), rsz - 1), 0) & 0xFFFFu;
+    float roughness = float(data16.r >> 8) / 255.0;
+    float smoothness = pow(1.0 - smoothstep(SSR_ROUGH_START, SSR_ROUGH_END, roughness), SSR_SMOOTH_POWER);
+    if (!isWater && smoothness < 0.002) return;             // too rough for a mirror
+
+    float dist = length(worldPos);
+    vec3 viewDir = worldPos / max(dist, EPS_4);
+
+    vec3 nRefl;
+    if (isWater) {
+        // wave normal of the water prepass, facing the camera (the same two lines as the water pass)
+        if (dot(normal, viewDir) > 0.0) normal = -normal;
+        nRefl = normal;
+    } else {
+        nRefl = ssrReflectionNormal(ngRaw, normal, viewDir);
+    }
+    vec3 R = reflect(viewDir, nRefl);
+
+    vec2 hitUv;
+    float hitDist;
+    float conf = clamp(san(traceSSR(s_GbufferDepth, s_GbufferNormal,
+        worldPos + normal * (0.02 + dist * 0.002), R, hitUv, hitDist)), 0.0, 1.0);
+    if (conf > 0.0) fragData0 = vec4(hitUv, clamp(san(hitDist), 0.0, 1000.0), conf);
+#endif
+
+#if SSR_RAY_MARCH_HZB_PASS
+    fragData0 = vec4(0.0);
+#endif
+
+#if SSR_FILL_GAPS_PASS
+    ivec2 fsz = textureSize(s_InputTexture, 0);
+    fragData0 = texelFetch(s_InputTexture, clamp(ivec2(gl_FragCoord.xy), ivec2(0), fsz - 1), 0);
+#endif
+
+#if SSR_GET_REFLECTED_COLOR_PASS
+    ivec2 ip = ivec2(gl_FragCoord.xy);
+
+    // ---- this frame: colour at the hit of the 3x3 neighbourhood (tonemapped), statistics weighted by confidence -------
+    vec3 curT = vec3(0.0);
+    float curA = 0.0;
+    float curDist = 0.0;
+    vec3 m1 = vec3(0.0);
+    vec3 m2 = vec3(0.0);
+    float wSum = 0.0;
+    float aMin = 1.0;
+    float aMax = 0.0;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            vec3 c;
+            float a;
+            float hd;
+            bool ok = ssrHitColor(ip + ivec2(x, y), c, a, hd);
+            if (!ok) a = 0.0;
+            aMin = min(aMin, a);
+            aMax = max(aMax, a);
+            if (ok) {
+                vec3 t = ssrTonemap(c);
+                m1 += t * a;
+                m2 += t * t * a;
+                wSum += a;
+                if (x == 0 && y == 0) {
+                    curT = t;
+                    curA = a;
+                    curDist = hd;
+                }
+            }
+        }
+    }
+    if (wSum < 1e-4) return;                                 // nothing reflects here, nor next to it (fragData0 = 0)
+
+    vec3 mean = m1 / wSum;
+    vec3 sigma = sqrt(max(m2 / wSum - mean * mean, vec3(0.0)));
+
+#if SSR_TEMPORAL
+    // ---- history -----------------------------------------------------------------------------------------------------
+    float sceneDepth = sampleDepth(s_GbufferDepth, v_texcoord0);
+    float wdepth = sampleDepth(s_WaterDepth, v_texcoord0);
+    bool isWater = ssrWaterDepthValid(wdepth, sceneDepth);
+    vec3 surf = projToWorld(vec3(v_projPos, isWater ? wdepth : sceneDepth), u_invViewProj);
+
+    vec2 uvSurf;
+    bool histOk = ssrPrevUv(surf, uvSurf);
+    vec2 uvHist = uvSurf;
+    if (histOk && curA > 0.0) {
+        // Reflection aware reprojection: on a smooth surface the image moves like a point BEHIND the surface (the virtual
+        // point on the view ray, at surface distance + reflected distance), not like the surface itself.
+        ivec2 rsz = textureSize(s_GbufferRoughness, 0);
+        uvec4 d16 = texelFetch(s_GbufferRoughness,
+            clamp(ivec2(v_texcoord0 * vec2(rsz)), ivec2(0), rsz - 1), 0) & 0xFFFFu;
+        float rough = isWater ? 0.0 : float(d16.r >> 8) / 255.0;
+        float smooth01 = 1.0 - smoothstep(SSR_ROUGH_START, SSR_ROUGH_END, rough);
+        float ds = length(surf);
+        vec3 virt = surf * ((ds + curDist) / max(ds, 1e-3));
+        vec2 uvVirt;
+        if (ssrPrevUv(virt, uvVirt)) uvHist = mix(uvSurf, uvVirt, SSR_TEMPORAL_MIRROR * smooth01);
+    }
+    vec2 vs = ViewportScale.zw;
+    if (vs.x <= 0.0 || vs.y <= 0.0) vs = vec2(1.0);
+    vec4 hist = textureLod(s_PreviousReflectionBuffer, uvHist * vs, 0.0);
+    histOk = histOk && all(greaterThan(uvHist, vec2(0.0))) && all(lessThan(uvHist, vec2(1.0)))
+        && hist.a > 0.002 && hist.a < 1.5;
+
+    vec3 outT = curA > 0.0 ? curT : mean;
+    float outA = curA;
+    if (histOk) {
+        float histA = clamp(san(hist.a), 0.0, 1.0);
+        vec3 histT = ssrTonemap(san(hist.rgb) / max(histA, 1e-3));
+
+        // colour: clip into the variance box of the current neighbourhood (anything outside it is a ghost)
+        vec3 clipped = ssrClipAabb(mean, sigma * SSR_TEMPORAL_GAMMA + vec3(0.004), histT);
+        float clipAmt = length(clipped - histT);
+        // confidence: never more than the neighbourhood has this frame, and it dies fast on a pixel that hit nothing
+        float aHist = min(histA, aMax);
+        if (curA <= 0.0) aHist *= SSR_MISS_DECAY;
+
+        vec2 sz = vec2(textureSize(s_InputTexture, 0));
+        float speedPx = length((uvSurf - v_texcoord0) * sz);
+        float w = mix(SSR_TEMPORAL_BLEND, SSR_TEMPORAL_BLEND_FAST, smoothstep(SSR_MOTION_START_PX, SSR_MOTION_END_PX, speedPx));
+        w = mix(w, 1.0, smoothstep(SSR_CLIP_REJECT_START, SSR_CLIP_REJECT_END, clipAmt));
+
+        outT = curA > 0.0 ? mix(clipped, curT, w) : clipped;
+        outA = mix(aHist, curA, w);
+    }
+#else
+    vec3 outT = curA > 0.0 ? curT : mean;
+    float outA = curA;
+#endif
+
+    outA = clamp(san(outA), 0.0, 1.0);
+    fragData0 = vec4(san(ssrInvTonemap(outT)) * outA, outA);   // premultiplied: filters correctly where the confidence changes
 #endif
 }
 #endif //SHADER_STAGE__FRAGMENT

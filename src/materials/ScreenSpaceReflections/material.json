@@ -1,0 +1,15 @@
+{
+    "version": 26,
+    "name": "ScreenSpaceReflections",
+    "parent": "PostFX",
+    "buffers": [
+        "GbufferDepth",
+        "GbufferNormal",
+        "GbufferRoughness",
+        "HiZBuffer",
+        "InputTexture",
+        "PreviousReflectionBuffer",
+        "RasterColor",
+        "WaterDepth"
+    ]
+}

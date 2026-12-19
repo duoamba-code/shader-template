@@ -1,6 +1,7 @@
 #ifndef SSR_INCLUDED
 #define SSR_INCLUDED
 
+// (fix 48: this file is now only included by the ScreenSpaceReflections material; the shading passes read s_SSRTexture, see lib/ssr_sample.glsl)
 // Screen space reflections v2: the ray is marched in SCREEN space (even pixel stride, perspective
 // correct depth), then refined with a binary search. No noise, no blur.
 // v1 marched exponentially growing world steps: far steps skipped thin objects and the ray started

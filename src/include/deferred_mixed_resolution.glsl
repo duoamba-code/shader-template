@@ -260,6 +260,7 @@ SAMPLER2D(s_SceneDepth);
 SAMPLER2D(s_WaterDepth);
 SAMPLER2D(s_DiffuseLighting);
 SAMPLER2D(s_SpecularLighting);
+SAMPLER2D(s_SSRTexture);              // reflections resolved by the ScreenSpaceReflections material (fix 48)
 SAMPLER2D(s_PreviousFrameAverageLuminance);
 SAMPLER2D(s_ColorMetalnessSubsurface);
 SAMPLER2D(s_Normal);
@@ -272,6 +273,7 @@ uniform vec4 FogSkyBlend;
 #include "lib/fog.glsl"
 #include "lib/materials.glsl"
 #include "lib/ssr.glsl"
+#include "lib/ssr_sample.glsl"
 #include "lib/volumetric_rays.glsl"
 #include "lib/clouds.glsl"
 #include "lib/water_common.glsl"
@@ -354,7 +356,8 @@ out vec4 fragData0;
 #define UW_DRY_WATER_TINT 0.0      // 0..1 water fog (nominal leg) on top of that dry terrain; 0 = none (Mirai)
 #define UW_REFRACT_ABOVE 1         // 1 = terrain above the water, seen from below, is refracted through the surface like the sky (the only physical picture:
                            // from under water nothing above the surface is seen at its real place). 0 = drawn straight, which doubles the scene next to the window
-#define UW_MISS_SKY 1              // 1 = a refracted ray of terrain above the water that finds nothing on screen shows the sky, never the straight copy of the pixel
+#define UW_MISS_SKY 0              // 0 = where the warped fetch of a land pixel lands on water, the pixel keeps its own colour (no hole); 1 = sky there
+#define UW_WARP_DIST 48.0          // blocks: distance along the ray at which the refraction shift of the above-water picture is measured
 #define UW_SURF_DEBUG 0            // 1 = tint: green = terrain seen through the surface, red = window with a real surface, blue = window on the nominal path
 #define UW_SURFACE_NORMAL 1        // 1 = refract the window with the normal stored at the pixel (the one the water pass uses)
 #define UW_SNELL_REFRACT 1         // 1 = refracted window (march); 0 = the part above the water is seen straight
@@ -494,6 +497,10 @@ void main() {
     vec3 uwRs = sunRayInWater(uwLight / max(uwLightLen, 1e-4));
     vec2 uwCu = worldPos.xz + WAVE_WORLD_SIGN * WorldOrigin.xz - uwRs.xz / (-uwRs.y) * cauPlane;
     float uwFw = min(max(length(dFdx(uwCu)), length(dFdy(uwCu))), 2.0);
+#endif
+
+#if !UW_CAUSTICS
+    vec3 uwRs = sunRayInWater(normalize(DirectionalLightSourceWorldSpaceDirection.xyz + vec3(0.0, 1e-4, 0.0)));
 #endif
 
     initAtmosphere();
@@ -638,43 +645,41 @@ void main() {
 #else
             tdir = viewDir;   // no refraction: what is above the water is seen where it is
 #endif
-            // screen space march of the refracted ray through the scene above the water
-            bool hit = false;
-            float L = 0.75;
-#if UW_SNELL_REFRACT && UW_REFRACT_ABOVE
-            // Only when the terrain above the water is refracted too. Otherwise it is drawn straight at its real place by the
-            // branch below, and a refracted copy of it in the sky pixels around it was the double scene.
-            for (int i = 0; i < 8; i++) {
-                vec3 P = surf + tdir * L;
-                vec2 suv;
-                if (ssrProject(P, suv)) {
-                    float sd = sampleDepth(s_SceneDepth, suv);
-                    vec3 sp = projToWorld(vec3(ssrUvToNdc(suv), sd), u_invViewProj);
-                    float behind = length(P) - length(sp);
-                    // dry = above the real surface (WaterDepth), else guessed from the sky light
-                    bool dry = haveSurf ? (sp.y + camY > surfYEff - 0.05) : (waterDepthAt(suv) < UW_DRY_DEPTH);
-                    if (sd < 1.0 && dry && behind > 0.0 && behind < 2.0 + L * 0.6) {
-                        outColor = san(textureLod(s_DiffuseLighting, suv, 0.0).rgb);
-                        hit = true;
-                        break;
-                    }
-                }
-                L *= 1.7;
+            // No march. The picture above the water is the scene warped by ONE smooth screen shift: where a point of the REFRACTED ray
+            // lands on the screen minus where it lands on the straight ray, at the fixed distance UW_WARP_DIST. One fetch per pixel;
+            // the shift does not depend on what is there, so nothing is skipped (no holes) and nothing is shown twice (no straight copy).
+            vec2 suv = uv;
+            bool onScreen = true;
+#if UW_SNELL_REFRACT
+            {
+                vec2 ua;
+                vec2 ub;
+                if (ssrProject(surf + viewDir * UW_WARP_DIST, ua) && ssrProject(surf + tdir * UW_WARP_DIST, ub)) suv = uv + (ub - ua);
+                else onScreen = false;     // the refracted direction is outside the picture: only the sky is known there
             }
 #endif
-            if (!hit && uwThroughSurface && UW_MISS_SKY == 0) {
-                // the march left the screen: keep the terrain of this pixel instead of punching a sky hole
-                outColor = san(textureLod(s_DiffuseLighting, uv, 0.0).rgb);
-            } else if (!hit && terrainAbove) {
-                // the march did not find it again (off screen): keep the terrain itself instead of punching a sky hole
-                outColor = san(textureLod(s_DiffuseLighting, uv, 0.0).rgb);
-            } else if (!hit) {
-                outColor = calcOpenSkyColor(tdir);
+            onScreen = onScreen && all(greaterThan(suv, vec2(0.002))) && all(lessThan(suv, vec2(0.998)));
+            bool dryHit = false;
+            if (onScreen) {
+                float sd = sampleDepth(s_SceneDepth, suv);
+                if (sd < 1.0) {
+                    vec3 sp = projToWorld(vec3(ssrUvToNdc(suv), sd), u_invViewProj);
+                    float surfLevel = haveSurf ? surfYEff : (UW_WAVE_PLANE_Y - SNELL_SURFACE_DROP);
+                    dryHit = sp.y + camY > surfLevel - 0.05;      // land / building above the water (absolute height, the mask range does not matter)
+                }
+                if (dryHit) outColor = san(textureLod(s_DiffuseLighting, suv, 0.0).rgb);
+            }
+            if (!dryHit) {
+                if (onScreen && uwThroughSurface && UW_MISS_SKY == 0) {
+                    outColor = san(textureLod(s_DiffuseLighting, uv, 0.0).rgb);   // the shift landed on water: keep this pixel, never a hole
+                } else {
+                    outColor = calcOpenSkyColor(tdir);
 #if CLOUD_ENABLED
-                outColor = applyClouds(outColor, surf, tdir, 1e6, gl_FragCoord.xy, SubPixelOffset.xy,
-                    CLOUD_REFL_STEPS, CLOUD_REFL_LSTEPS);
+                    outColor = applyClouds(outColor, surf, tdir, 1e6, gl_FragCoord.xy, SubPixelOffset.xy,
+                        CLOUD_REFL_STEPS, CLOUD_REFL_LSTEPS);
 #endif
-                outColor = clamp(san(outColor), vec3(0.0), vec3(SNELL_HDR_MAX));
+                    outColor = clamp(san(outColor), vec3(0.0), vec3(SNELL_HDR_MAX));
+                }
             }
             outColor = applyWaterFog(outColor, tSurf, viewDir);   // only the leg inside the water
             outColor = mix(winFallback, outColor, windowW);
@@ -698,13 +703,11 @@ void main() {
             // sky light of a bed barely drops in shallow / medium water, so the depth gate switched the caustics off
             float belowSurf = isUnderwaterFog() ? 1.0 : smoothstep(0.05, 0.6, uwD);
             float reach = volShadow(worldPos + uwN * 0.05);                // the shadow map: roofs, overhangs, trees
-            // ONE caustic function: three taps give the value, the relief (light / shadow side of the lines) and a
-            // small colour split along the slope. Offsets are in blocks: the relief keeps its size at any distance.
+            // ONE caustic function (Gerstner waves, lib/water_caustics.glsl): one evaluation gives the value AND the bed displacement
+            // of the same waves (`slope`, in blocks): it is the light / shadow side of the lines, the colour split and the refraction.
             float tc = waterTime();
-            float c0 = waterCaustic(uwCu, tc, uwFw, CAUSTIC_CONTRAST);
-            float cx = waterCaustic(uwCu + vec2(CAUSTIC_RELIEF_OFFSET, 0.0), tc, uwFw, CAUSTIC_CONTRAST);
-            float cz = waterCaustic(uwCu + vec2(0.0, CAUSTIC_RELIEF_OFFSET), tc, uwFw, CAUSTIC_CONTRAST);
-            vec2 slope = clamp(vec2(cx - c0, cz - c0), vec2(-1.0), vec2(1.0));
+            vec2 slope;
+            float c0 = waterCausticSlope(uwCu, tc, uwFw, CAUSTIC_CONTRAST, slope);
             float sunOn = lUp * reach * facing * belowSurf;
             float split = clamp((slope.x + slope.y) * 0.12, -0.2, 0.2);
             vec3 cau = c0 * (1.0 - clamp((slope.x + slope.y) * CAUSTIC_RELIEF, -0.3, 0.3))
@@ -720,7 +723,7 @@ void main() {
 #endif
 
         // light that reaches a surface under water: same attenuation the water pass applies to the bed seen from above
-        if (isUnderwaterFog() && !uwThroughSurface) outColor *= waterLightAtten(uwD);
+        if (isUnderwaterFog() && !uwThroughSurface) outColor *= waterLightAtten(uwD) * waterSceneDarken(uwD, -uwRs.y, dist);
 
         // mirror reflections on smooth surfaces
         uvec4 data16 = texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(
@@ -736,10 +739,10 @@ void main() {
             vec3 nRefl = ssrReflectionNormal(ngRaw, normal, viewDir);
             vec3 R = reflect(viewDir, nRefl);
 
-            float hitDist;
-            vec2 hitUv;
-            float confidence = traceSSR(s_SceneDepth, s_Normal,
-                worldPos + normal * (0.02 + dist * 0.002), R, hitUv, hitDist);
+            // The ray march, the previous frame colour at the hit and the temporal anti ghosting are done once by the
+            // ScreenSpaceReflections material. Here the reflection is only a sampler read.
+            vec4 ssr = sampleSSR(s_SSRTexture, uv, texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
+            float confidence = ssr.a;
 
             // rays that hit nothing see the sky, if this surface is open to it
             float skyLight = float(data16.a & 0xFFu) / 255.0;
@@ -756,7 +759,7 @@ void main() {
 #endif
             skyRefl = hdrLimit(skyRefl, HDR_REFL_MAX);
             vec3 miss = mix(outColor, skyRefl, skyVisible);
-            vec3 hitColor = san(applyAerial(textureLod(s_DiffuseLighting, hitUv, 0.0).rgb, R, hitDist));
+            vec3 hitColor = san(ssr.rgb);   // already fogged: it is the previous frame colour at the hit
             vec3 reflection = mix(miss, hitColor, san(confidence));
 
             // One scalar weight for what gets replaced, the metal tint goes into the reflection. A per channel mix
@@ -773,7 +776,8 @@ void main() {
 #if UW_OUTSIDE_FOG
         if (seeThrough) {
             // water leg: same fog function as when the camera dives, along the path the light really took
-            outColor = applyWaterFog(outColor * waterLightAtten(uwD), waterPath * WATER_FOG_DENSITY, waterDir);
+            outColor = applyWaterFog(outColor * waterLightAtten(uwD) * waterSceneDarken(uwD, -uwRs.y, waterPath * WATER_FOG_DENSITY),
+                waterPath * WATER_FOG_DENSITY, waterDir);
             outColor *= mix(WATER_CENTER_TINT, vec3(1.0), pow(1.0 - clamp01(-pixelRay.y), WATER_CENTER_POWER));
         }
 #endif

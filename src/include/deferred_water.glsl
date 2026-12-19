@@ -58,6 +58,7 @@ SAMPLER2D(s_WaterDepth);
 SAMPLER2D(s_PreviousFrameAverageLuminance);
 SAMPLER2D(s_ColorMetalnessSubsurface);
 SAMPLER2D(s_Normal);
+SAMPLER2D(s_SSRTexture);              // reflections resolved by the ScreenSpaceReflections material (fix 48)
 USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 uniform vec4 FogSkyBlend;
 uniform vec4 AmbientLightParams;
@@ -69,6 +70,7 @@ uniform vec4 MoonDir;
 #include "lib/fog.glsl"
 #include "lib/materials.glsl"
 #include "lib/ssr.glsl"
+#include "lib/ssr_sample.glsl"
 #include "lib/direct_light.glsl"
 #include "lib/clouds.glsl"
 #include "lib/water_caustics.glsl"
@@ -113,41 +115,9 @@ layout(location = 3) in vec2 v_projPos;
 
 out vec4 fragColor;
 
-// This pass has no lit scene colour, so the reflected block is lit again from the G-buffer
-// (albedo, normal, lightmap, sun shadow map), the same data plain36 unpacks. No point lights.
-vec3 shadeHit(vec2 uv, vec3 fallback) {
-    vec4 data = texelFetch(s_ColorMetalnessSubsurface,
-        ivec2(uv * vec2(textureSize(s_ColorMetalnessSubsurface, 0))), 0);
-    if (dot(data.rgb, data.rgb) < 1e-5) return fallback;
-
-    uvec4 data16 = texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(
-        uv * vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0))), 0) & 0xFFFFu;
-    float skyLight = float(data16.a & 0xFFu) / 255.0;
-    vec3 blockLight = vec3(data16.g >> 8, data16.g & 0xFFu, data16.b >> 8) / 255.0
-        * (float(data16.b & 0xFFu) / 255.0);
-    float emissive = float(data16.r & 0xFFu) / 255.0;
-
-    vec3 albedo = toLinear(data.rgb) * (1.0 - unpackMetalness(data.a));
-    vec3 n = octToNdirSnorm(texelFetch(s_Normal,
-        ivec2(uv * vec2(textureSize(s_Normal, 0))), 0).rg);
-    vec3 lightDir = DirectionalLightSourceWorldSpaceDirection.xyz;
-
-    // position of the reflected surface, for the shadow map
-    vec3 ndc = vec3(uv * 2.0 - 1.0, sampleDepth(s_SceneDepth, uv));
-#if !TRANSPILE_TARGET__GLSL
-    ndc.y = -ndc.y;
-#endif
-    vec3 hitPos = projToWorld(ndc, u_invViewProj);
-
-    float NdL = clamp01(dot(n, lightDir));
-    float shadow = NdL > 0.0 ? calcDirectionalShadow(hitPos, n, lightDir, skyLight) : 0.0;
-
-    vec3 sun = v_absorbColor * NdL * shadow;
-    vec3 sky = v_scatterColor * SKY_AMBIENT_MULTIPLIER * skyLight * skyLight * mix(0.55, 1.0, n.y * 0.5 + 0.5);
-    return albedo * (sun + sky + blockLight + emissive * EMISSIVE_MATERIAL_INTENSITY);
-}
-
 void main() {
+    float exposure = texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r;
+
     // SceneDepth is the bed under the water. The surface has its own depth in WaterDepth: the position of this pixel is
     // the surface itself, wherever it is (sea, cave pool, mountain lake, waterfall).
     float depth = sampleDepth(s_SceneDepth, v_texcoord0);
@@ -199,11 +169,9 @@ void main() {
         float skyVisible = isOverworld(FogSkyBlend.g) ? smoothstep(0.5, 1.0, skyLight) : 0.0;
         vec3 skyRefl = skyVisible > 0.0 ? calcAerialColor(R) : vec3(0.0);
 
-        vec2 hitUv;
-        float hitDist;
-        float confidence = clamp01(san(traceSSR(s_SceneDepth, s_Normal,
-            worldPos + normal * (0.02 + dist * 0.002), R, hitUv, hitDist)));
-        hitDist = san(hitDist);
+        // Reflected scene: traced once by the ScreenSpaceReflections material from this same surface (WaterDepth + wave normal).
+        vec4 ssr = sampleSSR(s_SSRTexture, v_texcoord0, exposure);
+        float confidence = ssr.a;
 #if CLOUD_ENABLED
         // clouds only where the ray did not hit the scene (a mountain in the reflection hides them)
         if (skyVisible > 0.0 && confidence < 0.999) {
@@ -217,9 +185,7 @@ void main() {
         vec3 reflection = mix(outColor, skyRefl, skyVisible);
 
         if (confidence > 0.0) {
-            vec3 hitColor = san(shadeHit(hitUv, reflection));
-            hitColor = san(applyAerial(hitColor, R, hitDist));
-            reflection = mix(reflection, hitColor, confidence);
+            reflection = mix(reflection, san(ssr.rgb), confidence);   // previous frame colour: already lit and fogged
         }
 
         outColor = reflection;      // alpha = fresnel, so dst * (1 - F) + reflection * F
@@ -276,21 +242,13 @@ void main() {
         float fresnelUw = waterFresnelFromBelow(nDotV, WATER_IOR);
 
         vec3 reflection = waterFogColor(R);                        // miss: the medium
-        vec2 hitUv = vec2(0.0);
-        float hitDist = 0.0;
-        float confidence = dryAbove ? 0.0 : clamp01(san(traceSSR(s_SceneDepth, s_Normal,
-            worldPos + normal * (0.02 + dist * 0.002), R, hitUv, hitDist)));
-        hitDist = san(hitDist);
+        // The SSR buffer only holds a mirror for a REAL water surface (valid WaterDepth): there the ray started at the surface with
+        // the wave normal. Where the surface is not known (!wdOk) the buffer pixel belongs to the terrain behind it: no mirror trace.
+        vec4 ssr = sampleSSR(s_SSRTexture, v_texcoord0, exposure);
+        float confidence = (dryAbove || !wdOk) ? 0.0 : ssr.a;
         if (confidence > 0.0) {
-            // lit scene at the hit, lit through the water like the rest of the bed, then fogged along the ray
-            vec3 hitP = projToWorld(vec3(ssrUvToNdc(hitUv), sampleDepth(s_SceneDepth, hitUv)), u_invViewProj);
-            uint hitA = texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(
-                hitUv * vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0))), 0).a;
-            float hitD = (1.0 - float(hitA & 0xFFu) / 255.0) * WATER_SKY_BLOCKS;
-            // re-light the hit from the G-buffer; no albedo there -> keep the water medium
-            vec3 lit = san(shadeHit(hitUv, vec3(-1.0)));
-            vec3 hitColor = lit.x < 0.0 ? reflection : san(applyAerial(lit * waterLightAtten(hitD), R, hitDist));
-            reflection = mix(reflection, hitColor, confidence);
+            // previous frame colour at the hit (already lit and fogged under water)
+            reflection = mix(reflection, san(ssr.rgb), confidence);
         }
         // bright / dark ripples on the mirror: tilt of the wave against the flat surface
         float ripple = nDotV - clamp01(viewDir.y);

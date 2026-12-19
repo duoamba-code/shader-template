@@ -37,6 +37,20 @@ vec3 waterLightAtten(float depth) {
     return exp(-WATER_SIGMA_A * max(depth, 0.0) * WATER_SUN_PATH);
 }
 
+// Extra darkening of everything below the surface, from the sun: the bent sun ray travels depth / sin(elevation) blocks through the
+// water before it reaches a point (low sun = long path = dark), red dies first. Used for the camera inside AND outside the water.
+// The fog takes over what it hides: where the water in front of the point is already thick (fogPath) the scene is not darkened
+// a second time, only as much as the fog still lets it show.
+#define WATER_DARKEN_STRENGTH 0.85   // 0 = off, 1 = full
+#define WATER_DARKEN_RATE 0.9        // extinction of the sun path per block (times WATER_SIGMA_T)
+vec3 waterSceneDarken(float depth, float sunDown, float fogPath) {
+    float path = max(depth, 0.0) / max(sunDown, 0.15);
+    vec3 dark = exp(-WATER_SIGMA_T * path * WATER_DARKEN_RATE);
+    dark = mix(vec3(1.0), dark, WATER_DARKEN_STRENGTH);
+    float visible = waterAvg(waterTransmittance(fogPath));   // 1 = no fog in front, 0 = the fog hides the scene
+    return mix(vec3(1.0), dark, visible);
+}
+
 // Radiance of the water body (what the scattering particles send to the eye), per unit (sigmaS / sigmaT).
 // dir = direction the camera looks / the ray travels: the medium is a bit brighter looking up.
 vec3 waterMediumLight(vec3 dir) {

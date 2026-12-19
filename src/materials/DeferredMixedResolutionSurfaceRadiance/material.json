@@ -9,6 +9,7 @@
         "EmissiveAmbientLinearRoughness",
         "Normal",
         "PreviousFrameAverageLuminance",
+        "SSRTexture",
         "ScatteringBuffer",
         "SceneDepth",
         "ShadowCascades",

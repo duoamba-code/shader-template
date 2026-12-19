@@ -19,7 +19,7 @@ template with the author's permission after removing the author's own features.
 
 Atmospheric scattering, cumulus/cirrus/end clouds, cloud shadows, air/morning/rain fog, volumetric light
 (froxel passes are empty compute), caustics, water waves, rain ripples, rain wetness, GGX specular, IBL,
-screen space reflections (all passes output nothing), bloom blend, AgX tonemapper, Purkinje, auto exposure,
+screen space reflections (since fix 48 they live in the ScreenSpaceReflections material, see CHANGES_FIX48.md), bloom blend, AgX tonemapper, Purkinje, auto exposure,
 water extinction, and the custom biome/fog/lighting/atmosphere/water pack data and textures.
 
 ## Where to start

@@ -70,6 +70,17 @@ USAMPLER2D(s_GbufferRoughness);
 #include "lib/space_transf.glsl"
 #include "lib/ssr.glsl"
 
+// ---- temporal resolve ----------------------------------------------------------------------------------------------
+#define SSR_TEMPORAL 1                // 0 = no accumulation (the raw reprojected colour of this frame)
+#define SSR_TEMPORAL_BLEND 0.12       // weight of the new frame at rest (lower = smoother, slower to follow)
+#define SSR_TEMPORAL_BLEND_FAST 0.60  // weight of the new frame when the pixel moves fast on the screen
+#define SSR_MOTION_START_PX 1.5       // screen motion (pixels per frame) where the blend starts to speed up
+#define SSR_MOTION_END_PX 24.0        // ... and where it is at SSR_TEMPORAL_BLEND_FAST
+#define SSR_TEMPORAL_GAMMA 1.25       // half size of the colour box, in standard deviations of the 3x3 neighbourhood
+#define SSR_TEMPORAL_MIRROR 1.0       // 1 = smooth surfaces reproject the history by the mirror image (virtual point behind the surface), 0 = by the surface
+#define SSR_CLIP_REJECT_START 0.04    // history clipped by more than this (tonemapped colour distance) = the image changed: ...
+#define SSR_CLIP_REJECT_END 0.35      // ... the new frame takes over completely at this distance
+
 // ---- engine parameters, each with a fallback ----------------------------------------------------------------------------
 float ssrRoughCutoff() {
     float c = SSRRoughnessCutoffParams.x;
@@ -101,17 +112,6 @@ int ssrRefineSteps() {
 float ssrNoise(vec2 p) {
     return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
 }
-
-// ---- temporal resolve ----------------------------------------------------------------------------------------------
-#define SSR_TEMPORAL 1                // 0 = no accumulation (the raw reprojected colour of this frame)
-#define SSR_TEMPORAL_BLEND 0.12       // weight of the new frame at rest (lower = smoother, slower to follow)
-#define SSR_TEMPORAL_BLEND_FAST 0.60  // weight of the new frame when the pixel moves fast on the screen
-#define SSR_MOTION_START_PX 1.5       // screen motion (pixels per frame) where the blend starts to speed up
-#define SSR_MOTION_END_PX 24.0        // ... and where it is at SSR_TEMPORAL_BLEND_FAST
-#define SSR_TEMPORAL_GAMMA 1.25       // half size of the colour box, in standard deviations of the 3x3 neighbourhood
-#define SSR_TEMPORAL_MIRROR 1.0       // 1 = smooth surfaces reproject the history by the mirror image (virtual point behind the surface), 0 = by the surface
-#define SSR_CLIP_REJECT_START 0.04    // history clipped by more than this (tonemapped colour distance) = the image changed: ...
-#define SSR_CLIP_REJECT_END 0.35      // ... the new frame takes over completely at this distance
 
 // The water prepass writes roughness = 0 AND emissive = 0 (data0.r == 0) into the G-buffer: that is how a water surface pixel is recognised here
 // (Mirai uses albedo == 0, which is not a buffer of this material).

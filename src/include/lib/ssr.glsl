@@ -12,7 +12,10 @@
 
 #define SSR_STEPS 64            // max coarse steps
 #define SSR_STRIDE_MIN 1.5      // pixels per step for short rays (long rays use a larger stride)
-#define SSR_REFINE_STEPS 6      // binary search steps
+#define SSR_REFINE_STEPS 6      // binary search steps (engine: SSRRayMarchingParams.w when it is set)
+#define SSR_STEP_GROWTH 0.035   // each step is this much longer than the one before: fine steps at the surface (contact, thin objects), coarse far away.
+                                // A constant stride skips thin objects (holes) and leaves stair steps (banding); a growing one keeps both under control
+#define SSR_FAR_MIN 8.0         // blocks: a far plane below this is not a real value (unbound uniform): the define is used
 #define SSR_MAX_DIST 240.0      // blocks
 #define SSR_BIAS_ABS 0.02       // blocks: ray must be this far behind a surface to count as a hit
 #define SSR_BIAS_REL 0.004      // ... plus this fraction of the view depth (kills self intersection)
@@ -88,7 +91,10 @@ float ssrSceneW(sampler2D depthTex, vec2 uv, out bool sky) {
 }
 
 // Returns the confidence (0 = nothing hit). The caller reads the colour at hitUv.
-float traceSSR(sampler2D depthTex, sampler2D normalTex, vec3 origin, vec3 dir,
+// res = pixel size of the screen the ray is measured in (engine: ScreenSize.xy), maxDist = blocks (engine: far plane), jitter 0..1 = per pixel
+// offset of the first step (breaks the stair step pattern of a fixed stride), refineSteps = binary search steps.
+float ssrMarch(sampler2D depthTex, sampler2D normalTex, vec3 origin, vec3 dir,
+    vec2 res, float maxDist, int refineSteps, float jitter,
     out vec2 hitUv, out float hitDist) {
     hitUv = vec2(0.0);
     hitDist = 0.0;
@@ -97,7 +103,7 @@ float traceSSR(sampler2D depthTex, sampler2D normalTex, vec3 origin, vec3 dir,
     if (c0.w <= 0.05) return 0.0;
 
     // end point, clipped against the near plane
-    float rayLen = SSR_MAX_DIST;
+    float rayLen = maxDist;
     vec4 c1 = u_viewProj * vec4(origin + dir * rayLen, 1.0);
     if (c1.w < 0.05) {
         rayLen *= (c0.w - 0.05) / (c0.w - c1.w);
@@ -115,20 +121,20 @@ float traceSSR(sampler2D depthTex, sampler2D normalTex, vec3 origin, vec3 dir,
     float ty = dS.y > 1e-7 ? (1.0 - s0.y) / dS.y : (dS.y < -1e-7 ? -s0.y / dS.y : 1e9);
     float tEnd = min(1.0, min(tx, ty));
 
-    vec2 res = vec2(textureSize(depthTex, 0));
     float pixLen = length(dS * res) * tEnd;
     if (pixLen < 2.0) return 0.0;
 
-    float nSteps = min(float(SSR_STEPS), pixLen / SSR_STRIDE_MIN);
-    float dt = tEnd / nSteps;
+    float nSteps = clamp(floor(pixLen / SSR_STRIDE_MIN), 1.0, float(SSR_STEPS));
+    // step i is (1 + growth * i) times the first one; the first one is chosen so that all steps together span the segment
+    float ds0 = tEnd / (nSteps + SSR_STEP_GROWTH * nSteps * (nSteps - 1.0) * 0.5);
 
-    float t = 0.0;
+    float t = ds0 * jitter;
     float prevT = 0.0;
     float prevF = -1.0;
 
     for (int i = 0; i < SSR_STEPS; i++) {
         if (float(i) >= nSteps) break;
-        t += dt;
+        t = min(t + ds0 * (1.0 + SSR_STEP_GROWTH * float(i)), tEnd);
 
         vec2 uv = s0 + dS * t;
         float rayW = 1.0 / mix(k0, k1, t);
@@ -141,7 +147,8 @@ float traceSSR(sampler2D depthTex, sampler2D normalTex, vec3 origin, vec3 dir,
             // the ray went behind a surface between prevT and t: binary search the crossing
             float lo = prevT;
             float hi = t;
-            for (int j = 0; j < SSR_REFINE_STEPS; j++) {
+            for (int j = 0; j < 12; j++) {
+                if (j >= refineSteps) break;
                 float mid = 0.5 * (lo + hi);
                 bool midSky;
                 float midScene = ssrSceneW(depthTex, s0 + dS * mid, midSky);
@@ -185,6 +192,13 @@ float traceSSR(sampler2D depthTex, sampler2D normalTex, vec3 origin, vec3 dir,
         prevF = f;
     }
     return 0.0;
+}
+
+
+// The same march with the constants of this file (the final pass uses it).
+float traceSSR(sampler2D depthTex, sampler2D normalTex, vec3 origin, vec3 dir,
+    out vec2 hitUv, out float hitDist) {
+    return ssrMarch(depthTex, normalTex, origin, dir, vec2(textureSize(depthTex, 0)), SSR_MAX_DIST, SSR_REFINE_STEPS, 0.5, hitUv, hitDist);
 }
 
 #endif

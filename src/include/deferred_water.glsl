@@ -232,7 +232,7 @@ void main() {
             float camY = WAVE_WORLD_SIGN * WorldOrigin.y;
             float tWave = max(UW_WAVE_PLANE_Y_W - UW_SURFACE_DROP_W - camY, 1.0) / max(abs(viewDir.y), 0.03);
             vec3 surfW = viewDir * min(tWave, 400.0);
-            vec3 wn = waveNormal(surfW.xz + WAVE_WORLD_SIGN * WorldOrigin.xz, ViewPositionAndTime.w);
+            vec3 wn = waveNormal(surfW.xz + WAVE_WORLD_SIGN * WorldOrigin.xz, waterTime());   // same clock as the final pass (ViewPositionAndTime.w alone stands still here)
             normal = normalize(mix(wn, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, tWave)));
         }
         normal = normalize(vec3(normal.x * UW_WAVE_GAIN, normal.y, normal.z * UW_WAVE_GAIN));

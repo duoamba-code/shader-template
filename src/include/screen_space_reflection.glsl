@@ -2,8 +2,9 @@
 
 // ScreenSpaceReflections: the ONLY place where reflections are traced (fix 48).
 //
-//   SSRRayMarch          screen space march (lib/ssr.glsl traceSSR) from the G-buffer surface, or from the real water surface where
-//                        WaterDepth is valid. Writes the hit: rg = hit uv, b = distance from the origin, a = confidence (0 = no hit).
+//   SSRRayMarch          screen space march (lib/ssr.glsl traceSSR) from the G-buffer surface (the water surface is in the G-buffer too, with
+//                        the wave normal, exactly like Mirai). Only the 7 vanilla buffers of this material are read (fix 49: WaterDepth is not
+//                        a buffer of this material, the engine does not bind it here). Writes the hit: rg = hit uv, b = distance, a = confidence.
 //   SSRFillGaps          pass through (not needed, the march has no noise).
 //   SSRGetReflectedColor takes the previous frame colour (RasterColor) at the reprojected hit point, then resolves it over time:
 //                        reflection aware reprojection of the history, 3x3 neighbourhood colour clipping (variance box, tonemapped),
@@ -48,7 +49,6 @@ SAMPLER2D(s_GbufferNormal);
 SAMPLER2D(s_InputTexture);
 SAMPLER2D(s_RasterColor);
 SAMPLER2D(s_PreviousReflectionBuffer);
-SAMPLER2D(s_WaterDepth);
 USAMPLER2D(s_GbufferRoughness);
 
 #include "lib/common.glsl"
@@ -68,10 +68,13 @@ USAMPLER2D(s_GbufferRoughness);
 #define SSR_CLIP_REJECT_END 0.35      // ... the new frame takes over completely at this distance
 #define SSR_MISS_DECAY 0.5            // history confidence kept per frame on a pixel whose ray hit nothing (kills the ghost fade out)
 
-// WaterDepth is only a surface where it is in front of the scene depth (same test as the water passes)
-bool ssrWaterDepthValid(float wd, float sceneDepth) {
-    return wd > 0.01 && wd < 0.9999 && wd <= sceneDepth + 3e-5;
+// The water prepass writes roughness = 0 AND emissive = 0 (data0.r == 0) into the G-buffer: that is how a water surface pixel is recognised here
+// (Mirai uses albedo == 0, which is not a buffer of this material).
+bool ssrIsWaterTexel(uint dataR) {
+    return dataR == 0u;
 }
+
+vec3 ssrPos(vec3 c) { return max(san(c), vec3(0.0)); }
 
 // Previous frame uv of a camera relative world position (same convention as the motion vectors of the prepass:
 // the point is moved back by u_prevWorldPosOffset). false = behind the camera or outside the previous frame.
@@ -83,9 +86,11 @@ bool ssrPrevUv(vec3 worldPos, out vec2 prevUv) {
 
 // Tonemapped space for the temporal filter: one very bright texel (sun glint) cannot dominate the statistics.
 vec3 ssrTonemap(vec3 c) {
+    c = ssrPos(c);
     return c / (1.0 + max(c.r, max(c.g, c.b)));
 }
 vec3 ssrInvTonemap(vec3 t) {
+    t = clamp(san(t), vec3(0.0), vec3(0.998));      // never negative, never past the pole of the inverse
     return t / max(1.0 - max(t.r, max(t.g, t.b)), 0.002);
 }
 
@@ -111,7 +116,7 @@ bool ssrHitColor(ivec2 p, out vec3 color, out float conf, out float hitDist) {
     vec2 puv;
     if (!ssrPrevUv(hp, puv)) return false;
 
-    color = san(textureLod(s_RasterColor, puv, 0.0).rgb);
+    color = ssrPos(textureLod(s_RasterColor, puv, 0.0).rgb);
     conf = clamp(h.a, 0.0, 1.0);
     hitDist = h.b;
     return true;
@@ -132,13 +137,11 @@ void main() {
 #if SSR_RAY_MARCH_PASS
     // ---- surface of this pixel: the opaque G-buffer surface, or the real water surface -------------------------------
     float sceneDepth = sampleDepth(s_GbufferDepth, v_texcoord0);
-    float wdepth = sampleDepth(s_WaterDepth, v_texcoord0);
-    bool isWater = ssrWaterDepthValid(wdepth, sceneDepth);
-    vec3 worldPos = projToWorld(vec3(v_projPos, isWater ? wdepth : sceneDepth), u_invViewProj);
+    vec3 worldPos = projToWorld(vec3(v_projPos, sceneDepth), u_invViewProj);
     // geometric normal from the screen derivatives: must be taken in uniform control flow, before any return
     vec3 ngRaw = cross(dFdx(worldPos), dFdy(worldPos));
 
-    if (sceneDepth >= 0.99999 && !isWater) return;          // sky
+    if (sceneDepth >= 0.99999) return;                      // sky
 
     ivec2 nsz = textureSize(s_GbufferNormal, 0);
     vec3 normal = octToNdirSnorm(texelFetch(s_GbufferNormal,
@@ -147,6 +150,7 @@ void main() {
     uvec4 data16 = texelFetch(s_GbufferRoughness,
         clamp(ivec2(v_texcoord0 * vec2(rsz)), ivec2(0), rsz - 1), 0) & 0xFFFFu;
     float roughness = float(data16.r >> 8) / 255.0;
+    bool isWater = ssrIsWaterTexel(data16.r);
     float smoothness = pow(1.0 - smoothstep(SSR_ROUGH_START, SSR_ROUGH_END, roughness), SSR_SMOOTH_POWER);
     if (!isWater && smoothness < 0.002) return;             // too rough for a mirror
 
@@ -155,7 +159,7 @@ void main() {
 
     vec3 nRefl;
     if (isWater) {
-        // wave normal of the water prepass, facing the camera (the same two lines as the water pass)
+        // wave normal of the water prepass, facing the camera
         if (dot(normal, viewDir) > 0.0) normal = -normal;
         nRefl = normal;
     } else {
@@ -222,9 +226,7 @@ void main() {
 #if SSR_TEMPORAL
     // ---- history -----------------------------------------------------------------------------------------------------
     float sceneDepth = sampleDepth(s_GbufferDepth, v_texcoord0);
-    float wdepth = sampleDepth(s_WaterDepth, v_texcoord0);
-    bool isWater = ssrWaterDepthValid(wdepth, sceneDepth);
-    vec3 surf = projToWorld(vec3(v_projPos, isWater ? wdepth : sceneDepth), u_invViewProj);
+    vec3 surf = projToWorld(vec3(v_projPos, sceneDepth), u_invViewProj);
 
     vec2 uvSurf;
     bool histOk = ssrPrevUv(surf, uvSurf);
@@ -235,7 +237,7 @@ void main() {
         ivec2 rsz = textureSize(s_GbufferRoughness, 0);
         uvec4 d16 = texelFetch(s_GbufferRoughness,
             clamp(ivec2(v_texcoord0 * vec2(rsz)), ivec2(0), rsz - 1), 0) & 0xFFFFu;
-        float rough = isWater ? 0.0 : float(d16.r >> 8) / 255.0;
+        float rough = ssrIsWaterTexel(d16.r) ? 0.0 : float(d16.r >> 8) / 255.0;
         float smooth01 = 1.0 - smoothstep(SSR_ROUGH_START, SSR_ROUGH_END, rough);
         float ds = length(surf);
         vec3 virt = surf * ((ds + curDist) / max(ds, 1e-3));
@@ -255,7 +257,7 @@ void main() {
         vec3 histT = ssrTonemap(san(hist.rgb) / max(histA, 1e-3));
 
         // colour: clip into the variance box of the current neighbourhood (anything outside it is a ghost)
-        vec3 clipped = ssrClipAabb(mean, sigma * SSR_TEMPORAL_GAMMA + vec3(0.004), histT);
+        vec3 clipped = max(ssrClipAabb(mean, sigma * SSR_TEMPORAL_GAMMA + vec3(0.004), histT), vec3(0.0));
         float clipAmt = length(clipped - histT);
         // confidence: never more than the neighbourhood has this frame, and it dies fast on a pixel that hit nothing
         float aHist = min(histA, aMax);
@@ -275,7 +277,8 @@ void main() {
 #endif
 
     outA = clamp(san(outA), 0.0, 1.0);
-    fragData0 = vec4(san(ssrInvTonemap(outT)) * outA, outA);   // premultiplied: filters correctly where the confidence changes
+    if (outA < 0.002) return;                                  // fragData0 = 0
+    fragData0 = vec4(ssrInvTonemap(outT) * outA, outA);        // premultiplied: filters correctly where the confidence changes
 #endif
 }
 #endif //SHADER_STAGE__FRAGMENT

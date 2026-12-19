@@ -354,16 +354,16 @@ out vec4 fragData0;
 #define UW_SURF_BEYOND 0.85        // dry terrain must lie beyond (this x) the point where the ray crosses the nominal water surface. Far sea bed at the horizon (ray almost level)
                            // crosses the surface hundreds of blocks away, so it is water, not land above the surface
 #define UW_DRY_WATER_TINT 0.0      // 0..1 water fog (nominal leg) on top of that dry terrain; 0 = none (Mirai)
-#define UW_REFRACT_ABOVE 1         // 1 = terrain above the water, seen from below, is refracted through the surface like the sky (the only physical picture:
+// (fix 49, unused: no refraction) #define UW_REFRACT_ABOVE 1         // 1 = terrain above the water, seen from below, is refracted through the surface like the sky (the only physical picture:
                            // from under water nothing above the surface is seen at its real place). 0 = drawn straight, which doubles the scene next to the window
-#define UW_MISS_SKY 0              // 0 = where the warped fetch of a land pixel lands on water, the pixel keeps its own colour (no hole); 1 = sky there
-#define UW_WARP_DIST 48.0          // blocks: distance along the ray at which the refraction shift of the above-water picture is measured
+// (fix 49, unused: no refraction) #define UW_MISS_SKY 0              // 0 = where the warped fetch of a land pixel lands on water, the pixel keeps its own colour (no hole); 1 = sky there
+// (fix 49, unused: no refraction) #define UW_WARP_DIST 48.0          // blocks: distance along the ray at which the refraction shift of the above-water picture is measured
 #define UW_SURF_DEBUG 0            // 1 = tint: green = terrain seen through the surface, red = window with a real surface, blue = window on the nominal path
 #define UW_SURFACE_NORMAL 1        // 1 = refract the window with the normal stored at the pixel (the one the water pass uses)
-#define UW_SNELL_REFRACT 1         // 1 = refracted window (march); 0 = the part above the water is seen straight
+// (fix 49, unused: no refraction) #define UW_SNELL_REFRACT 1         // 1 = refracted window (march); 0 = the part above the water is seen straight
 #define UW_MIRAI_GATE 1            // 1 = Mirai rule: water fog under water only on pixels INSIDE the water body (mask / wet sky light); dry terrain above the surface gets the air shading
-#define SNELL_BEND_TERRAIN 1.0     // 0..1: how much of the physical bend (IOR 1.33) is applied to land / buildings / blocks seen through the surface from below. 0 = no shift (stays in place), 1 = full physical
-#define SNELL_BEND_SKY 1.0         // 0..1: same for open sky + clouds (the Snell window itself)
+// (fix 49, unused: no refraction) #define SNELL_BEND_TERRAIN 1.0     // 0..1: how much of the physical bend (IOR 1.33) is applied to land / buildings / blocks seen through the surface from below. 0 = no shift (stays in place), 1 = full physical
+// (fix 49, unused: no refraction) #define SNELL_BEND_SKY 1.0         // 0..1: same for open sky + clouds (the Snell window itself)
 #define SNELL_SURFACE_DROP 1.0     // blocks: the surface used for the window / terrain-through-surface is moved this far DOWN (bigger = lower).
                            // Use it when the Snell effect starts at the top of buildings instead of at the water line (e.g. a block on the surface)
 #define SNELL_EDGE_START 0.78      // sin^2 of the refracted angle where the window starts to fade (1 = critical angle, hard edge)
@@ -596,7 +596,9 @@ void main() {
 #endif
     // Open sky AND the terrain above the water are both seen through the surface: both go through the refracted ray below,
     // so the geometry above the waterline is bent too (it used to stay where it is, only the sky was refracted).
-    bool window = isUnderwaterFog() && viewDir.y > 0.03 && (depth >= 1.0 || (uwThroughSurface && UW_REFRACT_ABOVE != 0));
+    // Fix 49: no refraction any more. The window is only the OPEN SKY seen from below; terrain / buildings above the water are drawn where they
+    // are by the normal terrain path below (water fog only on the leg camera -> surface, uwThroughSurface).
+    bool window = isUnderwaterFog() && viewDir.y > 0.03 && depth >= 1.0;
     // Geometric fact, no measurement: the water surface is in FRONT of the dry terrain this ray hits. Without this the
     // nominal path put the "surface" behind nearby terrain, the refracted ray never found it and a hard border that
     // followed the player cut the picture.
@@ -607,85 +609,38 @@ void main() {
     bool windowTIR = false;     // total internal reflection: only the mirror (water pass) is seen here
     vec3 outColor;
     if (window) {
-        vec3 surf = viewDir * tSurf;
-        // What is shown where the window is closed (beyond the critical angle, or a wrongly classified wall): the pixel's own
-        // fogged colour, never a flat fog colour. Only open sky (nothing hit) falls back to the plain fog colour.
-        // Terrain BEHIND the surface (uwThroughSurface) is above the water: only the leg camera -> surface is water, never the whole distance.
-        // Beyond the window (total internal reflection) the surface is a mirror of the underwater world, NOT a hole: nothing above the water
-        // may show there. Only the medium is left; the water pass adds the mirror (bed / objects) on top.
+        // Open sky seen from under water = the real sky (the same sky + clouds as above the water, one evaluation, no refraction, no warp
+        // fetch) inside the Snell cone. The cone edge (critical angle) is the only thing the waves still shape: it ripples with the water clock.
         vec3 winFallback = waterFogColor(viewDir);
-        // Wave lookup position: where the ray crosses a WORLD-FIXED plane (absolute y). tSurf is a nominal length measured from
-        // the camera, so the xz it gave moved when the player moved up / down (the pattern followed the player's height).
+        // Wave lookup position: where the ray crosses a WORLD-FIXED plane (absolute y), so the pattern does not follow the player's height
         float camY = WAVE_WORLD_SIGN * WorldOrigin.y;
         float tWave = max((haveSurf ? surfYEff : UW_WAVE_PLANE_Y - SNELL_SURFACE_DROP) - camY, 1.0) / max(viewDir.y, 0.03);
         vec3 surfW = haveSurf ? surfPos : viewDir * tWave;
-        vec3 wn = waveNormal(surfW.xz + WAVE_WORLD_SIGN * WorldOrigin.xz, ViewPositionAndTime.w);
+        // waterTime(): ViewPositionAndTime.w alone is not advancing in this pass (the Snell waves stood still); same clock as caustics and shafts
+        vec3 wn = waveNormal(surfW.xz + WAVE_WORLD_SIGN * WorldOrigin.xz, waterTime());
         wn = normalize(mix(wn, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, tSurf)));
 #if UW_SURFACE_NORMAL
-        if (depth >= 1.0) {
-            // The water pass mirrors with the normal stored at this pixel; refract with the SAME normal so the window and
-            // the mirror agree (no patches where they differ). Only taken when the texel really holds a surface normal.
+        {
+            // The water pass mirrors with the normal stored at this pixel: use the same one so the cone edge and the mirror agree.
             vec3 sn = octToNdirSnorm(texture(s_Normal, uv).rg);
             if (abs(sn.y) > 0.5) wn = vec3(sn.x, abs(sn.y), sn.z);
         }
 #endif
         wn = normalize(vec3(wn.x * UW_WAVE_GAIN, wn.y, wn.z * UW_WAVE_GAIN));
-        vec3 tdir = refract(viewDir, -wn, WATER_IOR);
-        outColor = waterFogColor(viewDir);                 // total reflection: the water pass covers it
-        // the window fades out towards the critical angle instead of being cut (a hard circle); the water pass adds the
-        // mirror with the exact Fresnel on top
         float cosI = clamp(dot(viewDir, wn), 0.0, 1.0);
         float sin2t = WATER_IOR * WATER_IOR * (1.0 - cosI * cosI);
         float windowW = 1.0 - smoothstep(SNELL_EDGE_START, 1.0, sin2t);
-        if (dot(tdir, tdir) > 0.5) {
-            tdir = normalize(tdir);
-            // weaker bend: blend the refracted ray back towards the straight view ray (terrain keeps its place much better)
-#if UW_SNELL_REFRACT
-            tdir = normalize(mix(viewDir, tdir, uwThroughSurface ? SNELL_BEND_TERRAIN : SNELL_BEND_SKY));
-#else
-            tdir = viewDir;   // no refraction: what is above the water is seen where it is
-#endif
-            // No march. The picture above the water is the scene warped by ONE smooth screen shift: where a point of the REFRACTED ray
-            // lands on the screen minus where it lands on the straight ray, at the fixed distance UW_WARP_DIST. One fetch per pixel;
-            // the shift does not depend on what is there, so nothing is skipped (no holes) and nothing is shown twice (no straight copy).
-            vec2 suv = uv;
-            bool onScreen = true;
-#if UW_SNELL_REFRACT
-            {
-                vec2 ua;
-                vec2 ub;
-                if (ssrProject(surf + viewDir * UW_WARP_DIST, ua) && ssrProject(surf + tdir * UW_WARP_DIST, ub)) suv = uv + (ub - ua);
-                else onScreen = false;     // the refracted direction is outside the picture: only the sky is known there
-            }
-#endif
-            onScreen = onScreen && all(greaterThan(suv, vec2(0.002))) && all(lessThan(suv, vec2(0.998)));
-            bool dryHit = false;
-            if (onScreen) {
-                float sd = sampleDepth(s_SceneDepth, suv);
-                if (sd < 1.0) {
-                    vec3 sp = projToWorld(vec3(ssrUvToNdc(suv), sd), u_invViewProj);
-                    float surfLevel = haveSurf ? surfYEff : (UW_WAVE_PLANE_Y - SNELL_SURFACE_DROP);
-                    dryHit = sp.y + camY > surfLevel - 0.05;      // land / building above the water (absolute height, the mask range does not matter)
-                }
-                if (dryHit) outColor = san(textureLod(s_DiffuseLighting, suv, 0.0).rgb);
-            }
-            if (!dryHit) {
-                if (onScreen && uwThroughSurface && UW_MISS_SKY == 0) {
-                    outColor = san(textureLod(s_DiffuseLighting, uv, 0.0).rgb);   // the shift landed on water: keep this pixel, never a hole
-                } else {
-                    outColor = calcOpenSkyColor(tdir);
+        if (sin2t < 1.0) {
+            outColor = calcSkyOrFogColor(viewDir);
 #if CLOUD_ENABLED
-                    outColor = applyClouds(outColor, surf, tdir, 1e6, gl_FragCoord.xy, SubPixelOffset.xy,
-                        CLOUD_REFL_STEPS, CLOUD_REFL_LSTEPS);
+            outColor = applyClouds(outColor, vec3(0.0), viewDir, 1e6, gl_FragCoord.xy, SubPixelOffset.xy, CLOUD_STEPS, CLOUD_LSTEPS);
 #endif
-                    outColor = clamp(san(outColor), vec3(0.0), vec3(SNELL_HDR_MAX));
-                }
-            }
+            outColor = clamp(san(outColor), vec3(0.0), vec3(SNELL_HDR_MAX));
             outColor = applyWaterFog(outColor, tSurf, viewDir);   // only the leg inside the water
             outColor = mix(winFallback, outColor, windowW);
         } else {
-            outColor = winFallback;
-            windowTIR = depth >= 1.0;
+            outColor = winFallback;                            // total reflection: the water pass covers it with the mirror
+            windowTIR = true;
         }
     } else if (depth < 1.0) {
         outColor = texture(s_DiffuseLighting, uv).rgb;

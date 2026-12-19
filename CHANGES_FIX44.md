@@ -13,3 +13,5 @@
   tempat aslinya; semua yang di atas permukaan hanya terlihat lewat sinar yang dibiaskan. `UW_REFRACT_ABOVE` sekarang 1: bangunan / darat di atas air ikut dibiaskan
   bersama langit (satu gambar). `UW_MISS_SKY 1`: kalau sinar bias sebuah piksel darat tidak menemukan apa pun di layar, yang tampil langit, bukan salinan lurus piksel itu.
   Perbaikan garis horizon (`UW_SURF_BEYOND`) tetap.
+
+- Fix 46: error build `!UW_MISS_SKY` (operator ! pada konstanta int di GLSL) diganti `UW_MISS_SKY == 0`. Hanya pass DeferredMixedResolutionSurfaceRadiance yang gagal; 52 pass lain termasuk RenderChunkPrepass (POM) berhasil dikompilasi.

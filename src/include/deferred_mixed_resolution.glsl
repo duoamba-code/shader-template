@@ -662,7 +662,7 @@ void main() {
                 L *= 1.7;
             }
 #endif
-            if (!hit && uwThroughSurface && !UW_MISS_SKY) {
+            if (!hit && uwThroughSurface && UW_MISS_SKY == 0) {
                 // the march left the screen: keep the terrain of this pixel instead of punching a sky hole
                 outColor = san(textureLod(s_DiffuseLighting, uv, 0.0).rgb);
             } else if (!hit && terrainAbove) {

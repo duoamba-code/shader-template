@@ -47,6 +47,8 @@ void main() {
 #else
 uniform vec4 FogColor;
 uniform vec4 FogAndDistanceControl;
+uniform vec4 CameraIsUnderwater;   // already in the vanilla material (Mirai uses it the same way)
+#define UW_CAMERA_UNIFORM 1
 uniform vec4 RenderChunkFogAlpha;
 uniform vec4 SunDir;
 uniform vec4 SunColor;

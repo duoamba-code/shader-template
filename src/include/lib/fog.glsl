@@ -29,7 +29,13 @@
 #define UW_DETECT_END_ENABLED 0   // 1 = also use the fog end (UW_DETECT_END_MAX)
 #define UW_DETECT_END_MAX 0.0
 #define UW_DETECT_END_START 8.0
+// Camera under water, like Mirai (deferred_water.glsl): the engine uniform CameraIsUnderwater.r. A pass that declares the uniform
+// defines UW_CAMERA_UNIFORM before including this file. The fog start test stays as a second source (OR) for game versions where
+// the uniform is not filled; the camera state is the same for the whole frame, there is no per pixel guess.
 bool isUnderwaterFog() {
+#if UW_CAMERA_UNIFORM
+    if (CameraIsUnderwater.r > 0.0) return true;
+#endif
     bool byStart = FogAndDistanceControl.r < UW_DETECT_START_MAX;
 #if UW_DETECT_END_ENABLED
     byStart = byStart || (FogAndDistanceControl.r < UW_DETECT_END_START && FogAndDistanceControl.g < UW_DETECT_END_MAX);

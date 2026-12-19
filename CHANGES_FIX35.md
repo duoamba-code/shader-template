@@ -17,3 +17,39 @@
   Hitungan kasar tekstur enc: dulu sampai ~35 evaluasi x 32 fetch, sekarang ~15 evaluasi x 24 fetch.
 - SSR: `SSR_STEPS` 96 -> 64, refine 7 -> 6 (stride tiap langkah ikut membesar untuk ray panjang).
 - Belum dikompilasi.
+
+# Fix 37 — POM: garis melengkung dan posisi goyah
+Dugaan penyebab (dari screenshot sudut landai):
+- Geseran parallax = kedalaman x tan(sudut) tumbuh tanpa batas di sudut landai. Dulu dipotong dengan `POM_MAX_SHIFT` (skala nonlinear) dan POM mati mendadak di `POM_MIN_VN`
+  -> garis tile melengkung dan ada tepi bergerigi. Sekarang kedalaman memudar halus antara `POM_MIN_VN` 0.10 dan `POM_GRAZE_VN` 0.45 (geseran tetap kecil, tanpa pemotongan).
+- Ukuran tile diukur dari invers matriks J yang tidak stabil di sudut landai, jadi ukuran "bernapas" per piksel -> gambar bergoyang. Sekarang ukuran tile dihitung dari
+  |d(uv) x ukuran atlas| / |d(blok)| (tanpa invers, dibobot sumbu layar yang lebih baik), lalu di-snap ke pangkat dua terdekat (toleransi 12%) atau bilangan bulat.
+  Sudut tile juga di-snap ke texel bulat bila selisihnya < 0.2 texel. Kerangka tile jadi identik di setiap piksel.
+- Layer pencarian: minimum 6 (dulu 4), pengurangan menurut jarak maksimum 25% (dulu 50%), supaya hasil hit tidak meloncat saat jarak berubah.
+- Debug: `POM_DEBUG_SOURCE 1` merah = kerangka tile ditolak. Belum dikompilasi.
+
+# Fix 38 — Snell window tanpa refraksi + deteksi kamera bawah air dari uniform (seperti Mirai)
+- Mirai tidak punya batas permukaan/bawah air per piksel. Ia hanya memakai uniform engine `CameraIsUnderwater.r` (status kamera, satu nilai per frame)
+  di pass air; Snell window-nya cuma mengatur alpha, tanpa membelokkan adegan di atas air. Jadi refraksi window dihapus, bukan deteksinya yang diganti.
+- `UW_SNELL_REFRACT 0` (deferred_mixed_resolution.glsl): bagian atas air (langit + daratan di atas permukaan) dilihat lurus, tanpa march refraksi. 1 = kembali ke window terbias.
+- Fog bocor: tepi window (`windowW` < 1) memudar ke `winFallback`, yang memberi fog air sepanjang SELURUH jarak ke terrain di belakang permukaan.
+  Sekarang terrain di belakang permukaan (`uwThroughSurface`) hanya kena fog air sepanjang kaki kamera -> permukaan (`tSurf`).
+- `isUnderwaterFog()` (lib/fog.glsl): `CameraIsUnderwater.r > 0` ATAU tes fog start lama. Dipakai di pass akhir dan pass air (keduanya mendefinisikan `UW_CAMERA_UNIFORM`);
+  pass lain tetap memakai tes fog start. Pass akhir mendapat uniform lewat `materials/DeferredMixedResolutionSurfaceRadiance/uniforms/CameraIsUnderwater.json`
+  (format sama dengan `uniforms/Time.json` di Mirai). Kalau uniform itu tidak terisi di pass akhir, perilaku sama seperti sebelumnya (jatuh ke tes fog start).
+- Belum dikompilasi.
+
+# Fix 39 — refraksi Snell kembali, fog air memakai aturan Mirai
+- `UW_SNELL_REFRACT 1`: window terbias lagi (march refraksi seperti sebelum Fix 38). Fix 38 lain tetap: fog tepi window hanya sepanjang kaki kamera -> permukaan, deteksi `CameraIsUnderwater`.
+- `UW_MIRAI_GATE 1`: aturan `isWaterbody` Mirai. Dari bawah air, piksel yang menghadap ke atas, mengenai terrain, TIDAK di badan air (mask `SpecularLighting.r` = 1 dan sky light
+  utuh, `UW_DRY_STRICT`) dan tidak punya permukaan terukur dari `WaterDepth` dianggap daratan / bangunan di atas permukaan: dilihat lewat permukaan (`uwThroughSurface`),
+  bayangan udara normal, fog air hanya sepanjang jalur window nominal (`surfDist = tSurf`), bukan sepanjang seluruh jarak. Piksel di dalam badan air tetap memakai fog air penuh.
+- Belum dikompilasi.
+
+# Fix 40 — PBR lebih selektif + bayangan 40% lebih gelap
+- Refleksi permukaan adaptif (deferred_mixed_resolution.glsl, lib/ssr.glsl): `smoothness = (1 - smoothstep(0.16, 0.58, roughness))^SSR_SMOOTH_POWER (2)`, jadi pudar halus mengikuti roughness,
+  bukan menyala di semua blok yang berpotensi memantul. Sinar yang tidak mengenai apa-apa hanya memantulkan langit bila mengarah ke atas (`SSR_SKY_HORIZON`, R.y) dan makin sedikit
+  makin kasar permukaannya. Refleksi dari hit layar tidak dikurangi selain oleh kurva roughness.
+- Spekular ambient (lib/pbr.glsl `calcAmbientSpecular`): fade roughness 0.6..1.0 -> 0.35..0.9.
+- Bayangan: `SHADOW_SKY_KEEP 0.60` (lib/common.glsl). Sky ambient di dalam bayangan dikali 0.6 (40% lebih gelap) lewat `shadowLambertFactor`; area terang, gua (tanpa sky light), dan block light tidak berubah.
+- Belum dikompilasi.

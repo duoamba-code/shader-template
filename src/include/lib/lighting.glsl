@@ -84,7 +84,8 @@ float diffuseDirect(vec3 n, vec3 l) {
 // normal map instead of turning flat. Returns a factor <= 1 for the SKY ambient only.
 float shadowLambertFactor(float shadow, float lambert, float skyLightmap) {
     float inShadow = (1.0 - shadow) * smoothstep(0.3, 0.9, skyLightmap);
-    return mix(1.0, mix(1.0 - SHADOW_LAMBERT_STRENGTH, 1.0, lambert), inShadow);
+    // SHADOW_SKY_KEEP: the sky ambient inside shadow is not held up, it is cut by (1 - keep) on top of the Lambert term
+    return mix(1.0, mix(1.0 - SHADOW_LAMBERT_STRENGTH, 1.0, lambert) * SHADOW_SKY_KEEP, inShadow);
 }
 
 #endif

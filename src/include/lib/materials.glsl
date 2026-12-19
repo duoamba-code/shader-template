@@ -10,7 +10,7 @@
 #define POM_ENABLED 1
 #endif
 #define POM_DEPTH 0.14          // depth of the surface in blocks (1.0 = a full block)
-#define POM_MIN_STEPS 4         // ray-march layers when the shift is tiny (the binary refine makes the hit exact)
+#define POM_MIN_STEPS 6         // ray-march layers when the shift is tiny (the binary refine makes the hit exact)
 #define POM_MAX_STEPS 40        // ray-march layers at grazing angles
 #define POM_STEPS_PER_TEXEL 0.7 // layers per texel of parallax shift (more shift in texels = more layers)
 #define POM_HIRES_BLUR 0.5      // blur of the height lookups on 64x+ textures (mip bias per doubling above 32px)
@@ -19,6 +19,7 @@
 #define POM_FADE_END 30.0       // blocks: off beyond here
 #define POM_MAX_SHIFT 0.34      // max parallax shift in tiles; the depth is scaled down at grazing angles
 #define POM_MIN_VN 0.10         // no parallax below this cos(view, normal)
+#define POM_GRAZE_VN 0.45       // between POM_MIN_VN and this the depth fades in smoothly (shift = depth * tan(angle) grows without limit at grazing angles: it bent the lines)
 #define POM_AO 0.60             // ambient occlusion from the depth of the hit (0 = off)
 #define POM_ALBEDO_DARKEN 0.25  // extra albedo darkening in deep texels
 #define POM_TAA_JITTER 0        // 1 = per pixel noise on the ray start (not needed with the refine steps)
@@ -691,24 +692,29 @@ vec2 pomParallax(
     mat2 Qinv = mat2(dQy.y, -dQx.y, -dQy.x, dQx.x) / det;
     mat2 J = mat2(dux, duy) * Qinv;
 
-    // snap to an axis-aligned matrix (tiles are never skewed): removes derivative noise.
-    // A tile is square in TEXELS, not in uv: on a non-square atlas (very common for small / 16x packs, e.g. 256 x 128)
-    // the two columns of J have different lengths. The old check (equal length in uv) rejected every block of such an
-    // atlas -> no parallax at all, only the normal map. Each column is now measured in texels of its own atlas axis.
+    // Orientation: each column of J snapped to the atlas axis it points along (the direction of a column is accurate even
+    // at grazing angles; its LENGTH is not: J comes from an inverse that is ill conditioned there, which made the tile
+    // size breathe from pixel to pixel = the picture swam and lines bent).
     vec2 atlasSize = vec2(textureSize(matTexture, 0));
     vec2 c0 = J[0];
     vec2 c1 = J[1];
     bool c0u = abs(c0.x) > abs(c0.y);
     bool c1u = abs(c1.x) > abs(c1.y);
-    float L0 = length(c0);
-    float L1 = length(c1);
-    if (!(L0 > 1e-8) || !(L1 > 1e-8)) { dbgSource = 5.0; return uv; }
-    float T0 = L0 * (c0u ? atlasSize.x : atlasSize.y);   // tile size in texels along column 0
-    float T1 = L1 * (c1u ? atlasSize.x : atlasSize.y);
-    float T = 0.5 * (T0 + T1);
-    if (abs(T0 - T1) > POM_FRAME_TOLERANCE * T) { dbgSource = 5.0; return uv; }
-    // columns must hit different atlas axes (perpendicular), else the frame is garbage
-    if (c0u == c1u) { dbgSource = 5.0; return uv; }
+    if (c0u == c1u) { dbgSource = 5.0; return uv; }      // columns must hit different atlas axes, else the frame is garbage
+    // Size: a tile is square in TEXELS, so |d(uv) * atlasSize| = T * |d(block)| for ANY direction on screen. No matrix
+    // inverse, weighted by the better conditioned screen axis.
+    float lx = length(dQx);
+    float ly = length(dQy);
+    float wx = lx * lx;
+    float wy = ly * ly;
+    if (!(wx + wy > 1e-14)) { dbgSource = 5.0; return uv; }
+    float Tx = length(dux * atlasSize) / max(lx, 1e-7);
+    float Ty = length(duy * atlasSize) / max(ly, 1e-7);
+    float T = (Tx * wx + Ty * wy) / (wx + wy);
+    if (min(wx, wy) > 0.25 * max(wx, wy) && abs(Tx - Ty) > POM_FRAME_TOLERANCE * T) { dbgSource = 5.0; return uv; }
+    // tile sizes are whole texels, almost always powers of two: snap, so the frame is exactly the same in every pixel
+    float tP2 = exp2(floor(log2(max(T, 1.0)) + 0.5));
+    T = abs(T - tP2) < 0.12 * tP2 ? tP2 : floor(T + 0.5);
     c0 = c0u ? vec2(sign(c0.x) * T / atlasSize.x, 0.0) : vec2(0.0, sign(c0.y) * T / atlasSize.y);
     c1 = c1u ? vec2(sign(c1.x) * T / atlasSize.x, 0.0) : vec2(0.0, sign(c1.y) * T / atlasSize.y);
     J = mat2(c0, c1);
@@ -717,6 +723,12 @@ vec2 pomParallax(
     PomTile tile;
     tile.J = J;
     tile.origin = uv - J * localF;
+    {
+        // tile corners lie on whole texels: remove what is left of the derivative noise (only when it is close to a corner)
+        vec2 oT = tile.origin * atlasSize;
+        vec2 oR = floor(oT + 0.5);
+        if (all(lessThan(abs(oT - oR), vec2(0.2)))) tile.origin = oR / atlasSize;
+    }
     tile.Rinv = inverse(J) * mat2(1.0 / atlasSize.x, 0.0, 0.0, 1.0 / atlasSize.y);   // texel direction -> tile-local (normalised where used)
     tile.tilePx = vec2(T);
     if (tile.tilePx.x < 4.0 || tile.tilePx.x > 4096.0) { dbgSource = 5.0; return uv; }
@@ -805,6 +817,7 @@ vec2 pomParallax(
     float depthScale = POM_DEPTH * fade * lowRes
         * (fromNormal ? POM_NORMAL_ONLY_DEPTH : 1.0) * (fromAlbedo ? POM_ALBEDO_DEPTH : 1.0)
         * (fromEnc ? POM_ENC_DEPTH : 1.0);
+    depthScale *= smoothstep(POM_MIN_VN, POM_GRAZE_VN, vn);
     vec2 dTot = shiftDir * depthScale;
     float len = length(dTot);
     if (len > POM_MAX_SHIFT) dTot *= POM_MAX_SHIFT / len;   // scale, do not clamp: no smearing
@@ -816,7 +829,7 @@ vec2 pomParallax(
     // low-res tiles: a layer never moves more than one texel (1-texel features of pixel art must not be skipped);
     // fewer layers with distance, the binary search below makes the hit exact anyway
     float spt = tile.tilePx.x <= 32.0 ? 1.0 : POM_STEPS_PER_TEXEL;
-    float distK = 1.0 - 0.5 * smoothstep(8.0, POM_FADE_END, dist);
+    float distK = 1.0 - 0.25 * smoothstep(8.0, POM_FADE_END, dist);
     int steps = int(clamp((shiftPx * spt + 0.5) * distK, float(POM_MIN_STEPS), float(maxSteps)));
     float layer = 1.0 / float(steps);
     float rayD = noise * layer;                    // 0 unless POM_TAA_JITTER

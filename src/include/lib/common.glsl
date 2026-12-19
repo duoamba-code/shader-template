@@ -28,6 +28,7 @@
 #define DIRECT_DIFFUSE_LAMBERT 1     // 1 = true Lambert on the normal-mapped normal, 0 = soft wrap
 #define RELIEF_BLOCK_STRENGTH 0.85   // how strongly bumps facing away from the light block it
 #define SHADOW_LAMBERT_STRENGTH 0.55 // sky ambient inside shadow is multiplied by Lambert (0 = off)
+#define SHADOW_SKY_KEEP 0.60         // share of the sky ambient that is left INSIDE shadow (0.60 = shadows 40% darker; 1 = unchanged)
 #define HEMI_AMBIENT_STRENGTH 0.45   // normal-based sky ambient (replaces vanilla face shading)
 
 // ---- Light balance / exposure / look ------------------------------------

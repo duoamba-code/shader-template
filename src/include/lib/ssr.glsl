@@ -18,8 +18,10 @@
 #define SSR_THICK_ABS 0.45      // blocks: assumed depth of an object behind its surface
 #define SSR_THICK_REL 0.03      // ... plus this fraction of the view depth
 #define SSR_EDGE_FADE 0.05      // fade of the hit near the screen border
-#define SSR_ROUGH_START 0.30    // full mirror below this roughness
-#define SSR_ROUGH_END 0.60      // no reflection above this roughness
+#define SSR_ROUGH_START 0.16    // full mirror below this roughness
+#define SSR_ROUGH_END 0.58      // no reflection above this roughness
+#define SSR_SMOOTH_POWER 2.0    // fade curve: >1 = the reflection fades out faster as the roughness grows (adaptive, not on / off)
+#define SSR_SKY_HORIZON 0.30    // a missed ray only shows sky when it points up: fades in from R.y = -0.02 to this value
 
 #define SSR_NORMAL_SMOOTH 0.65  // 0 = reflect the mapped normal, 1 = reflect the flat face (no sparkles)
 

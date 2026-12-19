@@ -149,7 +149,7 @@ vec3 calcAmbientSpecular(
     float occ = specularOcclusion(nDotV, vanillaAOTerm(ao), roughness);
 
     // fade very rough surfaces out so they do not shimmer
-    float fade = 1.0 - smoothstep(0.6, 1.0, roughness);
+    float fade = 1.0 - smoothstep(0.35, 0.9, roughness);
     return env * brdf * occ * fade * SPECULAR_INTENSITY;
 }
 

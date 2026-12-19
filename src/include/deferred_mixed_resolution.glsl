@@ -247,6 +247,8 @@ void main() {
 #if SURFACE_RADIANCE_UPSCALE_PASS
 uniform vec4 FogColor;
 uniform vec4 FogAndDistanceControl;
+uniform vec4 CameraIsUnderwater;   // camera state from the engine (same as Mirai); used by isUnderwaterFog()
+#define UW_CAMERA_UNIFORM 1
 uniform vec4 RenderChunkFogAlpha;
 uniform vec4 SunDir;
 uniform vec4 MoonDir;
@@ -348,6 +350,8 @@ out vec4 fragData0;
 #define UW_REFRACT_ABOVE 1         // 1 = terrain above the water, seen from below, is refracted through the surface like the sky
 #define UW_SURF_DEBUG 0            // 1 = tint: green = terrain seen through the surface, red = window with a real surface, blue = window on the nominal path
 #define UW_SURFACE_NORMAL 1        // 1 = refract the window with the normal stored at the pixel (the one the water pass uses)
+#define UW_SNELL_REFRACT 1         // 1 = refracted window (march); 0 = the part above the water is seen straight
+#define UW_MIRAI_GATE 1            // 1 = Mirai rule: water fog under water only on pixels INSIDE the water body (mask / wet sky light); dry terrain above the surface gets the air shading
 #define SNELL_BEND_TERRAIN 1.0     // 0..1: how much of the physical bend (IOR 1.33) is applied to land / buildings / blocks seen through the surface from below. 0 = no shift (stays in place), 1 = full physical
 #define SNELL_BEND_SKY 1.0         // 0..1: same for open sky + clouds (the Snell window itself)
 #define SNELL_SURFACE_DROP 1.0     // blocks: the surface used for the window / terrain-through-surface is moved this far DOWN (bigger = lower).
@@ -554,6 +558,16 @@ void main() {
     float surfDist = haveSurf ? length(surfPos) : 0.0;
     // terrain BEHIND the surface (an island, a building above the water): seen through the surface, not part of the water body
     bool uwThroughSurface = isUnderwaterFog() && haveSurf && depth < 1.0 && dist - surfDist > UW_THROUGH_MARGIN;
+#if UW_MIRAI_GATE
+    // Mirai: isWaterbody (SpecularLighting.r < 1) decides which medium a pixel is in. Under water, a pixel that looks UP, hits terrain and is NOT in
+    // the water body (mask 1, sky light untouched) is dry land / a building above the surface: it is seen through the surface (air shading, only
+    // the camera -> surface leg is water), even when WaterDepth did not give the surface there. Without it that terrain got water fog over its
+    // whole distance.
+    if (!uwThroughSurface && isUnderwaterFog() && !haveSurf && depth < 1.0 && viewDir.y > 0.03
+        && !waterBodyAt(uv) && waterDepthAt(uv) < UW_DRY_STRICT) {
+        uwThroughSurface = true;
+    }
+#endif
     // Open sky AND the terrain above the water are both seen through the surface: both go through the refracted ray below,
     // so the geometry above the waterline is bent too (it used to stay where it is, only the sky was refracted).
     bool window = isUnderwaterFog() && viewDir.y > 0.03 && (depth >= 1.0 || (uwThroughSurface && UW_REFRACT_ABOVE != 0));
@@ -562,6 +576,7 @@ void main() {
     // followed the player cut the picture.
     if (depth < 1.0) tSurf = min(tSurf, dist * 0.95);
     if (isUnderwaterFog() && haveSurf) tSurf = max(surfDist, 0.5);
+    if (uwThroughSurface && !haveSurf) surfDist = tSurf;   // no measured surface: the nominal water leg (already limited to in front of the terrain)
 
     bool windowTIR = false;     // total internal reflection: only the mirror (water pass) is seen here
     vec3 outColor;
@@ -569,7 +584,8 @@ void main() {
         vec3 surf = viewDir * tSurf;
         // What is shown where the window is closed (beyond the critical angle, or a wrongly classified wall): the pixel's own
         // fogged colour, never a flat fog colour. Only open sky (nothing hit) falls back to the plain fog colour.
-        vec3 winFallback = depth < 1.0 ? applyWaterFog(san(texture(s_DiffuseLighting, uv).rgb), dist, viewDir)
+        // Terrain BEHIND the surface (uwThroughSurface) is above the water: only the leg camera -> surface is water, never the whole distance.
+        vec3 winFallback = depth < 1.0 ? applyWaterFog(san(texture(s_DiffuseLighting, uv).rgb), uwThroughSurface ? tSurf : dist, viewDir)
                                        : waterFogColor(viewDir);
         // Wave lookup position: where the ray crosses a WORLD-FIXED plane (absolute y). tSurf is a nominal length measured from
         // the camera, so the xz it gave moved when the player moved up / down (the pattern followed the player's height).
@@ -597,10 +613,15 @@ void main() {
         if (dot(tdir, tdir) > 0.5) {
             tdir = normalize(tdir);
             // weaker bend: blend the refracted ray back towards the straight view ray (terrain keeps its place much better)
+#if UW_SNELL_REFRACT
             tdir = normalize(mix(viewDir, tdir, uwThroughSurface ? SNELL_BEND_TERRAIN : SNELL_BEND_SKY));
+#else
+            tdir = viewDir;   // no refraction: what is above the water is seen where it is
+#endif
             // screen space march of the refracted ray through the scene above the water
             bool hit = false;
             float L = 0.75;
+#if UW_SNELL_REFRACT
             for (int i = 0; i < 8; i++) {
                 vec3 P = surf + tdir * L;
                 vec2 suv;
@@ -618,6 +639,7 @@ void main() {
                 }
                 L *= 1.7;
             }
+#endif
             if (!hit && uwThroughSurface) {
                 // the march left the screen: keep the terrain of this pixel instead of punching a sky hole
                 outColor = san(textureLod(s_DiffuseLighting, uv, 0.0).rgb);
@@ -682,8 +704,8 @@ void main() {
         uvec4 data16 = texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(
             uv * vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0))), 0) & 0xFFFFu;
         float roughness = float(data16.r >> 8) / 255.0;
-        float smoothness = 1.0 - smoothstep(SSR_ROUGH_START, SSR_ROUGH_END, roughness);
-        if (smoothness > 0.0 && !isUnderwaterFog() && !seeThrough) {
+        float smoothness = pow(1.0 - smoothstep(SSR_ROUGH_START, SSR_ROUGH_END, roughness), SSR_SMOOTH_POWER);
+        if (smoothness > 0.002 && !isUnderwaterFog() && !seeThrough) {
             vec4 data = texture(s_ColorMetalnessSubsurface, uv);
             vec3 normal = octToNdirSnorm(texture(s_Normal, uv).rg);
             vec3 f0 = mix(vec3(0.04), toLinear(data.rgb), unpackMetalness(data.a));
@@ -700,6 +722,9 @@ void main() {
             // rays that hit nothing see the sky, if this surface is open to it
             float skyLight = float(data16.a & 0xFFu) / 255.0;
             float skyVisible = isOverworld(FogSkyBlend.g) ? smoothstep(0.5, 1.0, skyLight) : 0.0;
+            // adaptive sky mirror: a ray that missed only reflects the sky when it points up, and the less so the rougher the surface
+            // (the sky is not a mirror image on a matte block, only the lobe of the roughness remains)
+            skyVisible *= smoothstep(-0.02, SSR_SKY_HORIZON, R.y) * mix(0.35, 1.0, smoothness);
             vec3 skyRefl = skyVisible > 0.0 ? calcAerialColor(R) : vec3(0.0);
 #if CLOUD_ENABLED
             if (skyVisible > 0.0 && confidence < 1.0) {

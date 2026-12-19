@@ -563,8 +563,11 @@ void main() {
     // the water body (mask 1, sky light untouched) is dry land / a building above the surface: it is seen through the surface (air shading, only
     // the camera -> surface leg is water), even when WaterDepth did not give the surface there. Without it that terrain got water fog over its
     // whole distance.
+    // The mask is NOT used here any more: it is the sun projection of the water, it also covers walls above the water, and where it said
+    // "water" the wall kept the water fog over its whole distance (patches / see-through building). Only the sky light decides: a
+    // face that looks up from below and has (almost) no water above it is above the water.
     if (!uwThroughSurface && isUnderwaterFog() && !haveSurf && depth < 1.0 && viewDir.y > 0.03
-        && !waterBodyAt(uv) && waterDepthAt(uv) < UW_DRY_STRICT) {
+        && waterDepthAt(uv) < UW_DRY_DEPTH) {
         uwThroughSurface = true;
     }
 #endif
@@ -585,8 +588,9 @@ void main() {
         // What is shown where the window is closed (beyond the critical angle, or a wrongly classified wall): the pixel's own
         // fogged colour, never a flat fog colour. Only open sky (nothing hit) falls back to the plain fog colour.
         // Terrain BEHIND the surface (uwThroughSurface) is above the water: only the leg camera -> surface is water, never the whole distance.
-        vec3 winFallback = depth < 1.0 ? applyWaterFog(san(texture(s_DiffuseLighting, uv).rgb), uwThroughSurface ? tSurf : dist, viewDir)
-                                       : waterFogColor(viewDir);
+        // Beyond the window (total internal reflection) the surface is a mirror of the underwater world, NOT a hole: nothing above the water
+        // may show there. Only the medium is left; the water pass adds the mirror (bed / objects) on top.
+        vec3 winFallback = waterFogColor(viewDir);
         // Wave lookup position: where the ray crosses a WORLD-FIXED plane (absolute y). tSurf is a nominal length measured from
         // the camera, so the xz it gave moved when the player moved up / down (the pattern followed the player's height).
         float camY = WAVE_WORLD_SIGN * WorldOrigin.y;

@@ -73,6 +73,7 @@ uniform vec4 MoonDir;
 #include "lib/clouds.glsl"
 #include "lib/water_caustics.glsl"
 #include "lib/volumetric_rays.glsl"
+#include "lib/water_waves.glsl"
 
 // Flat water tint. Replace with your own water shading.
 #define WATER_TINT vec3(0.02, 0.07, 0.14)
@@ -97,6 +98,9 @@ uniform vec4 MoonDir;
 #define WATER_PREMULTIPLY 1
 #define WATER_DEBUG 0                 // 3 = surface depth source: R WaterDepth ok, G sea plane fallback | 2 = fract(time * 0.5) as grey (flashes if the clock works) | 5 = reflected sky + clouds
                                       // 6 = blend test: red with alpha 0. Water turns red = WATER_PREMULTIPLY 1, no change = 0
+#define UW_DRY_DEPTH_W 3.0            // same as UW_DRY_DEPTH of the final pass (keep equal)
+#define UW_WAVE_PLANE_Y_W WATER_SURFACE_Y   // same as UW_WAVE_PLANE_Y of the final pass
+#define UW_SURFACE_DROP_W 1.0         // same as SNELL_SURFACE_DROP of the final pass
 #define UW_TERRAIN_MIRROR 0.85        // mirror share over terrain seen through the surface from below (0 = never mirror terrain)
 #define UW_RIPPLE 2.5                 // ripple contrast of the mirror seen from below (0 = off)
 #define CLOUD_HDR_MAX 24.0            // cap on the sky + cloud colour used by the water reflection / Snell window
@@ -195,9 +199,9 @@ void main() {
         float skyVisible = isOverworld(FogSkyBlend.g) ? smoothstep(0.5, 1.0, skyLight) : 0.0;
         vec3 skyRefl = skyVisible > 0.0 ? calcAerialColor(R) : vec3(0.0);
 
-        vec2 hitUv;
-        float hitDist;
-        float confidence = clamp01(san(traceSSR(s_SceneDepth, s_Normal,
+        vec2 hitUv = vec2(0.0);
+        float hitDist = 0.0;
+        float confidence = dryAbove ? 0.0 : clamp01(san(traceSSR(s_SceneDepth, s_Normal,
             worldPos + normal * (0.02 + dist * 0.002), R, hitUv, hitDist)));
         hitDist = san(hitDist);
 #if CLOUD_ENABLED
@@ -248,6 +252,23 @@ void main() {
         // Mirror (total internal reflection beyond the critical angle) of the underwater scene: screen space
         // reflections of the bed / objects, the water medium itself where the ray hits nothing.
         vec3 normal = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
+        // Terrain above the water (nothing of the surface in this pixel's G-buffer): the sky light says it is dry, so the surface is in
+        // FRONT of it. Its mirror is full (outside the window), the trace is not started from the terrain, and the normal is the animated wave
+        // normal on the world-fixed plane (the same lookup as the final pass), not the wall's own normal (that made the patches).
+        bool dryAbove = false;
+        if (depth < 1.0 && !wdOk && viewDir.y > 0.03) {
+            uint sa = texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(gl_FragCoord.xy), 0).a;
+            dryAbove = (1.0 - float(sa & 0xFFu) / 255.0) * WATER_SKY_BLOCKS < UW_DRY_DEPTH_W;
+        }
+        // The G-buffer normal is only a surface normal where the surface itself was drawn (real WaterDepth) or on open sky;
+        // anywhere else (terrain behind the surface, texel not written -> flat = a mirror that never moves) take the animated wave normal.
+        if (dryAbove || (!wdOk && !(abs(normal.y) > 0.5 && depth >= 1.0))) {
+            float camY = WAVE_WORLD_SIGN * WorldOrigin.y;
+            float tWave = max(UW_WAVE_PLANE_Y_W - UW_SURFACE_DROP_W - camY, 1.0) / max(abs(viewDir.y), 0.03);
+            vec3 surfW = viewDir * min(tWave, 400.0);
+            vec3 wn = waveNormal(surfW.xz + WAVE_WORLD_SIGN * WorldOrigin.xz, ViewPositionAndTime.w);
+            normal = normalize(mix(wn, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, tWave)));
+        }
         normal = normalize(vec3(normal.x * UW_WAVE_GAIN, normal.y, normal.z * UW_WAVE_GAIN));
         if (dot(normal, viewDir) > 0.0) normal = -normal;          // faces the camera (down)
         vec3 R = reflect(viewDir, normal);
@@ -284,7 +305,7 @@ void main() {
         // camera depth). There the mirror is only blended in as far as the trace found something; otherwise the scene
         // (terrain + fog from the final pass) stays visible.
         // (with a valid WaterDepth the trace starts at the real surface, so the mirror is exact and stays full)
-        if (depth < 1.0 && !wdOk) alpha *= UW_TERRAIN_MIRROR * confidence;
+        if (depth < 1.0 && !wdOk && !dryAbove) alpha *= UW_TERRAIN_MIRROR * confidence;
     }
 
     // The glint is added on top of the alpha blended water: raise the alpha where it is bright and

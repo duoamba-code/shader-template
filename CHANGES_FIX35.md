@@ -53,3 +53,13 @@ Dugaan penyebab (dari screenshot sudut landai):
 - Spekular ambient (lib/pbr.glsl `calcAmbientSpecular`): fade roughness 0.6..1.0 -> 0.35..0.9.
 - Bayangan: `SHADOW_SKY_KEEP 0.60` (lib/common.glsl). Sky ambient di dalam bayangan dikali 0.6 (40% lebih gelap) lewat `shadowLambertFactor`; area terang, gua (tanpa sky light), dan block light tidak berubah.
 - Belum dikompilasi.
+
+# Fix 41 — di luar Snell window permukaan tidak tembus, gelombang dari bawah bergerak
+- Penyebab bangunan terlihat tembus dengan tambalan: (1) mask air (proyeksi matahari) juga mencakup dinding di atas air, jadi dinding yang "basah" menurut mask tidak pernah masuk jalur window dan
+  kena fog air penuh; (2) `winFallback` memakai warna terrain sendiri (hanya difog) di luar window; (3) pass air memakai normal G-buffer DINDING untuk Fresnel/mirror di piksel itu (tambalan), dan
+  `alpha *= UW_TERRAIN_MIRROR * confidence` membiarkan terrain terlihat.
+- Final pass: deteksi atas-air dari bawah hanya dari sky light (`UW_DRY_DEPTH`), mask tidak dipakai. `winFallback = waterFogColor(viewDir)`: di luar window hanya medium (cermin), tidak ada terrain.
+- Pass air: piksel terrain di atas air (`dryAbove`) memakai normal gelombang animasi di bidang dunia-tetap (lookup sama dengan final pass), tanpa trace dari terrain, alpha = Fresnel penuh.
+  Normal G-buffer hanya dipakai bila benar-benar normal permukaan (WaterDepth valid atau langit terbuka); selain itu normal gelombang animasi (`waveNormal`, `ViewPositionAndTime.w`),
+  sebelumnya texel yang tidak ditulis memberi normal datar sehingga cermin dari bawah tidak bergerak.
+- Belum dikompilasi.

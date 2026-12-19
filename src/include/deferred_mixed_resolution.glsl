@@ -352,7 +352,9 @@ out vec4 fragData0;
 #define UW_SURF_BEYOND 0.85        // dry terrain must lie beyond (this x) the point where the ray crosses the nominal water surface. Far sea bed at the horizon (ray almost level)
                            // crosses the surface hundreds of blocks away, so it is water, not land above the surface
 #define UW_DRY_WATER_TINT 0.0      // 0..1 water fog (nominal leg) on top of that dry terrain; 0 = none (Mirai)
-#define UW_REFRACT_ABOVE 0         // 1 = terrain above the water, seen from below, is refracted through the surface like the sky
+#define UW_REFRACT_ABOVE 1         // 1 = terrain above the water, seen from below, is refracted through the surface like the sky (the only physical picture:
+                           // from under water nothing above the surface is seen at its real place). 0 = drawn straight, which doubles the scene next to the window
+#define UW_MISS_SKY 1              // 1 = a refracted ray of terrain above the water that finds nothing on screen shows the sky, never the straight copy of the pixel
 #define UW_SURF_DEBUG 0            // 1 = tint: green = terrain seen through the surface, red = window with a real surface, blue = window on the nominal path
 #define UW_SURFACE_NORMAL 1        // 1 = refract the window with the normal stored at the pixel (the one the water pass uses)
 #define UW_SNELL_REFRACT 1         // 1 = refracted window (march); 0 = the part above the water is seen straight
@@ -660,7 +662,7 @@ void main() {
                 L *= 1.7;
             }
 #endif
-            if (!hit && uwThroughSurface) {
+            if (!hit && uwThroughSurface && !UW_MISS_SKY) {
                 // the march left the screen: keep the terrain of this pixel instead of punching a sky hole
                 outColor = san(textureLod(s_DiffuseLighting, uv, 0.0).rgb);
             } else if (!hit && terrainAbove) {

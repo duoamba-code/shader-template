@@ -3,6 +3,8 @@
 
 #include "common.glsl"
 
+#define IBL_SCALE 0.25   // Mirai's value; raise it if the reflections are too faint (water / glass: Fresnel is small at 0.02 - 0.04)
+
 SAMPLER2D(s_BrdfLUT);
 SAMPLERCUBEARRAY(s_SpecularIBLRecords);
 
@@ -55,12 +57,14 @@ vec3 indirectSpecular(
 
         float reflIntensity = 1.0 - sqrt(roughness);
         ilight = mix(ilight, skyProbe * occluder * reflIntensity, reflIntensity);
-        ilight = mix(ilight, ssr.rgb, ssr.a);
     }
+    // Mirai has this line inside the gate above: with the IBL off (iblParams.r == 0) there was no reflection at all. The SSR of this
+    // pack is its own pass, so it applies on its own.
+    ilight = mix(ilight, ssr.rgb, ssr.a);
 
     float cost = clamp(dot(-worldDir, normal), 0.0, 1.0);
     vec2 envDFG = texture(s_BrdfLUT, vec2(cost, 1.0 - roughness)).rg;
-    return ilight * 0.25 * (f0 * envDFG.r + envDFG.g);
+    return ilight * IBL_SCALE * (f0 * envDFG.r + envDFG.g);
 }
 
 #endif

@@ -17,9 +17,11 @@
 #define POM_REFINE_STEPS 5      // binary search steps after the linear search (exact hit, no banding)
 #define POM_FADE_START 16.0     // blocks: full effect up to here
 #define POM_FADE_END 30.0       // blocks: off beyond here
-#define POM_MAX_SHIFT 0.34      // max parallax shift in tiles; the depth is scaled down at grazing angles
-#define POM_MIN_VN 0.10         // no parallax below this cos(view, normal)
-#define POM_GRAZE_VN 0.45       // between POM_MIN_VN and this the depth fades in smoothly (shift = depth * tan(angle) grows without limit at grazing angles: it bent the lines)
+#define POM_MAX_SHIFT 1.10      // max parallax shift in tiles (only reached at very grazing angles; a lower value bent the lines, see below)
+#define POM_MIN_VN 0.05         // no parallax below this cos(view, normal)
+#define POM_GRAZE_VN 0.18       // between POM_MIN_VN and this the depth fades in. The shift depth * V.xy / V.n of a flat face is a projective map (lines stay
+                                // straight); any depth gain that changes with the angle from pixel to pixel (this fade, POM_MAX_SHIFT) bends the lines,
+                                // so both only act at really grazing angles now (they used to start at cos 0.45 and 0.34 tiles)
 #define POM_AO 0.60             // ambient occlusion from the depth of the hit (0 = off)
 #define POM_ALBEDO_DARKEN 0.25  // extra albedo darkening in deep texels
 #define POM_TAA_JITTER 0        // 1 = per pixel noise on the ray start (not needed with the refine steps)

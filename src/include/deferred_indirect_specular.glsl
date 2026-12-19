@@ -7,6 +7,8 @@
 //   * no OVERWORLD_PRE_EXPOSURE_MUL scheme here (preExpMul = 1.0): the lighting of this pack is not scaled by it.
 //   * no atmosphere scatter colour for the water surface seen from below (this pack's DeferredWater pass draws the medium).
 
+#define INDIRECT_SSR_GATE 0     // 1 = Mirai: SSR only when SSRParameters.r > 0 (engine flag). 0 = always read SSRTexture (this pack's SSR pass runs regardless)
+#define INDIRECT_DEBUG 0        // 1 = shows R: SSRParameters.r > 0, G: IBLParameters.r > 0, B: confidence of SSRTexture (added to the scene: if nothing shows, the output of this pass is not used)
 #define INDIRECT_SPEC_WATER 1   // 1 = Mirai: the water surface is reflected here too (SSR + probe). The DeferredWater pass must not read SSRTexture then (WATER_PASS_SSR 0)
 
 ///////////////////////////////////////////////////////////
@@ -99,7 +101,7 @@ void main() {
         float preExpMul = 1.0;
 
         vec4 ssr = vec4(0.0);
-        if (SSRParameters.r > 0.0) {
+        if (INDIRECT_SSR_GATE == 0 || SSRParameters.r > 0.0) {
             ssr = texture(s_SSRTexture, v_texcoord0);
             // the SSR pass writes a plain colour; never let a bad texel (NaN, negative) reach the lighting
             ssr = vec4(max(san(ssr.rgb), vec3(0.0)), clamp(san(ssr.a), 0.0, 1.0));
@@ -131,6 +133,9 @@ void main() {
             );
         }
 
+#if INDIRECT_DEBUG == 1
+        outColor = vec3(SSRParameters.r > 0.0 ? 1.0 : 0.0, IBLParameters.r > 0.0 ? 1.0 : 0.0, ssr.a);
+#endif
         outColor = preExposeLighting(outColor.rgb * preExpMul, exposure);
     }
 

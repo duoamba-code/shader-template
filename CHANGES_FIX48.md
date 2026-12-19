@@ -32,3 +32,7 @@ the passes that apply it just read `s_SSRTexture`.
 - Not compiled here (no Lazurite / Albite in the sandbox). Test order: build, then water from above, then a polished block, then the camera under water.
 - Underwater, `WaterDepth` not valid (`!wdOk`): no mirror trace any more (the old trace started at the terrain behind the surface).
 - Tunables: `SSR_TEMPORAL*` at the top of `screen_space_reflection.glsl`. `SSR_TEMPORAL 0` = no accumulation, to check the raw result.
+
+## Fix 48b
+- Build error "vertex shader writes v_texcoord0 but the fragment shader doesn't declare it or unused" (SSRFillGaps): the pass read
+  `gl_FragCoord` instead of `v_texcoord0`, so the varying was removed. It reads `v_texcoord0` now.

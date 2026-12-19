@@ -175,8 +175,9 @@ void main() {
 #endif
 
 #if SSR_FILL_GAPS_PASS
+    // point fetch of the hit data (filtering would mix hit uvs); v_texcoord0 must be read here or the varying is dropped and the stages do not link
     ivec2 fsz = textureSize(s_InputTexture, 0);
-    fragData0 = texelFetch(s_InputTexture, clamp(ivec2(gl_FragCoord.xy), ivec2(0), fsz - 1), 0);
+    fragData0 = texelFetch(s_InputTexture, clamp(ivec2(v_texcoord0 * vec2(fsz)), ivec2(0), fsz - 1), 0);
 #endif
 
 #if SSR_GET_REFLECTED_COLOR_PASS

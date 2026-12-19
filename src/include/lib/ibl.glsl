@@ -3,7 +3,8 @@
 
 #include "common.glsl"
 
-#define IBL_SCALE 0.25   // Mirai's value; raise it if the reflections are too faint (water / glass: Fresnel is small at 0.02 - 0.04)
+#define IBL_SCALE 1.0    // Mirai uses 0.25. Here the reflection is F * the reflected colour (F from the BRDF LUT), so 1.0 is the physical value; 0.25 made the
+                         // reflection of water / non metals (F 0.04 - 0.14) a few percent of the picture = invisible
 
 SAMPLER2D(s_BrdfLUT);
 SAMPLERCUBEARRAY(s_SpecularIBLRecords);

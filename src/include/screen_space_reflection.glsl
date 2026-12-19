@@ -171,6 +171,9 @@ void main() {
     float hitDist;
     float conf = clamp(san(traceSSR(s_GbufferDepth, s_GbufferNormal,
         worldPos + normal * (0.02 + dist * 0.002), R, hitUv, hitDist)), 0.0, 1.0);
+    // Mirai fades the confidence with the roughness (calcRoughnessFading): a rough surface keeps the sky probe, only a smooth one shows the
+    // traced image. Without this the consumer mixes the full SSR image into rough surfaces (indirectSpecular: mix(probe, ssr, ssr.a)).
+    if (!isWater) conf *= smoothness;
     if (conf > 0.0) fragData0 = vec4(hitUv, clamp(san(hitDist), 0.0, 1000.0), conf);
 #endif
 

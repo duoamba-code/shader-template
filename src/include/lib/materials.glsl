@@ -22,6 +22,8 @@
 #define POM_GRAZE_VN 0.18       // between POM_MIN_VN and this the depth fades in. The shift depth * V.xy / V.n of a flat face is a projective map (lines stay
                                 // straight); any depth gain that changes with the angle from pixel to pixel (this fade, POM_MAX_SHIFT) bends the lines,
                                 // so both only act at really grazing angles now (they used to start at cos 0.45 and 0.34 tiles)
+#define POM_OUTWARD 1.0         // 1 = the relief stands OUT of the block face (the ray enters at the top of the relief, height above the face; the lowest
+                                // texels sit on the face), 0 = the old way: the surface sinks into the block. Between = half and half
 #define POM_AO 0.60             // ambient occlusion from the depth of the hit (0 = off)
 #define POM_ALBEDO_DARKEN 0.25  // extra albedo darkening in deep texels
 #define POM_TAA_JITTER 0        // 1 = per pixel noise on the ray start (not needed with the refine steps)
@@ -823,6 +825,12 @@ vec2 pomParallax(
     vec2 dTot = shiftDir * depthScale;
     float len = length(dTot);
     if (len > POM_MAX_SHIFT) dTot *= POM_MAX_SHIFT / len;   // scale, do not clamp: no smearing
+
+    // --- outward relief ---
+    // The same search as for a sunken surface, only the ray starts one full shift earlier: it enters the volume at the top of the relief,
+    // which stands POM_DEPTH blocks OUT of the face, and goes down to the face. depth 0 (white) = highest point, depth 1 = on the face.
+    // A ray that finds nothing ends on the face itself (hit depth 1 -> local + dTot * 1 = the original point).
+    localF -= dTot * POM_OUTWARD;
 
     // --- linear search along the ray ---
     // layers follow the shift in texels, so hi-res textures get enough of them (few layers = needles)

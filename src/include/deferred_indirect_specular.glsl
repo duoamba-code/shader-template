@@ -8,7 +8,8 @@
 //   * no atmosphere scatter colour for the water surface seen from below (this pack's DeferredWater pass draws the medium).
 
 #define INDIRECT_SSR_GATE 0     // 1 = Mirai: SSR only when SSRParameters.r > 0 (engine flag). 0 = always read SSRTexture (this pack's SSR pass runs regardless)
-#define INDIRECT_DEBUG 0        // 1 = shows R: SSRParameters.r > 0, G: IBLParameters.r > 0, B: confidence of SSRTexture (added to the scene: if nothing shows, the output of this pass is not used)
+#define INDIRECT_DEBUG 0        // 2 = shows the SSR image alone (ssr.rgb * ssr.a, no Fresnel): bright where the SSR pass found a hit.
+                                // 1 = shows R: SSRParameters.r > 0, G: IBLParameters.r > 0, B: confidence of SSRTexture (added to the scene: if nothing shows, the output of this pass is not used)
 #define INDIRECT_SPEC_WATER 1   // 1 = Mirai: the water surface is reflected here too (SSR + probe). The DeferredWater pass must not read SSRTexture then (WATER_PASS_SSR 0)
 
 ///////////////////////////////////////////////////////////
@@ -135,6 +136,8 @@ void main() {
 
 #if INDIRECT_DEBUG == 1
         outColor = vec3(SSRParameters.r > 0.0 ? 1.0 : 0.0, IBLParameters.r > 0.0 ? 1.0 : 0.0, ssr.a);
+#elif INDIRECT_DEBUG == 2
+        outColor = ssr.rgb * ssr.a;
 #endif
         outColor = preExposeLighting(outColor.rgb * preExpMul, exposure);
     }

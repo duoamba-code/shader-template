@@ -10,11 +10,11 @@
 #define POM_ENABLED 1
 #endif
 #define POM_DEPTH 0.14          // depth of the surface in blocks (1.0 = a full block)
-#define POM_MIN_STEPS 10        // ray-march layers when looking straight at the face
+#define POM_MIN_STEPS 4         // ray-march layers when the shift is tiny (the binary refine makes the hit exact)
 #define POM_MAX_STEPS 40        // ray-march layers at grazing angles
 #define POM_STEPS_PER_TEXEL 0.7 // layers per texel of parallax shift (more shift in texels = more layers)
 #define POM_HIRES_BLUR 0.5      // blur of the height lookups on 64x+ textures (mip bias per doubling above 32px)
-#define POM_REFINE_STEPS 6      // binary search steps after the linear search (exact hit, no banding)
+#define POM_REFINE_STEPS 5      // binary search steps after the linear search (exact hit, no banding)
 #define POM_FADE_START 16.0     // blocks: full effect up to here
 #define POM_FADE_END 30.0       // blocks: off beyond here
 #define POM_MAX_SHIFT 0.34      // max parallax shift in tiles; the depth is scaled down at grazing angles
@@ -35,7 +35,7 @@
 #define POM_GREY_TOLERANCE 0.012    // max channel difference (~3/255) that still counts as a grey texel
 // Low resolution tiles need more depth (in blocks) to show the same relief in texels: 16px -> x1.6,
 // 64px and above -> x1 (hi-res look unchanged).
-#define POM_LOWRES_DEPTH_MUL 1.6
+#define POM_LOWRES_DEPTH_MUL 1.25
 #define POM_LOWRES_PX_FULL 64.0
 
 // ---- RGB normal map without a heightmap (pebbles, cobble, rounded stones...) ----------------
@@ -46,12 +46,12 @@
 // height is rebuilt by walking POM_ENC_RADIUS texels in the 4 axis directions and summing those differences.
 // Before v10 these textures got NO parallax at all (only the normal map), which is why 16x showed no POM.
 #define POM_ENC_HEIGHT 1            // 1 = rebuild the height from the edge texels, 0 = use the brightness of the colour texture
-#define POM_ENC_RADIUS 4            // texels walked per direction (4 dirs x RADIUS texel fetches per height lookup)
+#define POM_ENC_RADIUS 3            // texels walked per direction (4 dirs x RADIUS texel fetches per height lookup)
 #define POM_ENC_GAIN 3.0            // height -> depth contrast (higher = deeper gaps)
 #define POM_ENC_DEPTH 1.0           // depth multiplier (x POM_DEPTH)
 #define POM_ENC_INVERT 0            // 1 if raised texels look like pits
-#define POM_ENC_MAX_STEPS 24        // ray-march layers cap for these textures
-#define POM_ENC_SHADOW_STEPS 5
+#define POM_ENC_MAX_STEPS 14        // ray-march layers cap for these textures
+#define POM_ENC_SHADOW_STEPS 4
 
 // ---- POM self shadow: the sun is marched through the same height field (pebbles shade each other) ----
 #define POM_SHADOW 1
@@ -86,6 +86,20 @@
 // tile and measures the relief of the ACTIVE source: weak -> its contrast is raised (never lowered), empty -> the
 // brightness of the colour texture is used instead. Packs that already have strong relief are not touched.
 #define POM_FRAME_TOLERANCE 0.30      // max difference (fraction) between the tile width and height in texels before the frame is rejected
+// Pixel-art filter for the height lookups of low-res tiles: plain bilinear turns 16x texels into round blobs. The blend
+// between two neighbouring texels is squeezed into a narrow band at the texel border (about one SCREEN pixel wide, never
+// narrower than POM_EDGE_MIN of a texel), so every texel keeps its own flat top and the edges stay antialiased.
+// 0 = plain bilinear (round), 1 = fully pixel aligned.
+#define POM_PIXEL_SHARP 0.85
+#define POM_EDGE_MIN 0.07
+// Relief normal (light independent self shadowing): the slope of the height field at the hit point is added to the normal,
+// so the lighting pass shades the sides of the relief that face away from the sun. Needs no light direction in the prepass.
+#define POM_RELIEF 1
+#define POM_RELIEF_MAX_PX 64.0        // tiles up to this size
+#define POM_RELIEF_STRENGTH 0.8
+#define POM_RELIEF_ENC 0.4            // weight when the pack already has edge encoded normals (they carry the edges too)
+#define POM_RELIEF_OTHER 0.7          // weight for heightmap / RGB normal sources
+#define POM_DEBUG_SHADOW 0            // 1 = show the POM self shadow factor (white = lit, dark = shadowed)
 #define POM_AUTO 1
 #define POM_AUTO_MAX_PX 64.0          // tiles up to this size (texels) are probed; bigger tiles keep the plain path
 #define POM_AUTO_GRID 4               // GRID x GRID texel fetches per pixel
@@ -349,10 +363,15 @@ void texturePBRMaterials(
 // ---------------------------------------------------------------------------------------------
 // One channel, bilinear, at the mip 0 of the atlas. The gather is centred on the midpoint of the 4 texels
 // (floor(p) + 1) so it never depends on rounding at a texel centre.
-float pomBilinearGather(sampler2D tex, vec2 uv, int ch) {
+float pomEdge(float f, float w) {
+    return w >= 0.499 ? f : smoothstep(0.5 - w, 0.5 + w, f);
+}
+
+float pomBilinearGather(sampler2D tex, vec2 uv, int ch, float w) {
     vec2 sz = vec2(textureSize(tex, 0));
     vec2 p = uv * sz - 0.5;
     vec2 f = fract(p);
+    f = vec2(pomEdge(f.x, w), pomEdge(f.y, w));
     vec2 c = (floor(p) + 1.0) / sz;
     // the gather component must be a compile-time constant, so branch on ch
     vec4 g;   // x = (i0,j1) y = (i1,j1) z = (i1,j0) w = (i0,j0)
@@ -395,6 +414,7 @@ struct PomTile {
     float lumMean;     // mean brightness of the tile (the "surface level" of the albedo height)
     float autoGain;    // POM_AUTO: contrast boost of the active source (1 = none)
     float hTop;        // POM_AUTO: heightmap level that counts as the top when the range is stretched
+    float edgeW;       // half width (texel fraction) of the blend band between texels; >= 0.5 = plain bilinear
 };
 
 vec2 pomTileUv(PomTile t, vec2 local) {
@@ -431,7 +451,7 @@ float pomHeightFromNormals(sampler2D tex, PomTile t, vec2 local) {
             vec3 n;
 #if POM_SMOOTH
             if (t.smoothNormal) {
-                n.xy = vec2(pomBilinearGather(tex, tapUv, 0), pomBilinearGather(tex, tapUv, 1)) * 2.0 - 1.0;
+                n.xy = vec2(pomBilinearGather(tex, tapUv, 0, 1.0), pomBilinearGather(tex, tapUv, 1, 1.0)) * 2.0 - 1.0;
                 n.z = sqrt(max(1.0 - dot(n.xy, n.xy), 0.0));
             } else
 #endif
@@ -470,6 +490,7 @@ float pomHeightFromEnc(sampler2D tex, PomTile t, vec2 local) {
     vec2 p = (t.nOrigin + t.nJ * fract(local)) * t.texSize - 0.5;   // texel centres sit on integers
     ivec2 c = ivec2(floor(p)) - t.encMin;
     vec2 f = fract(p);
+    f = vec2(pomEdge(f.x, t.edgeW), pomEdge(f.y, t.edgeW));
     vec4 h = vec4(0.0);   // corners: x = (0,0)  y = (1,0)  z = (0,1)  w = (1,1)
     for (int x = 1 - POM_ENC_RADIUS; x <= POM_ENC_RADIUS; x++) {
         vec4 e0 = pomFetchEnc(tex, t, c + ivec2(x, 0));
@@ -544,7 +565,7 @@ float pomDepthAt(sampler2D tex, PomTile t, vec2 local) {
         vec3 c;
 #if POM_SMOOTH
         if (t.smoothTex)
-            c = vec3(pomBilinearGather(tex, au, 0), pomBilinearGather(tex, au, 1), pomBilinearGather(tex, au, 2));
+            c = vec3(pomBilinearGather(tex, au, 0, t.edgeW), pomBilinearGather(tex, au, 1, t.edgeW), pomBilinearGather(tex, au, 2, t.edgeW));
         else
 #endif
         c = textureLod(tex, au, t.hLod).rgb;
@@ -555,7 +576,7 @@ float pomDepthAt(sampler2D tex, PomTile t, vec2 local) {
         vec2 hu = pomTileUvN(t, local);
         float h;
 #if POM_SMOOTH
-        if (t.smoothTex) h = pomBilinearGather(tex, hu, 0);
+        if (t.smoothTex) h = pomBilinearGather(tex, hu, 0, t.edgeW);
         else
 #endif
         h = textureLod(tex, hu, t.hLod).r;
@@ -587,8 +608,10 @@ vec2 pomParallax(
     vec3 lightDirIn,
     out float shadow,
     out float cavity,
-    out float dbgSource
+    out float dbgSource,
+    out vec3 relief
 ) {
+    relief = vec3(0.0);
     cavity = 1.0;
     shadow = 1.0;
     dbgSource = 0.0;
@@ -707,6 +730,10 @@ vec2 pomParallax(
     tile.fromEnc = false;
     tile.autoGain = 1.0;
     tile.hTop = 1.0;
+    {
+        float tpp = max(length(dux * atlasSize), length(duy * atlasSize));   // texels per screen pixel
+        tile.edgeW = mix(0.5, clamp(0.5 * tpp, POM_EDGE_MIN, 0.5), POM_PIXEL_SHARP);
+    }
     tile.texSize = atlasSize;
     {
         vec2 e0 = tile.nOrigin * atlasSize;
@@ -786,7 +813,11 @@ vec2 pomParallax(
     // layers follow the shift in texels, so hi-res textures get enough of them (few layers = needles)
     float shiftPx = length(dTot) * tile.tilePx.x;
     int maxSteps = fromNormal ? POM_NORMAL_MAX_STEPS : (fromEnc ? POM_ENC_MAX_STEPS : POM_MAX_STEPS);
-    int steps = int(clamp(shiftPx * POM_STEPS_PER_TEXEL + 0.5, float(POM_MIN_STEPS), float(maxSteps)));
+    // low-res tiles: a layer never moves more than one texel (1-texel features of pixel art must not be skipped);
+    // fewer layers with distance, the binary search below makes the hit exact anyway
+    float spt = tile.tilePx.x <= 32.0 ? 1.0 : POM_STEPS_PER_TEXEL;
+    float distK = 1.0 - 0.5 * smoothstep(8.0, POM_FADE_END, dist);
+    int steps = int(clamp((shiftPx * spt + 0.5) * distK, float(POM_MIN_STEPS), float(maxSteps)));
     float layer = 1.0 / float(steps);
     float rayD = noise * layer;                    // 0 unless POM_TAA_JITTER
     float surf = pomDepthAt(matTexture, tile, localF + dTot * rayD);
@@ -855,6 +886,21 @@ vec2 pomParallax(
                 shadow = 1.0 - clamp(occ, 0.0, 1.0) * lightUp * fade * POM_SHADOW_STRENGTH;
             }
         }
+    }
+#endif
+
+#if POM_RELIEF
+    if (tile.tilePx.x <= POM_RELIEF_MAX_PX) {
+        float rw = fromAlbedo ? 1.0 : (fromEnc ? POM_RELIEF_ENC : POM_RELIEF_OTHER);
+        vec2 pH = localF + dTot * hiD;
+        float e = 0.5 / tile.tilePx.x;
+        float gA = pomDepthAt(matTexture, tile, pH + vec2(e, 0.0)) - pomDepthAt(matTexture, tile, pH - vec2(e, 0.0));
+        float gB = pomDepthAt(matTexture, tile, pH + vec2(0.0, e)) - pomDepthAt(matTexture, tile, pH - vec2(0.0, e));
+        // surface z = -depthScale * depth, so the normal leans towards where the depth grows (slope in blocks per block)
+        vec2 g = clamp(vec2(gA, gB) * (depthScale / (2.0 * e)), vec2(-1.5), vec2(1.5));
+        vec3 eA = vec3(float(axA == 0), float(axA == 1), float(axA == 2));
+        vec3 eB = vec3(float(axB == 0), float(axB == 1), float(axB == 2));
+        relief = (eA * g.x + eB * g.y) * (POM_RELIEF_STRENGTH * rw * fade);
     }
 #endif
 

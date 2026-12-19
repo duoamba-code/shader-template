@@ -9,9 +9,9 @@
 // Camera is at the origin (camera relative world space).
 // Needs u_viewProj, u_invViewProj, lib/common.glsl (sampleDepth) and the G-buffer normal helpers.
 
-#define SSR_STEPS 96            // max coarse steps
+#define SSR_STEPS 64            // max coarse steps
 #define SSR_STRIDE_MIN 1.5      // pixels per step for short rays (long rays use a larger stride)
-#define SSR_REFINE_STEPS 7      // binary search steps
+#define SSR_REFINE_STEPS 6      // binary search steps
 #define SSR_MAX_DIST 240.0      // blocks
 #define SSR_BIAS_ABS 0.02       // blocks: ray must be this far behind a surface to count as a hit
 #define SSR_BIAS_REL 0.004      // ... plus this fraction of the view depth (kills self intersection)

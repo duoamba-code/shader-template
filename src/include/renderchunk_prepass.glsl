@@ -136,6 +136,7 @@ void main() {
 #if GEOMETRY_PREPASS_PASS || GEOMETRY_PREPASS_ALPHA_TEST_PASS
 
 uniform vec4 SubPixelOffset;
+uniform vec4 DirectionalLightSourceWorldSpaceDirection;   // the real sun / moon axis (declared in the material json too)
 uniform vec4 LightWorldSpaceDirection;   // light axis of the prepass (sun or moon); used by the POM self shadow
 SAMPLER2D(s_SeasonsTexture);
 
@@ -184,6 +185,10 @@ void main() {
     float pomCavity = 1.0;
     float pomShadow = 1.0;
     float pomSrc = 0.0;
+    vec3 pomRelief = vec3(0.0);
+    // light axis for the POM self shadow: the directional light of the deferred pipeline, the old uniform as fallback
+    vec3 pomLight = length(DirectionalLightSourceWorldSpaceDirection.xyz) > 0.5
+        ? DirectionalLightSourceWorldSpaceDirection.xyz : LightWorldSpaceDirection.xyz;
 #if POM_ACTIVE
     uv = pomParallax(
         s_MatTexture,
@@ -196,10 +201,11 @@ void main() {
         gradX,
         gradY,
         pomNoise(gl_FragCoord.xy, SubPixelOffset),
-        LightWorldSpaceDirection.xyz,
+        pomLight,
         pomShadow,
         pomCavity,
-        pomSrc
+        pomSrc,
+        pomRelief
     );
 #endif
 
@@ -232,6 +238,9 @@ void main() {
         else if (pomSrc > 0.5) dc = vec3(0.0, 1.0, 0.0);
         albedo.rgb = dc * mix(0.4, 1.0, pomCavity);
     }
+#endif
+#if POM_DEBUG_SHADOW && POM_ACTIVE
+    albedo.rgb = vec3(pomShadow);
 #endif
 #if POM_DEBUG_HEIGHT && POM_ACTIVE
     albedo.rgb = vec3(pomCavity);           // rebuilt height: raised = bright, deep = dark
@@ -272,11 +281,14 @@ void main() {
 
     vanillaAO *= pomCavity;   // deep texels also get less ambient light
 
+#if POM_ACTIVE && POM_RELIEF
+    normal = normalize(normal + pomRelief);   // slopes of the relief face / turn away from the sun in the lighting pass
+#endif
 #if POM_ACTIVE && POM_SHADOW
     // POM self shadow: the lighting pass has no height data, so a shadowed texel gets a normal that is
     // turned away from the light: its direct light (Lambert + relief block) fades out, ambient stays.
     if (pomShadow < 0.999) {
-        vec3 Ls = LightWorldSpaceDirection.xyz;
+        vec3 Ls = pomLight;
         float lsLen = length(Ls);
         if (lsLen > 0.5) {
             Ls /= lsLen;

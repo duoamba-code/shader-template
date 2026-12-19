@@ -13,7 +13,6 @@
         "SceneDepth",
         "ShadowCascades",
         "SpecularLighting",
-        "WaterDepth",
-        "SSRTexture"
+        "WaterDepth"
     ]
 }

@@ -1,5 +1,14 @@
 #include "lib/bgfx_uniforms.glsl"
 
+// DeferredIndirectSpecular, structured exactly like Mirai: the only reader of the engine's SSRTexture, SSR + sky probe (IBL) are combined
+// per pixel with the BRDF LUT, and the engine adds the result to the lit scene. What differs from Mirai is how SSRTexture is made
+// (the ScreenSpaceReflections material, screen_space_reflection.glsl: own march + temporal resolve).
+// Changes for this pack (everything else is Mirai):
+//   * no OVERWORLD_PRE_EXPOSURE_MUL scheme here (preExpMul = 1.0): the lighting of this pack is not scaled by it.
+//   * no atmosphere scatter colour for the water surface seen from below (this pack's DeferredWater pass draws the medium).
+
+#define INDIRECT_SPEC_WATER 1   // 1 = Mirai: the water surface is reflected here too (SSR + probe). The DeferredWater pass must not read SSRTexture then (WATER_PASS_SSR 0)
+
 ///////////////////////////////////////////////////////////
 // VERTEX SHADER
 ///////////////////////////////////////////////////////////
@@ -12,13 +21,15 @@ void main() {
 in vec3 a_position;
 in vec2 a_texcoord0;
 
-#if DO_INDIRECT_SPECULAR_UPSCALE_PASS
 layout(location = 0) out vec2 v_texcoord0;
+#if DO_INDIRECT_SPECULAR_SHADING_PASS
+layout(location = 1) out vec2 v_projPos;
 #endif
 
 void main() {
-#if DO_INDIRECT_SPECULAR_UPSCALE_PASS
     v_texcoord0 = a_texcoord0;
+#if DO_INDIRECT_SPECULAR_SHADING_PASS
+    v_projPos = a_position.xy * 2.0 - 1.0;
 #endif
     gl_Position = vec4(a_position.xy * 2.0 - 1.0, a_position.z, 1.0);
 }
@@ -36,12 +47,94 @@ void main() {
 }
 #endif //FALLBACK_PASS
 
-// Indirect specular (reflections). Empty in the template.
 #if DO_INDIRECT_SPECULAR_SHADING_PASS
+uniform vec4 ConvolutionType;
+uniform vec4 IBLParameters;
+uniform vec4 LastSpecularIBLIdx;
+uniform vec4 FogAndDistanceControl;
+uniform vec4 SSRParameters;
+uniform vec4 FogSkyBlend;
+
+SAMPLER2D(s_ColorMetalnessSubsurface);
+SAMPLER2D(s_Normal);
+SAMPLER2D(s_PreviousFrameAverageLuminance);
+SAMPLER2D(s_SceneDepth);
+SAMPLER2D(s_SSRTexture);
+USAMPLER2D(s_EmissiveAmbientLinearRoughness);
+
+#include "lib/materials.glsl"
+#include "lib/ibl.glsl"
+#include "lib/space_transf.glsl"
+
+layout(location = 0) in vec2 v_texcoord0;
+layout(location = 1) in vec2 v_projPos;
+
 out vec4 fragColor;
 
 void main() {
-    fragColor = vec4(0.0, 0.0, 0.0, 1.0);
+    float depth = sampleDepth(s_SceneDepth, v_texcoord0);
+    vec3 outColor = vec3(0.0);
+
+    if (depth < 1.0) {
+        vec3 projPos = vec3(v_projPos, depth);
+        vec3 worldPos = projToWorld(projPos, u_invViewProj);
+        vec3 worldDir = normalize(worldPos);
+
+        uvec4 data16 = texelFetch(s_EmissiveAmbientLinearRoughness,
+            ivec2(gl_FragCoord.xy), 0) & 0xFFFFu;
+        float skyLightmap = float(data16.a & 0xFFu) / 255.0;
+        float roughness = float(data16.r >> 8) / 255.0;
+
+        vec4 data = texture(s_ColorMetalnessSubsurface, v_texcoord0);
+        float metalness = unpackMetalness(data.a);
+        vec3 albedo = toLinear(data.rgb);
+
+        bool isWaterSurface = all(lessThan(data, vec4(EPS_4)));
+
+        vec3 f0 = isWaterSurface ? WATER_F0 : mix(DEFAULT_F0, albedo, metalness);
+
+        vec3 normal = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
+
+        float exposure = texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r;
+        float preExpMul = 1.0;
+
+        vec4 ssr = vec4(0.0);
+        if (SSRParameters.r > 0.0) {
+            ssr = texture(s_SSRTexture, v_texcoord0);
+            // the SSR pass writes a plain colour; never let a bad texel (NaN, negative) reach the lighting
+            ssr = vec4(max(san(ssr.rgb), vec3(0.0)), clamp(san(ssr.a), 0.0, 1.0));
+            ssr.rgb = unExposeLighting(ssr.rgb / preExpMul, exposure);
+        }
+
+        if (FogAndDistanceControl.r < EPS_4) {
+            // camera under water: Mirai mixes a scattering colour with the SSR on the water surface; this pack's water pass draws the
+            // medium, so only the SSR part of that branch is kept
+            if (isWaterSurface && INDIRECT_SPEC_WATER == 1) {
+                outColor = ssr.rgb * (ssr.a
+                    * smoothstep(0.8, 0.0, dot(normal, refract(worldDir, -normal, 1.333)))
+                    * exp(-length(worldPos) * 0.15));
+            }
+        } else if (isWaterSurface && INDIRECT_SPEC_WATER == 0) {
+            // the DeferredWater pass has its own mirror
+        } else {
+            float occluder = linearstep(0.85, 1.0, skyLightmap);
+            outColor = indirectSpecular(
+                IBLParameters,
+                ssr,
+                f0,
+                worldDir,
+                normal,
+                ConvolutionType.r,
+                LastSpecularIBLIdx.r,
+                roughness,
+                occluder
+            );
+        }
+
+        outColor = preExposeLighting(outColor.rgb * preExpMul, exposure);
+    }
+
+    fragColor = vec4(outColor, 1.0);
 }
 #endif //DO_INDIRECT_SPECULAR_SHADING_PASS
 

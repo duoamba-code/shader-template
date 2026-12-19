@@ -58,7 +58,10 @@ SAMPLER2D(s_WaterDepth);
 SAMPLER2D(s_PreviousFrameAverageLuminance);
 SAMPLER2D(s_ColorMetalnessSubsurface);
 SAMPLER2D(s_Normal);
-SAMPLER2D(s_SSRTexture);              // reflections resolved by the ScreenSpaceReflections material (fix 48)
+#define WATER_PASS_SSR 0   // 0 = Mirai: the SSR reflection of the water surface is added by DeferredIndirectSpecular, 1 = read s_SSRTexture here
+#if WATER_PASS_SSR
+SAMPLER2D(s_SSRTexture);
+#endif
 USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 uniform vec4 FogSkyBlend;
 uniform vec4 AmbientLightParams;
@@ -170,7 +173,11 @@ void main() {
         vec3 skyRefl = skyVisible > 0.0 ? calcAerialColor(R) : vec3(0.0);
 
         // Reflected scene: traced once by the ScreenSpaceReflections material from this same surface (WaterDepth + wave normal).
+        #if WATER_PASS_SSR
         vec4 ssr = sampleSSR(s_SSRTexture, v_texcoord0, exposure);
+#else
+        vec4 ssr = vec4(0.0);
+#endif
         float confidence = ssr.a;
 #if CLOUD_ENABLED
         // clouds only where the ray did not hit the scene (a mountain in the reflection hides them)
@@ -244,7 +251,11 @@ void main() {
         vec3 reflection = waterFogColor(R);                        // miss: the medium
         // The SSR buffer only holds a mirror for a REAL water surface (valid WaterDepth): there the ray started at the surface with
         // the wave normal. Where the surface is not known (!wdOk) the buffer pixel belongs to the terrain behind it: no mirror trace.
+        #if WATER_PASS_SSR
         vec4 ssr = sampleSSR(s_SSRTexture, v_texcoord0, exposure);
+#else
+        vec4 ssr = vec4(0.0);
+#endif
         float confidence = (dryAbove || !wdOk) ? 0.0 : ssr.a;
         if (confidence > 0.0) {
             // previous frame colour at the hit (already lit and fogged under water)

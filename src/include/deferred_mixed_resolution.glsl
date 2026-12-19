@@ -260,7 +260,6 @@ SAMPLER2D(s_SceneDepth);
 SAMPLER2D(s_WaterDepth);
 SAMPLER2D(s_DiffuseLighting);
 SAMPLER2D(s_SpecularLighting);
-SAMPLER2D(s_SSRTexture);              // reflections resolved by the ScreenSpaceReflections material (fix 48)
 SAMPLER2D(s_PreviousFrameAverageLuminance);
 SAMPLER2D(s_ColorMetalnessSubsurface);
 SAMPLER2D(s_Normal);
@@ -273,7 +272,6 @@ uniform vec4 FogSkyBlend;
 #include "lib/fog.glsl"
 #include "lib/materials.glsl"
 #include "lib/ssr.glsl"
-#include "lib/ssr_sample.glsl"
 #include "lib/volumetric_rays.glsl"
 #include "lib/clouds.glsl"
 #include "lib/water_common.glsl"
@@ -287,6 +285,7 @@ uniform vec4 FogSkyBlend;
 //  2. WATER_SEA_FALLBACK 1: when it is not there from outside, the surface is the sea plane (WATER_SURFACE_Y) at pixels inside the
 //     water body mask (the way fix 26 did it), so the fog + refraction still show.
 #define WATER_SEA_FALLBACK 1
+#define FINAL_PASS_MIRROR 0   // 0 = Mirai: no mirror in this pass (DeferredIndirectSpecular does it), 1 = old in-pass mirror (needs sampleSSR / SSRTexture)
 #define WATERMASK_ENABLED 1   // 1 = water body mask from the caustics pass (SpecularLighting.r < 1), 0 = below sea level + open sky
 bool waterBodyAt(vec2 uv) {
 #if WATERMASK_ENABLED
@@ -680,6 +679,9 @@ void main() {
         // light that reaches a surface under water: same attenuation the water pass applies to the bed seen from above
         if (isUnderwaterFog() && !uwThroughSurface) outColor *= waterLightAtten(uwD) * waterSceneDarken(uwD, -uwRs.y, dist);
 
+        // Reflections on smooth / metal surfaces are NOT done here: like Mirai they come from DeferredIndirectSpecular
+        // (SSR + sky probe, added by the engine). FINAL_PASS_MIRROR 1 brings back the old in-pass mirror.
+#if FINAL_PASS_MIRROR
         // mirror reflections on smooth surfaces
         uvec4 data16 = texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(
             uv * vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0))), 0) & 0xFFFFu;
@@ -696,7 +698,24 @@ void main() {
 
             // The ray march, the previous frame colour at the hit and the temporal anti ghosting are done once by the
             // ScreenSpaceReflections material. Here the reflection is only a sampler read.
+#if SSR_PBR_FROM_BUFFER
             vec4 ssr = sampleSSR(s_SSRTexture, uv, texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
+#else
+            // Traced right here (as before the SSR pass existed): the hit colour is the lit scene (DiffuseLighting) at the hit, fogged
+            // over the distance of the reflected ray. No SSRTexture, no previous frame, so no feedback loop.
+            vec4 ssr = vec4(0.0);
+            {
+                vec2 hitUv;
+                float hitDist;
+                float hitConf = clamp(san(traceSSR(s_SceneDepth, s_Normal,
+                    worldPos + nRefl * (0.02 + dist * 0.002), R, hitUv, hitDist)), 0.0, 1.0);
+                if (hitConf > 0.0) {
+                    vec3 hc = max(san(textureLod(s_DiffuseLighting, hitUv, 0.0).rgb), vec3(0.0));
+                    hc = applyAerial(hc, R, clamp(san(hitDist), 0.0, 1000.0));
+                    ssr = vec4(hdrLimit(hc, HDR_REFL_MAX), hitConf * smoothness);
+                }
+            }
+#endif
             float confidence = ssr.a;
 
             // rays that hit nothing see the sky, if this surface is open to it
@@ -726,6 +745,8 @@ void main() {
             // the direct sun / moon highlight stays on top
             outColor = mix(mirrored, max(mirrored, own), smoothstep(1.0, 3.0, luminance(own)));
         }
+
+#endif
 
         float airDist = dist;
 #if UW_OUTSIDE_FOG

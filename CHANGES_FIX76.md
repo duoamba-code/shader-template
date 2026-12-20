@@ -26,3 +26,11 @@ Langit window masih terlalu biru / gelap: turunkan `UW_WIN_PATH_SCALE` atau `UW_
 - Kamera di luar air, texel tanpa WaterDepth: permukaan = y dasar + kedalaman sky light (minimal 1 blok), per piksel; bukan bidang laut tetap. Berlaku di pass akhir dan pass air.
 - Air terbuka tanpa dasar dan tanpa WaterDepth tidak punya tinggi yang bisa diukur: tidak ada fallback bidang laut (dulu memakai konstanta).
 - Biaya: 6 tap hanya saat kamera di bawah air (3 fetch per tap).
+
+## 4. Bawah air murni aturan Mirai (fix 77)
+- Klasifikasi medium piksel HANYA dari mask `SpecularLighting.r < 1` (`isWaterbody`) + kamera di bawah air. Di badan air: fog air sepanjang jarak penuh kamera -> piksel (cabang bawah air biasa).
+  Bukan badan air dan sinar ke atas: udara (scene apa adanya, fog udara, tanpa fog air / refraksi). Tanpa jarak permukaan, tanpa tinggi permukaan, tanpa sky light, tanpa pengaman `UW_SURF_BEYOND` / `tNomSurf`.
+  Berhentinya fog air di permukaan = tepi mask, tidak dihitung. Sinar ke bawah selalu air.
+- Volumetrik (Mirai: `!isWaterbody ^^ isUndewater`): piksel udara di bawah air tidak dapat shafts air; langit di window dapat shafts sepanjang `UW_RAY_SKY_LEN` (24 blok), tanpa tinggi air.
+  Koordinat kaustik shafts tidak lagi digeser ke bidang air: titik itu sendiri (matahari lewat `volShadow` yang menentukan mana yang terang).
+- Estimasi tinggi air (`g_uwSurfY`) tinggal dipakai untuk cahaya mata, bidang gelombang window dan tint langit window; kedalaman dari WaterDepth atau sky light.

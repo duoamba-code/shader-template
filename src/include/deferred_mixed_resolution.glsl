@@ -410,6 +410,7 @@ out vec4 fragData0;
 
 // Snell window: what lies above the surface, seen along the refracted ray
 #define WATER_MIN_DEPTH 1.0        // blocks: least water depth assumed over a bed whose surface is not measured (sky light barely drops in shallow water)
+#define UW_RAY_SKY_LEN 24.0        // blocks: length of the light shafts marched towards the sky window (no water height is assumed for them)
 #define SNELL_HDR_MAX 24.0
 #define UW_WIN_SKY_SEPARATE 1      // 1 = the sky in the Snell window is its own light path (tint of a short leg), not the underwater fog colour; 0 = old
 #define UW_WIN_PATH_SCALE 0.35     // share of the nominal slanted leg that tints / fogs the sky in the window (smaller = clearer sky)
@@ -789,27 +790,13 @@ void main() {
     float surfDist = haveSurf ? length(surfPos) : 0.0;
     // terrain BEHIND the surface (an island, a building above the water): seen through the surface, not part of the water body
     bool uwThroughSurface = isUnderwaterFog() && haveSurf && depth < 1.0 && dist - surfDist > UW_THROUGH_MARGIN;
-#if UW_MIRAI_GATE
-    // Mirai: isWaterbody (SpecularLighting.r < 1) decides which medium a pixel is in. Under water, a pixel that looks UP, hits terrain and is NOT in
-    // the water body (mask 1, sky light untouched) is dry land / a building above the surface: it is seen through the surface (air shading, only
-    // the camera -> surface leg is water), even when WaterDepth did not give the surface there. Without it that terrain got water fog over its
-    // whole distance.
-    // The mask is NOT used here any more: it is the sun projection of the water, it also covers walls above the water, and where it said
-    // "water" the wall kept the water fog over its whole distance (patches / see-through building). Only the sky light decides: a
-    // face that looks up from below and has (almost) no water above it is above the water.
-    if (!uwThroughSurface && isUnderwaterFog() && !haveSurf && depth < 1.0 && viewDir.y > 0.03
-        && waterDepthAt(uv) < UW_DRY_DEPTH) {
-        uwThroughSurface = true;
-    }
-#endif
 #if UW_CLASSIFY_MIRAI
-    // Mirai's rule and nothing else: isWaterbody = SpecularLighting.r < 1. Looking up from under water and not in the body -> air.
-    // (a ray that goes down can only hit things under water, so it is always water)
-    // The water mask only covers a limited range, so the FAR sea bed right at the horizon was not in the body -> air shading without water fog =
-    // a thin strip of unfogged coloured blocks along the horizon. Geometric guard: land above the water lies behind the surface crossing of its ray.
-    float tNomSurf = max(UW_WAVE_PLANE_Y - SNELL_SURFACE_DROP - camAbsY, 0.5) / max(viewDir.y, 1e-3);
-    uwThroughSurface = isUnderwaterFog() && depth < 1.0 && viewDir.y > 0.0 && !waterBodyAt(uv)
-        && (haveSurf || dist > tNomSurf * UW_SURF_BEYOND);
+    // Mirai's rule, nothing else: isWaterbody = SpecularLighting.r < 1 decides the MEDIUM of the pixel.
+    //   camera under water + in the water body  -> water fog over the whole distance camera -> pixel
+    //   camera under water + not in the body    -> air: the scene as it is, air fog, no water fog, no refraction
+    // No surface distance, no surface height, no sky light: the stop of the water fog at the surface is not computed, it is the edge of the mask.
+    // (a ray that goes down can only hit things under water: always water)
+    uwThroughSurface = isUnderwaterFog() && depth < 1.0 && viewDir.y > 0.0 && !waterBodyAt(uv);
 #endif
     // Open sky AND the terrain above the water are both seen through the surface: both go through the refracted ray below,
     // so the geometry above the waterline is bent too (it used to stay where it is, only the sky was refracted).
@@ -1048,14 +1035,17 @@ void main() {
 
 #if VOL_ENABLED
     // Volumetric rays (air haze or dense blue water, one march, see lib/volumetric_rays.glsl), jittered per frame for the TAA.
-    if (isOverworld(FogSkyBlend.g) && !windowTIR) {
+    // Mirai: the volume is sampled where (!isWaterbody ^^ camera under water): under water only inside the water body. Air pixels (land above the
+    // water) get no water shafts; the sky seen through the window gets them over a fixed length (UW_RAY_SKY_LEN), the shafts themselves come from the
+    // sun through the shadow map (volShadow), not from a water height.
+    if (isOverworld(FogSkyBlend.g) && !windowTIR && !(isUnderwaterFog() && uwThroughSurface)) {
         bool uwRay = isUnderwaterFog();
         float cloudVis = 1.0;   // clouds in front of the pixel hide the haze / shafts behind them
 #if CLOUD_ENABLED
         if (!uwRay) cloudVis = mix(VOL_CLOUD_VIEW_MIN, 1.0, gCloudViewT);
 #endif
         float rayLen = depth < 1.0 ? dist : (uwRay ? VOL_UW_MAX_DIST : VOL_MAX_DIST);
-        if (window || uwThroughSurface) rayLen = min(rayLen, window ? tSurf : surfDist);   // the shafts stop at the surface; above it the air is not water
+        if (window) rayLen = min(rayLen, UW_RAY_SKY_LEN);
         outColor += volSceneRays(viewDir, rayLen, depth < 1.0 ? dist : 1e6, v_absorbColor, cloudVis,
             gl_FragCoord.xy, SubPixelOffset);
     }

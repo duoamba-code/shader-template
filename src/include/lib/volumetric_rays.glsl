@@ -209,9 +209,9 @@ vec3 calcVolRays(
             // a lookup at p itself already includes what is above the water. No water level is needed.
             w = volShadow(p);
 #if VOL_UW_CAUSTIC
-            // caustic coordinate: where the bent sun ray through this point crosses the water level (absolute blocks)
-            // same projection plane as the caustics on surfaces (final pass), so strands and ground pattern line up
-            vec2 cu = p.xz + originAbs.xz - travel.xz / (-travel.y) * (g_uwSurfY - (p.y + originAbs.y));
+            // caustic coordinate: the point itself seen along the vertical (no water height is assumed; the sun decides which points are lit
+            // through volShadow above). The old version shifted the pattern along the sun ray to a water level.
+            vec2 cu = p.xz + originAbs.xz;
             w *= mix(1.0, waterCaustic(cu * VOL_UW_PATTERN, time, 0.0, 1.0), VOL_UW_CAUSTIC_AMOUNT);
 #endif
         } else {

@@ -144,6 +144,7 @@ void main() {
     float dist = length(worldPos);
     vec3 viewDir = worldPos / max(dist, EPS_4);
     initAtmosphere();
+    g_uwEye = uwEyeLight(max(WATER_SURFACE_Y - WAVE_WORLD_SIGN * WorldOrigin.y, 0.0));   // light at the camera under water (SEUS eye brightness)
 
     vec3 outColor = WATER_TINT * luminance(v_absorbColor * 0.2 + v_scatterColor);
     float alpha = WATER_ALPHA;

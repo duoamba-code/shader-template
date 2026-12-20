@@ -279,10 +279,17 @@ uniform vec4 FogSkyBlend;
 
 #define UW_OUTSIDE_FOG 1
 // water mirror (WATER_MIRROR_FINAL): same look as the water pass had
-#define WM_F0 0.05              // reflectance looking straight down (physical water 0.02)
-#define WM_ROUGH 0.06           // perceptual roughness: takes a little off the grazing Fresnel
-#define WM_GAIN 1.4             // multiplier on the whole curve
-#define WM_MAX 0.80             // ceiling of the reflection
+#define WM_F0 0.2               // reflection looking straight down (fixed at 0.2)
+#define WM_POW 3.0              // power of (1 - N.V): 5 = Schlick, lower = the reflection grows sooner, so far water (grazing) is nearly all sky
+#define WM_GAIN 1.0             // multiplier on the whole curve
+#define WM_MAX 1.0              // ceiling of the reflection (1 = far water is a full mirror of the sky)
+#define WM_SKY_EDGE 0.03        // a missed ray shows the sky from R.y = -0.06 (nothing) to this height (full): far water, whose ray is nearly level, is full sky
+// Calm reflection normal: the ripples of the small wave layers throw the reflected ray in a different direction every pixel (aliasing = the
+// noisy, unclear SSR). The reflection ray only keeps this share of the wave tilt, less so far away; the Fresnel uses the same normal.
+#define WM_CALM 0.45
+#define WM_CALM_FAR 0.2
+#define WM_CALM_NEAR_DIST 8.0   // blocks: full WM_CALM up to here, then fades to WM_CALM_FAR
+#define WM_CALM_FAR_DIST 70.0
 #define WM_SIDE 0.3             // share kept on non horizontal faces (waterfalls, pool walls)
 // Sky visibility of the mirror. The sky light that is read at this pixel belongs to the BED, and water takes it away (a few
 // blocks down it is 0), so using it switched the sky + cloud reflection off on almost every water surface.
@@ -318,9 +325,14 @@ bool waterBodyAt(vec2 uv) {
 #define REFRACT_AMOUNT 1.0         // 1 = physical bend (IOR 1.33), 0 = off; the picture is refracted for real, not offset
 #define REFRACT_DEBUG 0            // 1 = refracted pixels red, blue = the march found nothing (straight view)
 #define REFRACT_TIME 0.45          // wave speed used for the refraction (1 = same as the surface); small = slow sway
-#define REFRACT_STRENGTH 0.5       // screen slide per unit of wave tilt, divided by the distance to the surface
+#define REFRACT_STRENGTH 0.2275    // SEUS: refractAmount 0.125 x refractionAmount 1.82. Screen slide (uv) per unit of wave tilt, divided by the depth of the surface
 #define REFRACT_DEPTH 1.0          // water depth (blocks) that gives the full slide; shallower water slides less
-#define REFRACT_NEAR 3.0           // blocks: the distance divisor never goes below this (no huge slide right under the camera)
+#define REFRACT_NEAR 1.0           // blocks: the depth divisor never goes below this (SEUS has none; no huge slide right under the camera)
+#define REFRACT_ABERR 1            // 1 = SEUS chromatic aberration: R / G / B slide by 1.82 / 2.02 / 2.22 (3 fetches per tap)
+#define REFRACT_ABERR_G 1.1099     // 2.02 / 1.82
+#define REFRACT_ABERR_B 1.2198     // 2.22 / 1.82
+#define REFRACT_BLUR 3.0           // pixels of blur at full depth (SEUS blends mip 1..4 of the scene, more of the small mips the deeper the water; 0 = off)
+#define REFRACT_BLUR_DENSITY 0.4   // SEUS: visibility = exp(-water depth * 0.4); blur = REFRACT_BLUR * (1 - visibility)
 #define REFRACT_BELOW 0.4          // blocks below the surface over which the slide is let in (no cut at the waterline of a shore)
 #define REFRACT_EDGE 0.18          // screen border (uv) over which the bend fades to nothing: no stair at the corners
 #define REFRACT_SOFT 0.6           // 0 = all wave layers, 1 = only the big waves (smoother)
@@ -384,6 +396,36 @@ out vec4 fragData0;
                            // Use it when the Snell effect starts at the top of buildings instead of at the water line (e.g. a block on the surface)
 #define SNELL_EDGE_START 0.78      // sin^2 of the refracted angle where the window starts to fade (1 = critical angle, hard edge)
 
+// Colour of the lit scene read the SEUS way: the three channels from three slightly different places (chromatic aberration of the
+// refraction) and softened with depth (the mip blend of SEUS, here 5 taps). slide = the uv shift of the refraction (0 = none).
+vec3 refractTap(vec2 uvR, vec2 uvG, vec2 uvB, vec2 o) {
+    vec2 lo = vec2(0.002);
+    vec2 hi = vec2(0.998);
+#if REFRACT_ABERR
+    return vec3(textureLod(s_DiffuseLighting, clamp(uvR + o, lo, hi), 0.0).r,
+                textureLod(s_DiffuseLighting, clamp(uvG + o, lo, hi), 0.0).g,
+                textureLod(s_DiffuseLighting, clamp(uvB + o, lo, hi), 0.0).b);
+#else
+    return textureLod(s_DiffuseLighting, clamp(uvR + o, lo, hi), 0.0).rgb;
+#endif
+}
+
+vec3 refractFetch(vec2 uvc, vec2 slide, float blurPx) {
+    bool bend = dot(slide, slide) > 1e-12;
+    if (blurPx < 0.01 && !bend) return textureLod(s_DiffuseLighting, uvc, 0.0).rgb;
+    vec2 uvG = uvc + slide * (REFRACT_ABERR_G - 1.0);
+    vec2 uvB = uvc + slide * (REFRACT_ABERR_B - 1.0);
+    if (blurPx < 0.01) return refractTap(uvc, uvG, uvB, vec2(0.0));
+    vec2 res = vec2(textureSize(s_DiffuseLighting, 0));
+    vec2 b = vec2(blurPx * 0.70710678) / res;
+    vec3 acc = refractTap(uvc, uvG, uvB, vec2(0.0)) * 2.0;
+    acc += refractTap(uvc, uvG, uvB, vec2( b.x,  b.y));
+    acc += refractTap(uvc, uvG, uvB, vec2(-b.x,  b.y));
+    acc += refractTap(uvc, uvG, uvB, vec2( b.x, -b.y));
+    acc += refractTap(uvc, uvG, uvB, vec2(-b.x, -b.y));
+    return acc / 6.0;
+}
+
 // Final scene colour: lit surfaces with aerial fog, atmosphere sky + Mie sun/moon, volumetric light shafts.
 void main() {
     vec2 uv = v_texcoord0;
@@ -426,6 +468,8 @@ void main() {
     float surfDistOut = 0.0;                          // air leg: camera -> surface
     float waterPath = 0.0;                            // water leg: surface -> what is seen
     bool refrFound = false;
+    vec2 refrSlide = vec2(0.0);       // uv shift of the refraction (for the chromatic aberration of the colour fetch)
+    float refrBlur = 0.0;             // blur (pixels) of the colour fetch: grows with the water depth
     if (seeThrough) {
         vec3 S = waterSurfPos;
         surfDistOut = length(S);
@@ -439,7 +483,8 @@ void main() {
             vec3 wn = waveNormalSoft(S.xz + WAVE_WORLD_SIGN * WorldOrigin.xz, waterTime() * REFRACT_TIME, REFRACT_SOFT);
             wn = normalize(mix(wn, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, surfDistOut)));
             vec2 tilt = (u_view * vec4(0.0, 1.0, 0.0, 0.0)).xy - (u_view * vec4(wn, 0.0)).xy;
-            float k = clamp01(straightPath * REFRACT_DEPTH) * REFRACT_STRENGTH / max(surfDistOut, REFRACT_NEAR);
+            float surfLin = abs((u_view * vec4(S, 0.0)).z);   // linear depth of the surface (SEUS divides by it, not by the distance)
+            float k = clamp01(straightPath * REFRACT_DEPTH) * REFRACT_STRENGTH / max(surfLin, REFRACT_NEAR);
             float bendEdge = smoothstep(0.0, REFRACT_EDGE, min(min(uv0.x, 1.0 - uv0.x), min(uv0.y, 1.0 - uv0.y)));
             vec2 slide = ssrNdcToUv(tilt * (2.0 * k * bendEdge * REFRACT_AMOUNT)) - ssrNdcToUv(vec2(0.0));   // keeps the y flip of this target
             vec2 uvR = clamp(uv0 + slide, vec2(0.002), vec2(0.998));
@@ -459,6 +504,8 @@ void main() {
                 waterPath = max(length(worldPos - S), 0.0);
                 waterDir = normalize(mix(pixelRay, refract(pixelRay, wn, 1.0 / WATER_IOR), wR * REFRACT_AMOUNT));
                 refrFound = true;
+                refrSlide = (uvF - uv0) * 1.0;
+                refrBlur = REFRACT_BLUR * (1.0 - exp(-waterPath * REFRACT_BLUR_DENSITY));
             }
         }
     }
@@ -491,6 +538,7 @@ void main() {
 #endif
 
     initAtmosphere();
+    g_uwEye = uwEyeLight(max(WATER_SURFACE_Y - WAVE_WORLD_SIGN * WorldOrigin.y, 0.0));   // light at the camera under water (SEUS eye brightness): darkens + blues the fog with depth
 
     // under water: does this pixel look THROUGH the surface?
     // No water level is assumed anywhere in the under-water code. What is used instead:
@@ -630,7 +678,7 @@ void main() {
             windowTIR = true;
         }
     } else if (depth < 1.0) {
-        outColor = texture(s_DiffuseLighting, uv).rgb;
+        outColor = refractFetch(uv, refrSlide, refrBlur);
 
 #if UW_CAUSTICS
         // from OUTSIDE the water: a pixel below the sea level that is open to the sky is a lake / sea bed seen through the surface
@@ -660,14 +708,20 @@ void main() {
             // turned away from the sun. Only the caustic LIGHT needs the sun (sunOn); the bend does not (it used to be multiplied by sunOn).
             if (ssrProject(worldPos + vec3(slope.x, 0.0, slope.y) * (CAUSTIC_BEND * belowSurf), buv)) {
                 vec3 bp = projToWorld(vec3(ssrUvToNdc(buv), sampleDepth(s_SceneDepth, buv)), u_invViewProj);
-                if (length(bp - worldPos) < 0.5 + CAUSTIC_BEND * 4.0) outColor = textureLod(s_DiffuseLighting, buv, 0.0).rgb;
+                if (length(bp - worldPos) < 0.5 + CAUSTIC_BEND * 4.0) outColor = refractFetch(buv, refrSlide, refrBlur);
             }
             outColor *= mix(vec3(1.0), cau, UW_CAUSTIC_STRENGTH * CAUSTIC_DIRECT_SHARE * sunOn);
         }
 #endif
 
         // light that reaches a surface under water: same attenuation the water pass applies to the bed seen from above
-        if (isUnderwaterFog() && !uwThroughSurface) outColor *= waterLightAtten(uwD) * waterSceneDarken(uwD, -uwRs.y, dist);
+        if (isUnderwaterFog() && !uwThroughSurface) {
+#if UW_SEUS
+            outColor *= uwSeusDim(uwD);                      // SEUS: sky light of a surface falls very fast with the depth
+#else
+            outColor *= waterLightAtten(uwD) * waterSceneDarken(uwD, -uwRs.y, dist);
+#endif
+        }
 
         // Reflections on smooth / metal surfaces are NOT done here: like Mirai they come from DeferredIndirectSpecular
         // (SSR + sky probe, added by the engine). FINAL_PASS_MIRROR 1 brings back the old in-pass mirror.
@@ -752,17 +806,23 @@ void main() {
                 vec3 nM = octToNdirSnorm(texture(s_Normal, uv0).rg);
                 if (dot(nM, pixelRay) > 0.0) nM = -nM;
                 nM = normalize(mix(nM, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, surfDistOut)));
+                {
+                    // calm normal for the reflection ray (horizontal water only: a waterfall keeps its own face)
+                    float calm = mix(WM_CALM, WM_CALM_FAR, smoothstep(WM_CALM_NEAR_DIST, WM_CALM_FAR_DIST, surfDistOut));
+                    vec3 nCalm = normalize(vec3(nM.x * calm, nM.y, nM.z * calm));
+                    nM = normalize(mix(nM, nCalm, smoothstep(0.6, 0.9, abs(nM.y))));
+                }
                 vec3 Rm = reflect(pixelRay, nM);
                 float nDotVm = max(dot(nM, -pixelRay), 1e-3);
-                float c5 = pow(1.0 - nDotVm, 5.0);
-                float Fm = WM_F0 + (max(1.0 - WM_ROUGH, WM_F0) - WM_F0) * c5;
+                float c5 = pow(1.0 - nDotVm, WM_POW);
+                float Fm = WM_F0 + (1.0 - WM_F0) * c5;
                 Fm = min(Fm * WM_GAIN, WM_MAX) * mix(WM_SIDE, 1.0, smoothstep(0.25, 0.75, abs(nM.y)));
                 uvec4 w16 = texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(
                     uv0 * vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0))), 0) & 0xFFFFu;
 #if WM_SKY_FROM_BED
                 float skyVisM = isOverworld(FogSkyBlend.g) ? smoothstep(0.5, 1.0, float(w16.a & 0xFFu) / 255.0) : 0.0;
 #else
-                float skyVisM = isOverworld(FogSkyBlend.g) ? smoothstep(-0.02, 0.12, Rm.y) : 0.0;   // a ray that goes down has no sky to show
+                float skyVisM = isOverworld(FogSkyBlend.g) ? smoothstep(-0.06, WM_SKY_EDGE, Rm.y) : 0.0;   // a ray that goes down has no sky to show
 #endif
                 vec2 hitUvM;
                 float hitDistM;

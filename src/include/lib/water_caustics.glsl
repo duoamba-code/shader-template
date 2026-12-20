@@ -45,9 +45,10 @@ vec3 sunRayInWater(vec3 lightDir) {
 #define CAUSTIC_G_SPEED 0.35        // wave speed (1 = real deep water dispersion in blocks / s), times WAVE_SPEED
 #define CAUSTIC_G_MEAN 1.25         // mean of 1 / |det| over the pattern (so that the light is only redistributed)
 #define CAUSTIC_G_MIN_DET 0.14      // limits the brightness of the lines (1 / this = brightest line)
+#define CAUSTIC_PATTERN_SCALE 0.5   // size of the caustic pattern: 1 = as before (waves of 2.6 .. 9 blocks), 0.5 = half the size (finer lines)
 
 void causticWave(vec2 cu, float t, float L, float ang, float q, float ph, inout vec3 hess, inout vec2 disp) {
-    float k = 6.2831853 / L;
+    float k = 6.2831853 / (L * CAUSTIC_PATTERN_SCALE);
     float a = WAVE_WIND + ang;
     vec2 kd = vec2(cos(a), sin(a));
     float om = sqrt(9.81 * k) * CAUSTIC_G_SPEED * WAVE_SPEED;
@@ -71,7 +72,7 @@ float waterCausticSlope(vec2 cu, float t, float fw, float contrast, out vec2 slo
     float det = (1.0 + h.x) * (1.0 + h.z) - h.y * h.y;
     float r = (1.0 / max(abs(det), CAUSTIC_G_MIN_DET)) / CAUSTIC_G_MEAN;
     r = max(1.0 + (r - 1.0) * contrast, 0.35);
-    float fade = 1.0 - smoothstep(0.3, 1.2, fw);       // far away the pattern is smaller than a pixel: fade it out
+    float fade = 1.0 - smoothstep(0.3 * CAUSTIC_PATTERN_SCALE, 1.2 * CAUSTIC_PATTERN_SCALE, fw);   // far away the pattern is smaller than a pixel: fade it out (earlier when the pattern is finer)
     slope = clamp(d, vec2(-1.0), vec2(1.0)) * fade;
     return min(mix(1.0, r, fade * CAUSTIC_INTENSITY), CAUSTIC_MAX);
 }

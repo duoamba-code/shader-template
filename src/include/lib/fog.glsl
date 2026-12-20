@@ -49,6 +49,7 @@ bool isUnderwaterFog() {
 
 // Must run once before calcSkyColor() / applyAerialFog().
 void initAtmosphere() {
+    g_uwCam = isUnderwaterFog();   // lib/water_medium.glsl: SEUS look of the fog while the camera is under water
     setupAtmosphere(SunDir.xyz, 1.0 - clamp01(SunColor.r), isUnderwaterFog() ? 1.0 : 0.0);
 }
 
@@ -56,7 +57,11 @@ void initAtmosphere() {
 float calcFogAmount(float worldDist, vec3 viewDir) {
     // under water: how much of the colour is lost to the medium (physically based, lib/water_medium.glsl)
     if (isUnderwaterFog()) {
+#if UW_SEUS
+        return 1.0 - exp(-max(worldDist, 0.0) * UW_FOG_DENSITY);
+#else
         return 1.0 - waterAvg(waterTransmittance(worldDist));
+#endif
     }
     // thicker haze along the ground than when looking up through the atmosphere
     float density = mix(AERIAL_FOG_DENSITY, AERIAL_FOG_DENSITY_RAIN, gWet)

@@ -14,7 +14,7 @@
 #define INDIRECT_UW_START_MAX 0.05   // fog start (blocks) below which the camera is under water: the same value as UW_DETECT_START_MAX (lib/fog.glsl); Mirai's 1e-4 is too small here
 #define INDIRECT_UW_WATER 0           // 1 = also the SSR on the water surface seen from below (Mirai); 0 = nothing: the DeferredWater pass draws the mirror from below
 #define INDIRECT_WATER_SSR_BOOST 1.6   // multiplies the SSR weight on the water surface (the reflection was too thin)
-#define INDIRECT_SPEC_WATER 1   // 1 = Mirai: the water surface is reflected here too (SSR + probe). The DeferredWater pass must not read SSRTexture then (WATER_PASS_SSR 0)
+#define INDIRECT_SPEC_WATER 0   // 0 = the water surface is NOT reflected here: this path used the roughness of the surface (blurred sky probe, roughness fade of the SSR) and the half resolution temporal SSR buffer = the noisy, unclear water SSR. The mirror of the water is made once, clean, by the final pass (WATER_MIRROR_FINAL). 1 = Mirai: SSR + probe here too (The DeferredWater pass must not read SSRTexture then, WATER_PASS_SSR 0)
 
 ///////////////////////////////////////////////////////////
 // VERTEX SHADER

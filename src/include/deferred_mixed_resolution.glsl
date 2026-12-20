@@ -417,8 +417,21 @@ out vec4 fragData0;
                            // visible inside the cone of 48.6 deg around the vertical (cos = 0.66); beyond it the surface is a mirror (total reflection),
                            // so a ray flatter than ~0.5 (cone + wave margin) can never show anything above the water. 0.08 let the mask noise of the
                            // far sea bed / horizon turn pieces of the water into "air" (dark dashes along the horizon).
-#define WATER_SURF_TOL_ABS 0.05    // blocks: the surface may be this much behind the bed point (jitter) and still be in front of it
-#define WATER_SURF_TOL_REL 0.004   // ... plus this share of the distance
+
+// Fix 84: the sky seen from under water is fog colour (already merged with the fog); what is left to give it is the volumetric rays. Terrain far away
+// is marched for its whole distance (up to VOL_UW_MAX_DIST) but the window was cut at UW_RAY_SKY_LEN / the leg to the surface, and the total
+// reflection zone got none: the shafts stopped in a hole where the ray met the sky. Now every under water pixel without terrain marches the same
+// length as the far terrain.
+#ifndef UW_RIPPLE
+#define UW_RIPPLE 2.5              // ripple contrast of the mirror seen from below (0 = off); same value as the water pass
+#endif
+// Fix 85: what the water fog does to the scene seen through the water from above (a blur that grows with the water path, REFRACT_BLUR) now also works
+// under water: the scene is blurred more the farther it is (camera -> terrain, or the water leg for terrain seen through the surface).
+#define UW_BLUR 1
+#define UW_BLUR_SCALE 1.0          // x REFRACT_BLUR (pixels at full distance)
+#define UW_BLUR_DENSITY 0.10       // blur = REFRACT_BLUR * UW_BLUR_SCALE * (1 - exp(-distance * this)); above the water it is 0.4 per block of PATH
+#define UW_RAY_SKY_CLAMP 0         // 1 = old: sky window shafts only over min(UW_RAY_SKY_LEN, leg to the surface)
+#define UW_RAY_IN_TIR 1            // 1 = the total reflection zone (above the window) gets the shafts as well
 #define UW_RAY_SKY_LEN 24.0        // blocks: length of the light shafts marched towards the sky window (no water height is assumed for them)
 #define SNELL_HDR_MAX 24.0
 #define UW_WIN_SKY_TINT vec3(0.80, 0.93, 1.0)   // constant tint of the sky seen through the window (1 = none)
@@ -846,13 +859,22 @@ void main() {
         // fetch) inside the Snell cone. The cone edge (critical angle) is the only thing the waves still shape: it ripples with the water clock.
         vec3 winFallback = waterFogColor(viewDir);
         // Wave lookup position: where the ray crosses a WORLD-FIXED plane (absolute y), so the pattern does not follow the player's height
+#if UW_SNELL_STATIC
+        float tWave = UW_SNELL_FIXED_DEPTH / max(viewDir.y, 0.03);          // no player height in it
+        vec3 surfW = viewDir * min(tWave, 400.0);
+#else
         float camY = WAVE_WORLD_SIGN * WorldOrigin.y;
         float tWave = max((haveSurf ? surfYEff : UW_WAVE_PLANE_Y - SNELL_SURFACE_DROP) - camY, 1.0) / max(viewDir.y, 0.03);
         vec3 surfW = haveSurf ? surfPos : viewDir * tWave;
+#endif
         // waterTime(): ViewPositionAndTime.w alone is not advancing in this pass (the Snell waves stood still); same clock as caustics and shafts
         vec3 wn = waveNormal(surfW.xz + WAVE_WORLD_SIGN * WorldOrigin.xz, waterTime());
+#if UW_SNELL_STATIC
+        wn = normalize(mix(wn, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, tWave)));
+#else
         wn = normalize(mix(wn, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, tSurf)));
-#if UW_SURFACE_NORMAL
+#endif
+#if UW_SURFACE_NORMAL && !UW_SNELL_STATIC     // the stored normal is the real mesh at the point the ray reaches: it moves with the player's height
         {
             // The water pass mirrors with the normal stored at this pixel: use the same one so the cone edge and the mirror agree.
             vec3 sn = octToNdirSnorm(texture(s_Normal, uv).rg);
@@ -880,7 +902,43 @@ void main() {
             outColor = winFallback;                            // total reflection: the water pass covers it with the mirror
             windowTIR = true;
         }
+#if UW_MIRROR_FINAL
+        {
+            // Mirror of the surface seen from below, over the sky window / the medium: SSR of the lit scene of this frame (the same trace as the mirror
+            // from above, WATER_MIRROR_FINAL), the medium (fog colour) where the ray hits nothing. Weight = Fresnel from below: ~0 inside the window,
+            // 1 beyond the critical angle. The surface point is the REAL crossing of the ray (not the fixed lookup depth of the wave pattern).
+            float tReal = haveSurf ? max(surfDist, 0.5)
+                : max(UW_WAVE_PLANE_Y - SNELL_SURFACE_DROP - camAbsY, 0.5) / max(viewDir.y, 0.03);
+            float surfAbsY = haveSurf ? surfYEff : UW_WAVE_PLANE_Y - SNELL_SURFACE_DROP;
+            vec3 Rn = reflect(viewDir, wn);                                  // goes down
+            float fUw = waterFresnelFromBelow(max(cosI, 1e-3), WATER_IOR);
+            vec3 mirrorUw = waterFogColor(Rn);                               // miss = the medium
+            vec2 hitUvU;
+            float hitDistU;
+            float confU = clamp(san(traceSSRWater(s_SceneDepth, s_Normal, viewDir * tReal - wn * 0.03, Rn, hitUvU, hitDistU)), 0.0, 1.0);
+            if (confU > 0.0) {
+                float hitDU = sampleDepth(s_SceneDepth, hitUvU);
+                vec3 hitPU = projToWorld(vec3(ssrUvToNdc(hitUvU), hitDU), u_invViewProj);
+                float down = max(surfAbsY - (hitPU.y + camAbsY), 0.0);         // depth of the hit below the surface
+                vec3 hcU = max(san(textureLod(s_DiffuseLighting, hitUvU, 0.0).rgb), vec3(0.0));
+#if UW_SEUS
+                hcU *= uwSeusDim(down);
+#else
+                hcU *= waterLightAtten(down);
+#endif
+                hcU = applyWaterFog(hcU, tReal + clamp(san(hitDistU), 0.0, 1000.0), Rn);   // fog over the whole way: camera -> surface -> hit
+                confU *= 1.0 - smoothstep(WM_HIT_FAR0, WM_HIT_FAR1, hitDistU);
+                mirrorUw = mix(mirrorUw, hdrLimit(san(hcU), HDR_REFL_MAX), confU);
+            }
+            // bright / dark ripples of the mirror (the water pass had them): tilt of the wave against the flat surface
+            mirrorUw *= clamp(1.0 + (cosI - clamp01(viewDir.y)) * UW_RIPPLE, 0.6, 1.8);
+            outColor = mix(outColor, mirrorUw, clamp01(fUw));
+        }
+#endif
     } else if (depth < 1.0) {
+#if UW_BLUR
+        if (isUnderwaterFog()) refrBlur = REFRACT_BLUR * UW_BLUR_SCALE * (1.0 - exp(-(uwThroughSurface ? surfDist : dist) * UW_BLUR_DENSITY));
+#endif
         outColor = refractFetch(uv, refrSlide, refrBlur);
 
 #if UW_CAUSTICS
@@ -1059,19 +1117,21 @@ void main() {
     // Mirai: the volume is sampled where (!isWaterbody ^^ camera under water): under water only inside the water body. Air pixels (land above the
     // water) get no water shafts; the sky seen through the window gets them over a fixed length (UW_RAY_SKY_LEN), the shafts themselves come from the
     // sun through the shadow map (volShadow), not from a water height.
-    if (isOverworld(FogSkyBlend.g) && !windowTIR && !(isUnderwaterFog() && uwThroughSurface)) {
+    if (isOverworld(FogSkyBlend.g) && (UW_RAY_IN_TIR != 0 || !windowTIR) && !(isUnderwaterFog() && uwThroughSurface)) {
         bool uwRay = isUnderwaterFog();
         float cloudVis = 1.0;   // clouds in front of the pixel hide the haze / shafts behind them
 #if CLOUD_ENABLED
         if (!uwRay) cloudVis = mix(VOL_CLOUD_VIEW_MIN, 1.0, gCloudViewT);
 #endif
         float rayLen = depth < 1.0 ? dist : (uwRay ? VOL_UW_MAX_DIST : VOL_MAX_DIST);
+#if UW_RAY_SKY_CLAMP
         if (window) {
             // shafts only exist in the water: the leg camera -> surface (measured WaterDepth, else the adaptive level), never beyond it into the sky
             float legY = haveSurf ? surfYEff : g_uwSurfY;
             float leg = max(legY - camAbsY, 0.5) / max(viewDir.y, 0.03);
             rayLen = min(rayLen, min(UW_RAY_SKY_LEN, leg));
         }
+#endif
         outColor += volSceneRays(viewDir, rayLen, depth < 1.0 ? dist : 1e6, v_absorbColor, cloudVis,
             gl_FragCoord.xy, SubPixelOffset);
     }

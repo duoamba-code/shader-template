@@ -40,7 +40,7 @@
 
 // ---- underwater rays: the same shadow map march, but through water ----
 #define VOL_UW_ENABLED 1
-#define VOL_UW_MAX_DIST 36.0     // blocks: how far the water is marched (sky / open water pixels march this far)
+#define VOL_UW_MAX_DIST 28.0     // blocks: how far the water is marched (sky / open water pixels march this far)
 #define VOL_UW_DENSITY 0.045     // scattering per block (much denser than air)
 #define VOL_UW_DEPTH_K 0.06      // light dies with depth: brighter towards the surface (1/block, camera relative)
 #define VOL_UW_G 0.50            // wider than in air: shafts are visible from the side too

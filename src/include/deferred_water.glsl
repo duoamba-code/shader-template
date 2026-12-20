@@ -128,6 +128,12 @@ void main() {
     float depth = sampleDepth(s_SceneDepth, v_texcoord0);
     float wdepth = sampleDepth(s_WaterDepth, v_texcoord0);
     bool wdOk = WATER_DEPTH_ENABLED != 0 && waterDepthValid(wdepth, depth);
+    if (wdOk && !isUnderwaterFog()) {
+        // world space test (the depth pre-filter is coarse far away): a surface texel BEHIND the bed point is not this pixel's surface
+        float lenBed = length(projToWorld(vec3(v_projPos, depth), u_invViewProj));
+        float lenSurf = length(projToWorld(vec3(v_projPos, wdepth), u_invViewProj));
+        if (lenSurf > lenBed + WATER_SURF_TOL_ABS + WATER_SURF_TOL_REL * lenBed) wdOk = false;
+    }
     vec3 worldPos = projToWorld(vec3(v_projPos, wdOk ? wdepth : depth), u_invViewProj);
     bool seaFallback = false;
     if (!wdOk && !isUnderwaterFog()) {
@@ -261,9 +267,13 @@ void main() {
         }
         // The G-buffer normal is only a surface normal where the surface itself was drawn (real WaterDepth) or on open sky;
         // anywhere else (terrain behind the surface, texel not written -> flat = a mirror that never moves) take the animated wave normal.
-        if (dryAbove || (!wdOk && !(abs(normal.y) > 0.5 && depth >= 1.0))) {
+        if (UW_SNELL_STATIC != 0 || dryAbove || (!wdOk && !(abs(normal.y) > 0.5 && depth >= 1.0))) {
+#if UW_SNELL_STATIC
+            float tWave = UW_SNELL_FIXED_DEPTH / max(abs(viewDir.y), 0.03);   // fix 84: no player height (same lookup as the final pass)
+#else
             float camY = WAVE_WORLD_SIGN * WorldOrigin.y;
             float tWave = max(UW_WAVE_PLANE_Y_W - UW_SURFACE_DROP_W - camY, 1.0) / max(abs(viewDir.y), 0.03);
+#endif
             vec3 surfW = viewDir * min(tWave, 400.0);
             vec3 wn = waveNormal(surfW.xz + WAVE_WORLD_SIGN * WorldOrigin.xz, waterTime());   // same clock as the final pass (ViewPositionAndTime.w alone stands still here)
             normal = normalize(mix(wn, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, tWave)));
@@ -301,6 +311,13 @@ void main() {
         // (terrain + fog from the final pass) stays visible.
         // (with a valid WaterDepth the trace starts at the real surface, so the mirror is exact and stays full)
         if (depth < 1.0 && !wdOk && !dryAbove) alpha *= UW_TERRAIN_MIRROR * confidence;
+#if UW_MIRROR_FINAL
+        // open sky window / total reflection zone: the final pass already mixed the mirror (SSR + medium, Fresnel from below) into the frame
+        if (depth >= 1.0 && viewDir.y > 0.03) {
+            outColor = vec3(0.0);
+            alpha = 0.0;
+        }
+#endif
     }
 
     // The glint is added on top of the alpha blended water: raise the alpha where it is bright and

@@ -25,7 +25,12 @@ float g_uwSurfY = 0.0;
 // 1 = Mirai: WHICH pixels are water comes from the water body mask (SpecularLighting.r < 1, the caustics pass writes it for exactly the pixels of the
 // water mesh) and not from a comparison of two depth buffers. WaterDepth only gives the POSITION of the surface of a pixel the mask already
 // calls water. The depth comparison flipped along every waterline / shore with the TAA jitter (the water edge changed shape while moving).
-#define WATER_DETECT_MIRAI 1
+#define WATER_DETECT_MIRAI 0   // fix 83: 0 again. With 1 the water was lost wherever the mask is not set (the sea beyond the caustics range): no surface = the mirror was
+                               // traced from the BED (kelp, sand reflected instead of the sky / the far shore). WaterDepth decides, the mask only adds (fallback).
+// The surface texel may be this much behind the bed point (jitter) and still count as in front of it: blocks + a share of the distance.
+// waterDepthValid() is only a coarse pre-filter in depth units; far away 1.2e-3 is tens of blocks, so every user must also make this world space test.
+#define WATER_SURF_TOL_ABS 0.05
+#define WATER_SURF_TOL_REL 0.004
 #define WATER_DEPTH_TOL 1.2e-3
 bool waterDepthValid(float wd, float sceneDepth) {
     // a cleared texel reads 1 (or 0): neither is a surface. A real surface is in front of (or at) what the scene depth holds.

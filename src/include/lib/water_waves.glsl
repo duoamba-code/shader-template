@@ -15,6 +15,22 @@
 #define WAVE_LAYER 0              // layer of the caustics texture that holds the normal tiles
 #define WAVE_HEIGHT 0.7           // wave height (preview slider "Tinggi gelombang", 0.2 .. 1.5)
 #define WAVE_SLOPE 0.32           // slope scale (preview: g *= h * 0.32)
+// Fix 84: the waves of the Snell window / the mirror seen from under water are looked up at a FIXED depth below the camera's ray, not where the ray
+// crosses the real (or nominal) surface. That crossing point moves with the player's height (dist = (surface - camY) / ray.y), so the pattern slid
+// when the player went up or down. Now the lookup is xz = ray.xz * (UW_SNELL_FIXED_DEPTH / ray.y) + world xz: it only depends on the view direction
+// and the horizontal position, never on the height. 0 = old behaviour.
+// Fix 85: the mirror of the surface seen from below (total reflection of the under water scene, SSR + the medium) is made by the FINAL pass for the pixels of the
+// open sky window / total reflection zone (depth >= 1, ray going up), like WATER_MIRROR_FINAL does from above: the water pass has no lit scene colour, so it could
+// only mirror the flat medium colour. There the water pass gives alpha 0. 0 = old (water pass mirror only, no SSR below the surface).
+#ifndef UW_MIRROR_FINAL
+#define UW_MIRROR_FINAL 1
+#endif
+#ifndef UW_SNELL_STATIC
+#define UW_SNELL_STATIC 1
+#endif
+#ifndef UW_SNELL_FIXED_DEPTH
+#define UW_SNELL_FIXED_DEPTH 6.0   // blocks (scale of the pattern: bigger = the waves look further away / smaller)
+#endif
 #define WAVE_FADE_START 70.0      // blocks: waves start to flatten
 #define WAVE_FADE_END 220.0       // blocks: flat water (no mip maps in the atlas, so far waves would sparkle)
 

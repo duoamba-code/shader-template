@@ -15,3 +15,8 @@ Pass air: `finalMirrors` juga benar untuk `seaFallback` (permukaan dari mask + s
 Bobot mirror = Fresnel (F0 0.03, jadi ~3% saat melihat ke bawah), sama untuk langit dan SSR. Bobot SSR sekarang `mix(Fm, max(Fm * WM_SSR_BOOST, WM_SSR_MIN), conf)`:
 dengan hit SSR bobotnya naik (x2.0, minimal 0.12 dikali confidence), tanpa hit tetap Fresnel murni. Dekat = lemah, jauh / grazing = penuh, langit tidak menimpa SSR (campuran sudah `mix(langit, SSR, conf)`).
 Kalau masih tipis: naikkan `WM_SSR_MIN` / `WM_SSR_BOOST`; kalau terlalu terang dekat kaki: turunkan `WM_SSR_MIN`.
+
+# Fix 83
+- Refleksi laut menampilkan isi di bawah air (kelp, dasar): `WATER_DETECT_MIRAI` dikembalikan ke 0. Dengan deteksi hanya dari mask, air di luar jangkauan mask kehilangan permukaannya dan mirror dilacak dari DASAR, bukan dari permukaan. WaterDepth menentukan, mask hanya fallback.
+- Pass air sekarang punya tes jarak dunia yang sama dengan pass akhir (toleransi depth 1.2e-3 dari fix 81 hanya penyaring kasar; jauh = puluhan blok).
+- Cek mask: `WATER_BED_DEBUG 1` di pass akhir mewarnai magenta piksel air yang dikenali mask dari atas. Kalau laut jauh tidak magenta, mask tidak menutupinya.

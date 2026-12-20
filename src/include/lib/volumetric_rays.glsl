@@ -211,7 +211,7 @@ vec3 calcVolRays(
 #if VOL_UW_CAUSTIC
             // caustic coordinate: where the bent sun ray through this point crosses the water level (absolute blocks)
             // same projection plane as the caustics on surfaces (final pass), so strands and ground pattern line up
-            vec2 cu = p.xz + originAbs.xz - travel.xz / (-travel.y) * (WATER_SURFACE_Y - (p.y + originAbs.y));
+            vec2 cu = p.xz + originAbs.xz - travel.xz / (-travel.y) * (g_uwSurfY - (p.y + originAbs.y));
             w *= mix(1.0, waterCaustic(cu * VOL_UW_PATTERN, time, 0.0, 1.0), VOL_UW_CAUSTIC_AMOUNT);
 #endif
         } else {

@@ -79,6 +79,7 @@ uniform vec4 MoonDir;
 #include "lib/water_caustics.glsl"
 #include "lib/volumetric_rays.glsl"
 #include "lib/water_waves.glsl"
+#include "lib/water_surface_y.glsl"
 
 // Flat water tint. Replace with your own water shading.
 #define WATER_TINT vec3(0.02, 0.07, 0.14)
@@ -104,7 +105,7 @@ uniform vec4 MoonDir;
 #define WATER_DEBUG 0                 // 3 = surface depth source: R WaterDepth ok, G sea plane fallback | 2 = fract(time * 0.5) as grey (flashes if the clock works) | 5 = reflected sky + clouds
                                       // 6 = blend test: red with alpha 0. Water turns red = WATER_PREMULTIPLY 1, no change = 0
 #define UW_DRY_DEPTH_W 10.0           // blocks (sky light): terrain above the camera with more sky light than this is above the water (the final pass uses the mask for the same decision, Mirai). Low sky light = a cave roof / hull under water: no surface over it
-#define UW_WAVE_PLANE_Y_W WATER_SURFACE_Y   // same as UW_WAVE_PLANE_Y of the final pass
+#define UW_WAVE_PLANE_Y_W g_uwSurfY   // same as UW_WAVE_PLANE_Y of the final pass (adaptive, lib/water_surface_y.glsl)
 #define UW_SURFACE_DROP_W 1.0         // same as SNELL_SURFACE_DROP of the final pass
 #define UW_TERRAIN_MIRROR 0.85        // mirror share over terrain seen through the surface from below (0 = never mirror terrain)
 #define UW_RIPPLE 2.5                 // ripple contrast of the mirror seen from below (0 = off)
@@ -128,15 +129,19 @@ void main() {
     bool wdOk = WATER_DEPTH_ENABLED != 0 && waterDepthValid(wdepth, depth);
     vec3 worldPos = projToWorld(vec3(v_projPos, wdOk ? wdepth : depth), u_invViewProj);
     bool seaFallback = false;
-    if (!wdOk) {
-        // fallback when the buffer is not valid: a point under sea level is the bed, the surface is the sea plane
-        float ySurfRel = WATER_SURFACE_Y - WAVE_WORLD_SIGN * WorldOrigin.y;   // sea level, camera relative
+    if (!wdOk && !isUnderwaterFog()) {
+        // fallback when the buffer is not valid: the water pass only runs on water, so the bed here is under water: the surface is the bed +
+        // the water depth from its sky light (at least 1 block). No sea level (Mirai has none).
+        float camAbsY0 = WAVE_WORLD_SIGN * WorldOrigin.y;
         float dOne = length(worldPos);
         vec3 vd = worldPos / max(dOne, EPS_4);
-        float tS = vd.y < -1e-3 ? ySurfRel / vd.y : -1.0;
-        if (worldPos.y < ySurfRel - 0.15 && tS > 0.0 && tS < dOne - 0.05) {
-            worldPos = vd * tS;
-            seaFallback = true;
+        if (depth < 1.0 && vd.y < -1e-3) {
+            float ySurfRel = uwBedSurfaceY(worldPos.y + camAbsY0, uwSkyDepthAt(v_texcoord0), 1.0) - camAbsY0;   // camera relative
+            float tS = ySurfRel / vd.y;
+            if (ySurfRel < 0.0 && worldPos.y < ySurfRel - 0.15 && tS > 0.0 && tS < dOne - 0.05) {
+                worldPos = vd * tS;
+                seaFallback = true;
+            }
         }
     }
     vec3 dbgCloud = vec3(0.0);
@@ -144,7 +149,8 @@ void main() {
     float dist = length(worldPos);
     vec3 viewDir = worldPos / max(dist, EPS_4);
     initAtmosphere();
-    g_uwEye = uwEyeLight(max(WATER_SURFACE_Y - WAVE_WORLD_SIGN * WorldOrigin.y, 0.0));   // light at the camera under water (SEUS eye brightness)
+    if (isUnderwaterFog()) g_uwSurfY = uwEstimateSurfaceY(WAVE_WORLD_SIGN * WorldOrigin.y);
+    g_uwEye = uwEyeLight(max(g_uwSurfY - WAVE_WORLD_SIGN * WorldOrigin.y, 0.0));   // light at the camera under water (SEUS eye brightness)
 
     vec3 outColor = WATER_TINT * luminance(v_absorbColor * 0.2 + v_scatterColor);
     float alpha = WATER_ALPHA;
@@ -171,6 +177,10 @@ void main() {
             v_texcoord0 * vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0))), 0) & 0xFFFFu;
         float skyLight = float(water16.a & 0xFFu) / 255.0;
         float skyVisible = isOverworld(FogSkyBlend.g) ? smoothstep(0.5, 1.0, skyLight) : 0.0;
+        // Open water with nothing under it (depth = far plane): the G-buffer holds no sky light there (it belongs to a bed that does not exist),
+        // so the sky + cloud reflection was switched off exactly where there is no terrain. Open to the sky by definition.
+        bool openWater = depth >= 1.0;
+        if (openWater) skyVisible = isOverworld(FogSkyBlend.g) ? smoothstep(-0.06, 0.03, R.y) : 0.0;
         vec3 skyRefl = skyVisible > 0.0 ? calcAerialColor(R) : vec3(0.0);
 
         // Reflected scene: traced once by the ScreenSpaceReflections material from this same surface (WaterDepth + wave normal).
@@ -197,8 +207,17 @@ void main() {
         }
 
 #if WATER_MIRROR_FINAL
-        outColor = vec3(0.0);       // the final pass already mixed the mirror (SSR + sky + clouds) into the frame
-        alpha = 0.0;
+        // The final pass mirrors every pixel that has a valid WaterDepth texel under the camera. A water pixel that does not (open water without
+        // a bed, a texel the engine did not write) got NO mirror at all: the reflection existed only over terrain. This pass covers those itself
+        // (alpha = Fresnel, over the frame), so the mirror is on the whole surface.
+        bool finalMirrors = wdOk && worldPos.y < 0.0 && viewDir.y < -0.0002;
+        if (finalMirrors) {
+            outColor = vec3(0.0);   // the final pass already mixed the mirror (SSR + sky + clouds) into the frame
+            alpha = 0.0;
+        } else {
+            outColor = reflection;
+            alpha = fresnel;
+        }
 #else
         outColor = reflection;      // alpha = fresnel, so dst * (1 - F) + reflection * F
         alpha = fresnel;

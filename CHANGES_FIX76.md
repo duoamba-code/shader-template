@@ -1,0 +1,28 @@
+# Fix 76 — mirror di seluruh permukaan air + langit Snell terpisah dari fog bawah air
+
+Belum dikompilasi.
+
+## 1. Pantulan (langit / SSR / awan) hanya di air yang punya terrain di bawahnya
+- Pass akhir membuat mirror hanya untuk piksel dengan WaterDepth valid. Air terbuka tanpa dasar (depth = far plane) dan texel yang tidak ditulis engine tidak dapat mirror sama sekali,
+  sementara pass air tetap menggambar glint spekular di sana (`WATER_MIRROR_FINAL` membuat alpha = 0).
+- deferred_water.glsl: `finalMirrors = wdOk && worldPos.y < 0 && viewDir.y < -0.0002` (syarat yang sama dengan pass akhir). Piksel yang TIDAK dimirror pass akhir sekarang dimirror pass air sendiri (alpha = Fresnel, warna = refleksi).
+- Air terbuka (`depth >= 1`): sky light G-buffer milik dasar yang tidak ada, jadi refleksi langit + awan dimatikan tepat di tempat tanpa terrain. Sekarang terbuka ke langit menurut arah pantulan (`smoothstep(-0.06, 0.03, R.y)`).
+
+## 2. Langit di Snell window berwarna fog bawah air
+- Sebab: `applyWaterFog(langit, tSurf)` dengan `tSurf = 4 / viewDir.y` (jalur miring panjang) memakai `vis = exp(-d * 0.05)` dan mencampur langit ke warna fog; warna fog SEUS gelap ke bawah (`dir.y * 0.5 + 0.5`)
+  dan dikali cahaya mata `g_uwEye`, yang dihitung dari `WATER_SURFACE_Y` = 62.9 (bukan permukaan dunia ini) sehingga bisa jadi 0 = hitam.
+- `UW_WIN_SKY_SEPARATE 1`: langit di window = cahaya yang turun lewat jalur pendek: `langit * tint * vis + fogAtas * (1 - vis) * UW_WIN_FOG_MIX`, jalur = `tSurf * UW_WIN_PATH_SCALE` (0.35), fog in-scatter selalu warna fog ARAH ATAS.
+- `UW_FOG_DOWN_MIN 0.45`: lantai faktor gelap-ke-bawah. `UW_EYE_MIN 0.30`: lantai cahaya mata.
+- Kalau dunia kamu tidak punya permukaan laut di y = 62.9, set `WATER_SURFACE_Y` (lib/water_common.glsl) ke tinggi permukaan airnya.
+
+## Tuning
+Langit window masih terlalu biru / gelap: turunkan `UW_WIN_PATH_SCALE` atau `UW_WIN_FOG_MIX`. Refleksi air terbuka terlalu kuat: kurva Fresnel `WATER_FRESNEL_F0` / `WATER_REFL_MAX` di deferred_water.glsl.
+
+## 3. Tinggi air adaptif (tanpa konstanta), seperti Mirai
+- `WATER_SURFACE_Y = 62.9` dihapus. Mirai tidak punya level laut; ia memakai data frame (WaterDepth, mask, sky light). Sekarang sama: `lib/water_surface_y.glsl`.
+- Kamera di bawah air: `uwEstimateSurfaceY` = 6 tap layar. Tap dengan WaterDepth valid memberi permukaan eksak (y absolut); kalau tidak ada, tap dasar air memberi `y dasar + kedalaman air dari sky light`
+  (air di atas sebuah titik mengambil sky light, `WATER_SKY_BLOCKS` blok sampai 0); kalau tidak ada keduanya, kedalaman kamera `UW_EYE_DEFAULT_DEPTH` (3 blok). Hasilnya `g_uwSurfY` dipakai untuk:
+  cahaya mata (`g_uwEye`), bidang gelombang / window nominal (`UW_WAVE_PLANE_Y`), proyeksi kaustik sinar volumetrik.
+- Kamera di luar air, texel tanpa WaterDepth: permukaan = y dasar + kedalaman sky light (minimal 1 blok), per piksel; bukan bidang laut tetap. Berlaku di pass akhir dan pass air.
+- Air terbuka tanpa dasar dan tanpa WaterDepth tidak punya tinggi yang bisa diukur: tidak ada fallback bidang laut (dulu memakai konstanta).
+- Biaya: 6 tap hanya saat kamera di bawah air (3 fetch per tap).

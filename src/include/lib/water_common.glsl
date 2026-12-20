@@ -14,9 +14,9 @@
 #ifndef WATER_IOR
 #define WATER_IOR 1.33
 #endif
-// Water surface height (absolute y) used when the camera is UNDER water: there is no water mask in those
-// passes, so the depth below the surface is taken from a fixed level. 62.9 = top of sea level water.
-#define WATER_SURFACE_Y 62.9
+// Water surface height (absolute y) while the camera is UNDER water: NOT a constant. Estimated per frame from the data (WaterDepth,
+// the sky light of what is under water): lib/water_surface_y.glsl, uwEstimateSurfaceY().
+float g_uwSurfY = 0.0;
 // WaterDepth = depth of the water SURFACE seen at a pixel (engine buffer, the one WaterExtinction reads; added to the
 // DeferredWater and SurfaceRadiance materials on free slots). With it every water body is measured where it really is
 // (sea, cave pool, mountain lake, waterfall), no sea level needed. WATER_SURFACE_Y is only the fallback when the buffer is

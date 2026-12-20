@@ -276,6 +276,7 @@ uniform vec4 FogSkyBlend;
 #include "lib/clouds.glsl"
 #include "lib/water_common.glsl"
 #include "lib/water_waves.glsl"
+#include "lib/water_surface_y.glsl"
 
 #define UW_OUTSIDE_FOG 1
 // Fix 72: the water leg of what is seen through the surface from outside uses the extinction of Mirai (water_extinction.glsl, the engine
@@ -408,9 +409,14 @@ out vec4 fragData0;
 #define WATER_CENTER_POWER 2.5
 
 // Snell window: what lies above the surface, seen along the refracted ray
+#define WATER_MIN_DEPTH 1.0        // blocks: least water depth assumed over a bed whose surface is not measured (sky light barely drops in shallow water)
 #define SNELL_HDR_MAX 24.0
+#define UW_WIN_SKY_SEPARATE 1      // 1 = the sky in the Snell window is its own light path (tint of a short leg), not the underwater fog colour; 0 = old
+#define UW_WIN_PATH_SCALE 0.35     // share of the nominal slanted leg that tints / fogs the sky in the window (smaller = clearer sky)
+#define UW_WIN_TINT_BASE 0.5       // share of the base absorption exponent (UW_ABSORB_BASE) applied to the window sky
+#define UW_WIN_FOG_MIX 0.6         // share of the in-scatter of that leg that is added (0 = none)
 // absolute y of the plane the window waves are looked up on: the real surface where WaterDepth is valid, else this
-#define UW_WAVE_PLANE_Y WATER_SURFACE_Y
+#define UW_WAVE_PLANE_Y g_uwSurfY   // adaptive (lib/water_surface_y.glsl), no sea level constant
 #define UW_WINDOW_PATH 4.0         // blocks: nominal water path of the window (fog + wave lookup). A constant on purpose: the engine does
                            // not give these passes the surface height, and anything measured from the screen flickers
 #define UW_DRY_DEPTH 3.0           // blocks of water (from sky light) below which a pixel above the camera counts as dry / above the water.
@@ -600,7 +606,10 @@ void main() {
     }
 #if WATER_SEA_FALLBACK
     {
-        float ySeaRel = WATER_SURFACE_Y - WAVE_WORLD_SIGN * WorldOrigin.y;
+        // surface of a lake / sea over this bed without a WaterDepth texel: bed y + the water depth from its sky light (at least 1 block).
+        // No sea level constant: the water level is adaptive (rivers, lakes, a sea at any height), like Mirai.
+        float ySeaRel = depth < 1.0 ? uwBedSurfaceY(worldPos.y + WAVE_WORLD_SIGN * WorldOrigin.y, uwSkyDepthAt(uv), WATER_MIN_DEPTH)
+                                      - WAVE_WORLD_SIGN * WorldOrigin.y : 0.0;
         if (!wdOk && !isUnderwaterFog() && depth < 1.0 && ySeaRel < 0.0 && pixRay0.y < -WATER_HORIZON_MIN
             && worldPos.y < ySeaRel - 0.05 && waterBodyAt(uv)) {
             waterSurfPos = pixRay0 * (ySeaRel / pixRay0.y);
@@ -608,7 +617,10 @@ void main() {
         }
     }
 #endif
-    float surfYAbs = wdOk ? waterSurfPos.y + WAVE_WORLD_SIGN * WorldOrigin.y : WATER_SURFACE_Y;
+    // water level of this frame (camera under water): from the data, see lib/water_surface_y.glsl; used for the eye light and the nominal window plane
+    if (isUnderwaterFog()) g_uwSurfY = uwEstimateSurfaceY(WAVE_WORLD_SIGN * WorldOrigin.y);
+    float surfYAbs = wdOk ? waterSurfPos.y + WAVE_WORLD_SIGN * WorldOrigin.y
+                  : (isUnderwaterFog() ? g_uwSurfY : worldPos.y + WAVE_WORLD_SIGN * WorldOrigin.y + max(waterDepthAt(uv), WATER_MIN_DEPTH));
 
     // ---- camera OUTSIDE the water ----------------------------------------------------------------
     // The ray enters the water at its REAL surface (WaterDepth). The water on this ray is what lies between that point and
@@ -708,7 +720,7 @@ void main() {
 #endif
 
     initAtmosphere();
-    g_uwEye = uwEyeLight(max(WATER_SURFACE_Y - WAVE_WORLD_SIGN * WorldOrigin.y, 0.0));   // light at the camera under water (SEUS eye brightness): darkens + blues the fog with depth
+    g_uwEye = uwEyeLight(max(g_uwSurfY - WAVE_WORLD_SIGN * WorldOrigin.y, 0.0));   // light at the camera under water (SEUS eye brightness): darkens + blues the fog with depth
 
     // under water: does this pixel look THROUGH the surface?
     // No water level is assumed anywhere in the under-water code. What is used instead:
@@ -841,7 +853,20 @@ void main() {
             outColor = applyClouds(outColor, vec3(0.0), viewDir, 1e6, gl_FragCoord.xy, SubPixelOffset.xy, CLOUD_STEPS, CLOUD_LSTEPS);
 #endif
             outColor = clamp(san(outColor), vec3(0.0), vec3(SNELL_HDR_MAX));
+#if UW_SEUS && UW_WIN_SKY_SEPARATE
+            {
+                // The sky seen through the window is LIGHT that came down through the water: it is tinted by the short leg it travels, it is NOT
+                // replaced by the fog colour. applyWaterFog(sky, tSurf) with tSurf = 4 / viewDir.y blended the sky to the fog colour (exp(-d * 0.05)
+                // with a long slanted leg) so the window was always the colour of the fog, and the fog colour is dark looking down.
+                float dW = tSurf * UW_WIN_PATH_SCALE;
+                vec3 tintW = pow(UW_ABSORB_TINT, vec3(dW * UW_ABSORB_RATE + UW_ABSORB_BASE * UW_WIN_TINT_BASE));
+                float visW = exp(-dW * UW_FOG_DENSITY);
+                vec3 fogW = uwSeusFogColor(vec3(viewDir.x, max(viewDir.y, 0.3), viewDir.z));   // in-scatter of the leg: always the upward fog colour
+                outColor = outColor * tintW * visW + fogW * (1.0 - visW) * UW_WIN_FOG_MIX;
+            }
+#else
             outColor = applyWaterFog(outColor, tSurf, viewDir);   // only the leg inside the water
+#endif
             outColor = mix(winFallback, outColor, windowW);
         } else {
             outColor = winFallback;                            // total reflection: the water pass covers it with the mirror

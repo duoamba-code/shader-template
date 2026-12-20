@@ -109,12 +109,14 @@ vec3 waterSoftenDirect(vec3 color, float d) {
 #define UW_DIM_STRENGTH 1.0       // 0 = surfaces under water as before, 1 = SEUS sky light curve
 #define UW_DIM_SUN_SHARE 0.5      // share of the surface light that comes from the sun (sqrt(L)); the rest is sky light (SEUS curve, very dark with depth)
 #define UW_DIM_MIN 0.01
+#define UW_FOG_DOWN_MIN 0.45      // floor of the 'darker looking down' factor (SEUS: dir.y * 0.5 + 0.5, i.e. black straight down)
+#define UW_EYE_MIN 0.30           // floor of the light at the eye (the depth is estimated per frame, lib/water_surface_y.glsl; this keeps a wrong estimate from turning the fog black)
 
 bool g_uwCam = false;             // camera under water (set in initAtmosphere)
 float g_uwEye = 1.0;              // 0..1 light at the camera (set by the pass: uwEyeLight(blocks below the surface))
 
 float uwEyeLight(float camDepthBlocks) {
-    return clamp(1.0 - max(camDepthBlocks, 0.0) / UW_EYE_BLOCKS, 0.0, 1.0);
+    return clamp(1.0 - max(camDepthBlocks, 0.0) / UW_EYE_BLOCKS, UW_EYE_MIN, 1.0);
 }
 
 // light on a surface `depth` blocks under the water (SEUS sky light curve): 1 at the surface, dark quickly with depth
@@ -129,7 +131,7 @@ float uwSeusDim(float depth) {
 vec3 uwSeusFogColor(vec3 dir) {
     vec3 med = waterMediumLight(dir);
     float lum = dot(med, vec3(0.2126, 0.7152, 0.0722));
-    float upK = dir.y * 0.5 + 0.5;
+    float upK = max(dir.y * 0.5 + 0.5, UW_FOG_DOWN_MIN);
     vec3 col = UW_FOG_HUE * (lum * UW_FOG_BRIGHT * upK);
     // glow towards the sun: the sun ray inside the water against the view direction
     vec3 sunW = refract(-gLig, vec3(0.0, 1.0, 0.0), 1.0 / UW_SUN_IOR);

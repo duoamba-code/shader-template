@@ -347,6 +347,9 @@ bool waterBodyAt(vec2 uv) {
 // Camera OUTSIDE the water: where there is water, and how thick, comes from the real surface (WaterDepth) only.
 // No water mask, no sky light, no sea level (those made fog areas with straight edges that followed the sun / player).
 #define REFRACT_AMOUNT 1.0         // 1 = physical bend (IOR 1.33), 0 = off; the picture is refracted for real, not offset
+#define WATER_BED_DEBUG 1          // fix 73, DIAGNOSTIC (set 0 for the normal look): green = what is seen through the water, brightness = how much of it the
+                           // Mirai extinction lets through (exp(-0.2 * path), bright = visible); magenta = a water pixel that is NOT seen through (WaterDepth
+                           // rejected); the normal picture = not a water pixel of this pass (a plant drawn later keeps its colour inside the tinted water)
 #define REFRACT_DEBUG 0            // 1 = refracted pixels red, blue = the march found nothing (straight view)
 #define REFRACT_TIME 0.45          // wave speed used for the refraction (1 = same as the surface); small = slow sway
 #define REFRACT_STRENGTH 0.2275    // SEUS: refractAmount 0.125 x refractionAmount 1.82. Screen slide (uv) per unit of wave tilt, divided by the depth of the surface
@@ -1029,6 +1032,17 @@ void main() {
 #if UW_SURF_DEBUG
     if (uwThroughSurface) fragData0.rgb = mix(fragData0.rgb, vec3(0.0, 1.0, 0.0), 0.5);
     else if (window) fragData0.rgb = mix(fragData0.rgb, wdOk ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0), 0.5);
+#endif
+#if WATER_BED_DEBUG
+    {
+        vec3 dbg = fragData0.rgb;
+        if (seeThrough) {
+            dbg = preExposeLighting(vec3(0.0, exp(-0.2 * waterPath), 0.0), texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
+        } else if (!isUnderwaterFog() && waterBodyAt(uv0)) {
+            dbg = preExposeLighting(vec3(1.0, 0.0, 1.0), texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
+        }
+        fragData0.rgb = dbg;
+    }
 #endif
 #if REFRACT_DEBUG
     if (seeThrough) fragData0.rgb = mix(fragData0.rgb, refrFound ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0), 0.6);

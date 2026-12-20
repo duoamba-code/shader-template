@@ -44,7 +44,7 @@ vec2 uwSurfaceTap(vec2 uv, float camAbsY) {
 // crossing the edge of the screen's data), the depth jumped by several blocks from one frame to the next and the eye light, i.e. the brightness
 // and colour of the whole fog, flickered. Now ONE weighted mean: exact taps weigh 1, bed taps 0.5, plus a weak prior (the default depth), so a
 // tap that appears or disappears moves the result by a fraction, never by the whole difference between two classes.
-#define UW_PRIOR_WEIGHT 0.6
+#define UW_PRIOR_WEIGHT 0.03   // was 0.6: the prior is camera + 3 blocks, so the wave plane of the Snell window rode up and down with the player
 float uwEstimateSurfaceY(float camAbsY) {
     float sum = (camAbsY + UW_EYE_DEFAULT_DEPTH) * UW_PRIOR_WEIGHT;
     float wsum = UW_PRIOR_WEIGHT;

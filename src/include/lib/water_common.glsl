@@ -22,9 +22,16 @@ float g_uwSurfY = 0.0;
 // (sea, cave pool, mountain lake, waterfall), no sea level needed. WATER_SURFACE_Y is only the fallback when the buffer is
 // not valid at a pixel. WATER_DEBUG 3 in the water pass shows which one is used.
 #define WATER_DEPTH_ENABLED 1
+// 1 = Mirai: WHICH pixels are water comes from the water body mask (SpecularLighting.r < 1, the caustics pass writes it for exactly the pixels of the
+// water mesh) and not from a comparison of two depth buffers. WaterDepth only gives the POSITION of the surface of a pixel the mask already
+// calls water. The depth comparison flipped along every waterline / shore with the TAA jitter (the water edge changed shape while moving).
+#define WATER_DETECT_MIRAI 1
+#define WATER_DEPTH_TOL 1.2e-3
 bool waterDepthValid(float wd, float sceneDepth) {
     // a cleared texel reads 1 (or 0): neither is a surface. A real surface is in front of (or at) what the scene depth holds.
-    return wd > 0.01 && wd < 0.9999 && wd <= sceneDepth + 3e-5;
+    // 3e-5 in depth units is only ~0.01 block at 5 blocks from the camera (depth is non linear): the TAA jitter flipped the test along every
+    // waterline / shore, near the player, and the water edge changed shape from frame to frame. The exact test is made in world units by the caller.
+    return wd > 0.01 && wd < 0.9999 && wd <= sceneDepth + WATER_DEPTH_TOL;
 }
 // Snell window: wave slope multiplier seen from below (shared by the water pass and the final pass).
 // 1 = same waves as above; higher = more broken window edge.

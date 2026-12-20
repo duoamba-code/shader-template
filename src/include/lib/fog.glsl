@@ -56,7 +56,8 @@ void initAtmosphere() {
 // 0 = no fog, 1 = fully fogged.
 float calcFogAmount(float worldDist, vec3 viewDir) {
     // under water: how much of the colour is lost to the medium (physically based, lib/water_medium.glsl)
-    if (isUnderwaterFog()) {
+    // g_airOnly = this pixel is outside the water body (air seen through the surface): air fog, whatever the camera is in
+    if (isUnderwaterFog() && !g_airOnly) {
 #if UW_SEUS
         return 1.0 - exp(-max(worldDist, 0.0) * UW_FOG_DENSITY);
 #else
@@ -72,7 +73,7 @@ float calcFogAmount(float worldDist, vec3 viewDir) {
 
 // Colour of the haze: the sky seen along the (horizon clamped) view direction.
 vec3 calcAerialColor(vec3 viewDir) {
-    if (isUnderwaterFog()) {
+    if (isUnderwaterFog() && !g_airOnly) {
         return waterFogColor(viewDir);
     }
     vec3 d = viewDir;
@@ -110,7 +111,7 @@ vec3 calcOpenSkyColor(vec3 viewDir) {
 
 // Sky for pixels with no geometry.
 vec3 calcSkyOrFogColor(vec3 viewDir) {
-    if (isUnderwaterFog()) {
+    if (isUnderwaterFog() && !g_airOnly) {
         return waterFogColor(viewDir);
     }
     return calcOpenSkyColor(viewDir);

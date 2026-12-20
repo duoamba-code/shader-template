@@ -211,7 +211,7 @@ void main() {
         // The final pass mirrors every pixel that has a valid WaterDepth texel under the camera. A water pixel that does not (open water without
         // a bed, a texel the engine did not write) got NO mirror at all: the reflection existed only over terrain. This pass covers those itself
         // (alpha = Fresnel, over the frame), so the mirror is on the whole surface.
-        bool finalMirrors = wdOk && worldPos.y < 0.0 && viewDir.y < -0.0002;
+        bool finalMirrors = (wdOk || seaFallback) && worldPos.y < 0.0 && viewDir.y < -0.0002;   // seaFallback: the final pass mirrors it too (mask + sky light depth)
         if (finalMirrors) {
             outColor = vec3(0.0);   // the final pass already mixed the mirror (SSR + sky + clouds) into the frame
             alpha = 0.0;

@@ -97,7 +97,7 @@ vec3 waterSoftenDirect(vec3 color, float d) {
 #define UW_SEUS 1                 // 1 = SEUS look under water, 0 = the medium above
 #define UW_FOG_HUE vec3(0.05, 0.80, 1.00)
 #define UW_FOG_BRIGHT 0.22        // brightness of the fog colour, times the luminance of the medium light (day / night / rain follow it). Old fog was ~0.45
-#define UW_FOG_DENSITY 0.05       // visibility = exp(-d * this)
+#define UW_FOG_DENSITY 0.10       // visibility = exp(-d * this). 0.05 was SEUS; 0.10 = thicker water: half the visibility distance (fix 82)
 #define UW_ABSORB_TINT vec3(0.396, 0.7425, 0.99)   // vec3(0.4, 0.75, 1.0) * 0.99
 #define UW_ABSORB_RATE 0.125      // exponent per block of distance
 #define UW_ABSORB_BASE 0.25       // exponent at zero distance

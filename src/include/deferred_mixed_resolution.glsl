@@ -331,6 +331,8 @@ uniform vec4 FogSkyBlend;
 #define WM_HIT_SOFT 0.30        // blocks: fade width of that rejection
 #define WM_HIT_FAR0 60.0        // blocks: SSR hits farther than this start to fade into the sky reflection
 #define WM_HIT_FAR1 160.0       // blocks: ... and are gone here
+#define WM_SSR_BOOST 2.0        // multiplier of the Fresnel weight where the SSR hit something
+#define WM_SSR_MIN 0.12         // floor of that weight (times the SSR confidence): a reflected block stays visible looking down
 #define WM_SIDE 0.3             // share kept on non horizontal faces (waterfalls, pool walls)
 // Sky visibility of the mirror. The sky light that is read at this pixel belongs to the BED, and water takes it away (a few
 // blocks down it is 0), so using it switched the sky + cloud reflection off on almost every water surface.
@@ -411,7 +413,12 @@ out vec4 fragData0;
 
 // Snell window: what lies above the surface, seen along the refracted ray
 #define WATER_MIN_DEPTH 1.0        // blocks: least water depth assumed over a bed whose surface is not measured (sky light barely drops in shallow water)
-#define UW_DRY_MIN_Y 0.08          // dry (air) terrain needs a ray at least this steep upward; flatter rays are water
+#define UW_DRY_MIN_Y 0.50          // dry (air) terrain needs a ray at least this steep upward; flatter rays are water. Snell: from under water the air is only
+                           // visible inside the cone of 48.6 deg around the vertical (cos = 0.66); beyond it the surface is a mirror (total reflection),
+                           // so a ray flatter than ~0.5 (cone + wave margin) can never show anything above the water. 0.08 let the mask noise of the
+                           // far sea bed / horizon turn pieces of the water into "air" (dark dashes along the horizon).
+#define WATER_SURF_TOL_ABS 0.05    // blocks: the surface may be this much behind the bed point (jitter) and still be in front of it
+#define WATER_SURF_TOL_REL 0.004   // ... plus this share of the distance
 #define UW_RAY_SKY_LEN 24.0        // blocks: length of the light shafts marched towards the sky window (no water height is assumed for them)
 #define SNELL_HDR_MAX 24.0
 #define UW_WIN_SKY_TINT vec3(0.80, 0.93, 1.0)   // constant tint of the sky seen through the window (1 = none)
@@ -582,7 +589,11 @@ vec3 waterMirror(vec3 outColor, vec2 uv0, vec3 waterSurfPos, vec3 pixelRay, floa
             hcM = applyAerial(hcM, Rm, clamp(san(hitDistM), 0.0, 1000.0));
             reflM = mix(reflM, hdrLimit(hcM, HDR_REFL_MAX), confM);
         }
-        outColor = mix(outColor, reflM, clamp01(Fm));
+        // Where the SSR found something, the mirror is shown with a stronger weight than the sky (the sky probe is a smooth, dark-ish
+        // fill; a reflected block / bank is what makes the water look like water and it was the Fresnel of 0.03 looking down that made it
+        // paper thin). Still scaled by the Fresnel, with a floor: near = faint, far / grazing = full.
+        float Fe = mix(Fm, max(Fm * WM_SSR_BOOST, WM_SSR_MIN), confM);
+        outColor = mix(outColor, reflM, clamp01(min(Fe, WM_MAX)));
 #if WM_DEBUG
         outColor = vec3(confM, skyVisM, Fm);
 #endif
@@ -610,11 +621,17 @@ void main() {
     bool wdOk = WATER_DEPTH_ENABLED != 0 && waterDepthValid(wdepth, depth);
     vec3 waterSurfPos = wdOk ? projToWorld(vec3(v_projPos, wdepth), u_invViewProj) : vec3(0.0);
     vec3 pixRay0 = worldPos / max(length(worldPos), EPS_4);
+#if WATER_DETECT_MIRAI
+    // Mirai: a water pixel is a pixel of the water body mask. waterBodyNear = the pixel or a neighbour (1.5 texel): the mask is jittered at its
+    // edge, a hole in it would cut the water; the world space test below (surface in front of the bed) trims the extra pixel at the bank.
+    if (!isUnderwaterFog() && !waterBodyNear(uv)) wdOk = false;
+#endif
     if (wdOk) {
         if (isUnderwaterFog()) wdOk = waterSurfPos.y > 0.0 && pixRay0.y > 0.03;
         // a valid WaterDepth texel IS a water surface: the ray only has to point down. The old limit (-0.005) skipped all water within
         // ~0.3 degrees of the horizon, i.e. the far sea, which then showed the bare terrain under it (no fog, no refraction, no mirror).
-        else wdOk = waterSurfPos.y < 0.0 && pixRay0.y < -WATER_HORIZON_MIN && length(waterSurfPos) <= length(worldPos) + 0.01;
+        else wdOk = waterSurfPos.y < 0.0 && pixRay0.y < -WATER_HORIZON_MIN
+            && length(waterSurfPos) <= length(worldPos) + WATER_SURF_TOL_ABS + WATER_SURF_TOL_REL * length(worldPos);
     }
 #if WATER_SEA_FALLBACK
     {
@@ -847,7 +864,9 @@ void main() {
         float sin2t = WATER_IOR * WATER_IOR * (1.0 - cosI * cosI);
         float windowW = 1.0 - smoothstep(SNELL_EDGE_START, 1.0, sin2t);
         if (sin2t < 1.0) {
-            outColor = calcSkyOrFogColor(viewDir);
+            // calcSkyOrFogColor() returns the WATER FOG colour whenever the camera is under water: the sky of the window was fog coloured (blue) even
+            // though the code below says "real sky". calcOpenSkyColor() is the sky as seen from above the water (atmosphere + sun / moon, no medium).
+            outColor = calcOpenSkyColor(viewDir);
 #if CLOUD_ENABLED
             outColor = applyClouds(outColor, vec3(0.0), viewDir, 1e6, gl_FragCoord.xy, SubPixelOffset.xy, CLOUD_STEPS, CLOUD_LSTEPS);
 #endif
@@ -1047,7 +1066,12 @@ void main() {
         if (!uwRay) cloudVis = mix(VOL_CLOUD_VIEW_MIN, 1.0, gCloudViewT);
 #endif
         float rayLen = depth < 1.0 ? dist : (uwRay ? VOL_UW_MAX_DIST : VOL_MAX_DIST);
-        if (window) rayLen = min(rayLen, UW_RAY_SKY_LEN);
+        if (window) {
+            // shafts only exist in the water: the leg camera -> surface (measured WaterDepth, else the adaptive level), never beyond it into the sky
+            float legY = haveSurf ? surfYEff : g_uwSurfY;
+            float leg = max(legY - camAbsY, 0.5) / max(viewDir.y, 0.03);
+            rayLen = min(rayLen, min(UW_RAY_SKY_LEN, leg));
+        }
         outColor += volSceneRays(viewDir, rayLen, depth < 1.0 ? dist : 1e6, v_absorbColor, cloudVis,
             gl_FragCoord.xy, SubPixelOffset);
     }

@@ -21,6 +21,11 @@
 #define SSR_BIAS_REL 0.004      // ... plus this fraction of the view depth (kills self intersection)
 #define SSR_THICK_ABS 0.45      // blocks: assumed depth of an object behind its surface
 #define SSR_THICK_REL 0.03      // ... plus this fraction of the view depth
+// Water mirror (final pass): the mirror ray starts on a flat plane, so the surfaces it can hit are real objects and not "something behind a
+// silhouette". The generic thickness (0.45 + 3 % of the depth = 3.5 blocks at 100 blocks) let a ray pass BEHIND a far thin object by 3 blocks
+// and still count as a hit: ghost columns / smear under islands and trees. Thin here.
+#define SSR_WATER_THICK_ABS 0.30
+#define SSR_WATER_THICK_REL 0.010
 #define SSR_EDGE_FADE 0.05      // fade of the hit near the screen border
 #define SSR_ROUGH_START 0.16    // full mirror below this roughness
 #define SSR_ROUGH_END 0.58      // no reflection above this roughness
@@ -93,8 +98,9 @@ float ssrSceneW(sampler2D depthTex, vec2 uv, out bool sky) {
 // Returns the confidence (0 = nothing hit). The caller reads the colour at hitUv.
 // res = pixel size of the screen the ray is measured in (engine: ScreenSize.xy), maxDist = blocks (engine: far plane), jitter 0..1 = per pixel
 // offset of the first step (breaks the stair step pattern of a fixed stride), refineSteps = binary search steps.
-float ssrMarch(sampler2D depthTex, sampler2D normalTex, vec3 origin, vec3 dir,
+float ssrMarchT(sampler2D depthTex, sampler2D normalTex, vec3 origin, vec3 dir,
     vec2 res, float maxDist, int refineSteps, float jitter,
+    float thickAbs, float thickRel,
     out vec2 hitUv, out float hitDist) {
     hitUv = vec2(0.0);
     hitDist = 0.0;
@@ -163,7 +169,7 @@ float ssrMarch(sampler2D depthTex, sampler2D normalTex, vec3 origin, vec3 dir,
             float hitRayW = 1.0 / mix(k0, k1, hi);
             bool hsky;
             float hitSceneW = ssrSceneW(depthTex, huv, hsky);
-            float thick = SSR_THICK_ABS + SSR_THICK_REL * hitRayW;
+            float thick = thickAbs + thickRel * hitRayW;
 
             // behind a thin foreground object (silhouette) -> not a real hit, keep marching
             if (!hsky && (hitRayW - hitSceneW) < thick + SSR_BIAS_ABS + SSR_BIAS_REL * hitRayW) {
@@ -195,10 +201,25 @@ float ssrMarch(sampler2D depthTex, sampler2D normalTex, vec3 origin, vec3 dir,
 }
 
 
+// Original signature (the ScreenSpaceReflections pass uses it): the generic thickness.
+float ssrMarch(sampler2D depthTex, sampler2D normalTex, vec3 origin, vec3 dir,
+    vec2 res, float maxDist, int refineSteps, float jitter,
+    out vec2 hitUv, out float hitDist) {
+    return ssrMarchT(depthTex, normalTex, origin, dir, res, maxDist, refineSteps, jitter,
+        SSR_THICK_ABS, SSR_THICK_REL, hitUv, hitDist);
+}
+
 // The same march with the constants of this file (the final pass uses it).
 float traceSSR(sampler2D depthTex, sampler2D normalTex, vec3 origin, vec3 dir,
     out vec2 hitUv, out float hitDist) {
     return ssrMarch(depthTex, normalTex, origin, dir, vec2(textureSize(depthTex, 0)), SSR_MAX_DIST, SSR_REFINE_STEPS, 0.5, hitUv, hitDist);
+}
+
+// Mirror of the water surface: thin objects only (see SSR_WATER_THICK_*).
+float traceSSRWater(sampler2D depthTex, sampler2D normalTex, vec3 origin, vec3 dir,
+    out vec2 hitUv, out float hitDist) {
+    return ssrMarchT(depthTex, normalTex, origin, dir, vec2(textureSize(depthTex, 0)), SSR_MAX_DIST, SSR_REFINE_STEPS, 0.5,
+        SSR_WATER_THICK_ABS, SSR_WATER_THICK_REL, hitUv, hitDist);
 }
 
 #endif

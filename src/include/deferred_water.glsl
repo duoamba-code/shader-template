@@ -85,7 +85,7 @@ uniform vec4 MoonDir;
 #define WATER_ALPHA 0.0       // warna badan air datang dari fog di pass akhir
 
 // ---- water BRDF (flat surface for now; roughness is what the waves will drive later) ----
-#define WATER_ROUGHNESS 0.14          // perceptual roughness of the surface (lobe width of reflection + glint)
+#define WATER_ROUGHNESS 0.09          // perceptual roughness of the surface (lobe width of reflection + glint)
 #define WATER_SUN_RADIUS 0.08         // angular radius of the sun / moon for the glint (round disc, not a needle)
 #define WATER_GLINT_STRETCH 4.0       // how much longer than wide the glint becomes when the sun is low (and the view is grazing)
 #define WATER_GLINT_STRETCH_ELEV 0.65 // sun height (sin of elevation) at and above which the glint is round

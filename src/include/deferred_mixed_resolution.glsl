@@ -290,6 +290,20 @@ uniform vec4 FogSkyBlend;
 #define WM_CALM_FAR 0.2
 #define WM_CALM_NEAR_DIST 8.0   // blocks: full WM_CALM up to here, then fades to WM_CALM_FAR
 #define WM_CALM_FAR_DIST 70.0
+// Fix 67: the reflection ray of horizontal water.
+// The wave tilt is large against a grazing view (3 degrees up at 80 blocks, waves tilt 5-10 degrees): about a third of the rays pointed
+// INTO the water, hit the bed / the submerged side of an island / kelp and the mirror showed the underwater scene, with the steps of
+// the bed terraces (white / cyan stair bands) and pillars under the islands. Now:
+//  1. the normal of the mirror is the SOFT wave (only the big layers, WM_SOFT) and its tilt shrinks with the grazing angle (WM_GRAZE_CALM),
+//  2. a ray that still points down is bounced up again by the surface (y = |y|) and never flatter than WM_MIN_ELEV,
+//  3. a hit that lies at or below the water level is not a reflection: it is dropped and the ray shows the sky.
+#define WM_SOFT 0.85            // 0 = all four wave layers, 1 = only the two big ones (same helper as the refraction)
+#define WM_GRAZE_LO 0.03        // -pixelRay.y at and below which the tilt is WM_GRAZE_CALM
+#define WM_GRAZE_HI 0.35        // -pixelRay.y at and above which the full calm tilt is used
+#define WM_GRAZE_CALM 0.15      // share of the tilt that stays at a flat grazing view (1 = no grazing damping)
+#define WM_MIN_ELEV 0.015       // flattest reflected ray (y of the unit vector) on horizontal water
+#define WM_HIT_BELOW 0.25       // blocks: a hit this far under the surface (or deeper) is rejected
+#define WM_HIT_SOFT 0.30        // blocks: fade width of that rejection
 #define WM_SIDE 0.3             // share kept on non horizontal faces (waterfalls, pool walls)
 // Sky visibility of the mirror. The sky light that is read at this pixel belongs to the BED, and water takes it away (a few
 // blocks down it is 0), so using it switched the sky + cloud reflection off on almost every water surface.
@@ -806,13 +820,20 @@ void main() {
                 vec3 nM = octToNdirSnorm(texture(s_Normal, uv0).rg);
                 if (dot(nM, pixelRay) > 0.0) nM = -nM;
                 nM = normalize(mix(nM, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, surfDistOut)));
+                float flatWaterM = smoothstep(0.6, 0.9, abs(nM.y));   // horizontal water (a waterfall / pool wall keeps its own face)
                 {
-                    // calm normal for the reflection ray (horizontal water only: a waterfall keeps its own face)
+                    // calm normal for the reflection ray: the soft waves, less tilt far away and at a grazing view
+                    vec3 wS = waveNormalSoft(waterSurfPos.xz + WAVE_WORLD_SIGN * WorldOrigin.xz, waterTime(), WM_SOFT);
+                    wS = normalize(mix(wS, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, surfDistOut)));
                     float calm = mix(WM_CALM, WM_CALM_FAR, smoothstep(WM_CALM_NEAR_DIST, WM_CALM_FAR_DIST, surfDistOut));
-                    vec3 nCalm = normalize(vec3(nM.x * calm, nM.y, nM.z * calm));
-                    nM = normalize(mix(nM, nCalm, smoothstep(0.6, 0.9, abs(nM.y))));
+                    calm *= mix(WM_GRAZE_CALM, 1.0, smoothstep(WM_GRAZE_LO, WM_GRAZE_HI, -pixelRay.y));
+                    vec3 nCalm = normalize(vec3(wS.x * calm, wS.y, wS.z * calm));
+                    nM = normalize(mix(nM, nCalm, flatWaterM));
                 }
                 vec3 Rm = reflect(pixelRay, nM);
+                // a ray that still points into the water is bounced up again by the surface; never flatter than WM_MIN_ELEV
+                Rm.y = mix(Rm.y, max(abs(Rm.y), WM_MIN_ELEV), flatWaterM);
+                Rm = normalize(Rm);
                 float nDotVm = max(dot(nM, -pixelRay), 1e-3);
                 float c5 = pow(1.0 - nDotVm, WM_POW);
                 float Fm = WM_F0 + (1.0 - WM_F0) * c5;
@@ -826,7 +847,14 @@ void main() {
 #endif
                 vec2 hitUvM;
                 float hitDistM;
-                float confM = clamp(san(traceSSR(s_SceneDepth, s_Normal, waterSurfPos + nM * 0.03, Rm, hitUvM, hitDistM)), 0.0, 1.0);
+                float confM = clamp(san(traceSSRWater(s_SceneDepth, s_Normal, waterSurfPos + nM * 0.03, Rm, hitUvM, hitDistM)), 0.0, 1.0);
+                if (confM > 0.0) {
+                    // a reflection shows what is ABOVE the water: a hit at or under the surface level is the bed / a submerged wall, not a reflection
+                    float hitD = sampleDepth(s_SceneDepth, hitUvM);
+                    vec3 hitP = projToWorld(vec3(ssrUvToNdc(hitUvM), hitD), u_invViewProj);
+                    float hitYAbs = hitP.y + WAVE_WORLD_SIGN * WorldOrigin.y;
+                    confM *= mix(1.0, smoothstep(surfYAbs - WM_HIT_BELOW, surfYAbs - WM_HIT_BELOW + WM_HIT_SOFT, hitYAbs), flatWaterM);
+                }
                 vec3 skyM = skyVisM > 0.0 ? calcAerialColor(Rm) : vec3(0.0);
 #if CLOUD_ENABLED
                 if (skyVisM > 0.0 && confM < 0.999) {

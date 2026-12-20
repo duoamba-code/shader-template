@@ -422,6 +422,10 @@ out vec4 fragData0;
 // (fix 49, unused: no refraction) #define SNELL_BEND_SKY 1.0         // 0..1: same for open sky + clouds (the Snell window itself)
 #define SNELL_SURFACE_DROP 1.0     // blocks: the surface used for the window / terrain-through-surface is moved this far DOWN (bigger = lower).
                            // Use it when the Snell effect starts at the top of buildings instead of at the water line (e.g. a block on the surface)
+#define SNELL_TIR 0                // 0 = the open sky is seen at EVERY angle from under water (normal sky + clouds, only the water between the eye and the surface tints it); 1 = Snell cone:
+                           // outside the critical angle the sky is replaced by the water colour (total reflection)
+#define UW_HORIZON_PATH 40.0       // blocks of water assumed on a ray that points just above the horizon (the surface is seen at a grazing angle = a long way through the water)
+#define UW_HORIZON_BAND 0.25       // viewDir.y up to which that extra path fades out (about 14 degrees above the horizon)
 #define SNELL_EDGE_START 0.78      // sin^2 of the refracted angle where the window starts to fade (1 = critical angle, hard edge)
 
 // Colour of the lit scene read the SEUS way: the three channels from three slightly different places (chromatic aberration of the
@@ -802,13 +806,21 @@ void main() {
     // so the geometry above the waterline is bent too (it used to stay where it is, only the sky was refracted).
     // Fix 49: no refraction any more. The window is only the OPEN SKY seen from below; terrain / buildings above the water are drawn where they
     // are by the normal terrain path below (water fog only on the leg camera -> surface, uwThroughSurface).
-    bool window = isUnderwaterFog() && viewDir.y > 0.03 && depth >= 1.0;
+    bool window = isUnderwaterFog() && viewDir.y > 0.0 && depth >= 1.0;   // (0.03 before: a band of 1.7 degrees at the horizon was the seam that followed the player)
     // Geometric fact, no measurement: the water surface is in FRONT of the dry terrain this ray hits. Without this the
     // nominal path put the "surface" behind nearby terrain, the refracted ray never found it and a hard border that
     // followed the player cut the picture.
     if (depth < 1.0) tSurf = min(tSurf, dist * 0.95);
     if (isUnderwaterFog() && haveSurf) tSurf = max(surfDist, 0.5);
     if (uwThroughSurface && !haveSurf) surfDist = tSurf;   // no measured surface: the nominal water leg (already limited to in front of the terrain)
+    // The seam at the horizon: just below it every ray is water all the way (fog, opaque); just above it the water leg to the surface was only
+    // (depth of the player) / sin(angle), a few blocks when the player is near the surface = clear air, a hard line that moved with the player's
+    // eye. A ray that grazes the surface goes a long way through the water: the leg grows towards the horizon, so the two sides meet.
+    if (isUnderwaterFog() && viewDir.y > 0.0) {
+        float horizonPath = UW_HORIZON_PATH * (1.0 - smoothstep(0.0, UW_HORIZON_BAND, viewDir.y));
+        tSurf = max(tSurf, depth < 1.0 ? min(horizonPath, dist) : horizonPath);
+        if (uwThroughSurface) surfDist = max(surfDist, min(horizonPath, dist));
+    }
 
     bool windowTIR = false;     // total internal reflection: only the mirror (water pass) is seen here
     vec3 outColor;
@@ -834,6 +846,10 @@ void main() {
         float cosI = clamp(dot(viewDir, wn), 0.0, 1.0);
         float sin2t = WATER_IOR * WATER_IOR * (1.0 - cosI * cosI);
         float windowW = 1.0 - smoothstep(SNELL_EDGE_START, 1.0, sin2t);
+#if !SNELL_TIR
+        windowW = 1.0;
+        sin2t = 0.0;      // no total reflection: the sky is the sky, the water leg tints it (and hides it at the horizon, see UW_HORIZON_PATH)
+#endif
         if (sin2t < 1.0) {
             outColor = calcSkyOrFogColor(viewDir);
 #if CLOUD_ENABLED

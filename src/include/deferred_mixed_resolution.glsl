@@ -280,10 +280,10 @@ uniform vec4 FogSkyBlend;
 #define UW_OUTSIDE_FOG 1
 #define WATER_HORIZON_MIN 0.0002   // -ray.y below which a WaterDepth texel is not taken as water (0.005 before: the far sea was left out)
 // water mirror (WATER_MIRROR_FINAL): same look as the water pass had
-#define WM_F0 0.2               // reflection looking straight down (fixed at 0.2)
-#define WM_POW 3.0              // power of (1 - N.V): 5 = Schlick, lower = the reflection grows sooner, so far water (grazing) is nearly all sky
+#define WM_F0 0.03   // reflection looking straight down (physical water 0.02). Was 0.2: even a straight down view was 20% mirror
+#define WM_POW 5.0   // power of (1 - N.V): 5 = Schlick. Was 3: the reflection reached 40 - 65% at 10 - 20 degrees above the water, i.e. nearly a mirror at mid distance
 #define WM_GAIN 1.0             // multiplier on the whole curve
-#define WM_MAX 1.0              // ceiling of the reflection (1 = far water is a full mirror of the sky)
+#define WM_MAX 0.95   // ceiling of the reflection
 #define WM_SKY_EDGE 0.03        // a missed ray shows the sky from R.y = -0.06 (nothing) to this height (full): far water, whose ray is nearly level, is full sky
 // Calm reflection normal: the ripples of the small wave layers throw the reflected ray in a different direction every pixel (aliasing = the
 // noisy, unclear SSR). The reflection ray only keeps this share of the wave tilt, less so far away; the Fresnel uses the same normal.
@@ -305,6 +305,8 @@ uniform vec4 FogSkyBlend;
 #define WM_MIN_ELEV 0.015       // flattest reflected ray (y of the unit vector) on horizontal water
 #define WM_HIT_BELOW 0.25       // blocks: a hit this far under the surface (or deeper) is rejected
 #define WM_HIT_SOFT 0.30        // blocks: fade width of that rejection
+#define WM_HIT_FAR0 60.0        // blocks: SSR hits farther than this start to fade into the sky reflection
+#define WM_HIT_FAR1 160.0       // blocks: ... and are gone here
 #define WM_SIDE 0.3             // share kept on non horizontal faces (waterfalls, pool walls)
 // Sky visibility of the mirror. The sky light that is read at this pixel belongs to the BED, and water takes it away (a few
 // blocks down it is 0), so using it switched the sky + cloud reflection off on almost every water surface.
@@ -483,6 +485,76 @@ vec3 waterSurfaceNormal(vec2 uvS, vec3 P, vec3 pixRay) {
     vec3 nUp = vec3(0.0, 1.0, 0.0);
     return normalize(mix(abs(n.y) >= 0.75 ? nUp : n, nUp, farK));
 }
+
+#if WATER_MIRROR_FINAL
+// The mirror of the water surface (SSR of the lit scene of this frame + sky + clouds, Fresnel weight) over the colour of the water at
+// this pixel (outColor: what is seen through the water, or the water medium where nothing lies behind it). One function for every
+// water pixel, with or without something behind the water: the surface is the same plane, so its Fresnel / alpha must be as well.
+vec3 waterMirror(vec3 outColor, vec2 uv0, vec3 waterSurfPos, vec3 pixelRay, float surfDistOut, float surfYAbs) {
+        // mirror of the water surface: SSR of the lit scene of THIS frame (full resolution, no temporal noise) where the ray hits
+        // something, the sky (+ clouds) where it does not and the surface is open to the sky. Weighted by Fresnel.
+        // the face of the water surface itself, not the normal of the bed behind it (see waterSurfaceNormal)
+        vec3 nM = waterSurfaceNormal(uv0, waterSurfPos, pixelRay);
+        if (dot(nM, pixelRay) > 0.0) nM = -nM;
+        nM = normalize(mix(nM, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, surfDistOut)));
+        float flatWaterM = smoothstep(0.6, 0.9, abs(nM.y));   // horizontal water (a waterfall / pool wall keeps its own face)
+        {
+            // calm normal for the reflection ray: the soft waves, less tilt far away and at a grazing view
+            vec3 wS = waveNormalSoft(waterSurfPos.xz + WAVE_WORLD_SIGN * WorldOrigin.xz, waterTime(), WM_SOFT);
+            wS = normalize(mix(wS, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, surfDistOut)));
+            float calm = mix(WM_CALM, WM_CALM_FAR, smoothstep(WM_CALM_NEAR_DIST, WM_CALM_FAR_DIST, surfDistOut));
+            calm *= mix(WM_GRAZE_CALM, 1.0, smoothstep(WM_GRAZE_LO, WM_GRAZE_HI, -pixelRay.y));
+            vec3 nCalm = normalize(vec3(wS.x * calm, wS.y, wS.z * calm));
+            nM = normalize(mix(nM, nCalm, flatWaterM));
+        }
+        vec3 Rm = reflect(pixelRay, nM);
+        // a ray that still points into the water is bounced up again by the surface; never flatter than WM_MIN_ELEV
+        Rm.y = mix(Rm.y, max(abs(Rm.y), WM_MIN_ELEV), flatWaterM);
+        Rm = normalize(Rm);
+        float nDotVm = max(dot(nM, -pixelRay), 1e-3);
+        float c5 = pow(1.0 - nDotVm, WM_POW);
+        float Fm = WM_F0 + (1.0 - WM_F0) * c5;
+        Fm = min(Fm * WM_GAIN, WM_MAX) * mix(WM_SIDE, 1.0, smoothstep(0.25, 0.75, abs(nM.y)));
+        uvec4 w16 = texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(
+            uv0 * vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0))), 0) & 0xFFFFu;
+#if WM_SKY_FROM_BED
+        float skyVisM = isOverworld(FogSkyBlend.g) ? smoothstep(0.5, 1.0, float(w16.a & 0xFFu) / 255.0) : 0.0;
+#else
+        float skyVisM = isOverworld(FogSkyBlend.g) ? smoothstep(-0.06, WM_SKY_EDGE, Rm.y) : 0.0;   // a ray that goes down has no sky to show
+#endif
+        vec2 hitUvM;
+        float hitDistM;
+        float confM = clamp(san(traceSSRWater(s_SceneDepth, s_Normal, waterSurfPos + nM * 0.03, Rm, hitUvM, hitDistM)), 0.0, 1.0);
+        if (confM > 0.0) {
+            // a reflection shows what is ABOVE the water: a hit at or under the surface level is the bed / a submerged wall, not a reflection
+            float hitD = sampleDepth(s_SceneDepth, hitUvM);
+            vec3 hitP = projToWorld(vec3(ssrUvToNdc(hitUvM), hitD), u_invViewProj);
+            float hitYAbs = hitP.y + WAVE_WORLD_SIGN * WorldOrigin.y;
+            confM *= mix(1.0, smoothstep(surfYAbs - WM_HIT_BELOW, surfYAbs - WM_HIT_BELOW + WM_HIT_SOFT, hitYAbs), flatWaterM);
+            // a far hit is a few pixels of the screen blown up (a crisp, painted copy of an island wall): it fades into the sky / haze reflection
+            confM *= 1.0 - smoothstep(WM_HIT_FAR0, WM_HIT_FAR1, hitDistM);
+        }
+        vec3 skyM = skyVisM > 0.0 ? calcAerialColor(Rm) : vec3(0.0);
+#if CLOUD_ENABLED
+        if (skyVisM > 0.0 && confM < 0.999) {
+            skyM = clamp(san(applyClouds(skyM, waterSurfPos, Rm, 1e6, gl_FragCoord.xy, SubPixelOffset.xy,
+                CLOUD_REFL_STEPS, CLOUD_REFL_LSTEPS)), vec3(0.0), vec3(CLOUD_HDR_MAX));
+        }
+#endif
+        vec3 reflM = mix(outColor, hdrLimit(san(skyM), HDR_REFL_MAX), skyVisM);
+        if (confM > 0.0) {
+            vec3 hcM = max(san(textureLod(s_DiffuseLighting, hitUvM, 0.0).rgb), vec3(0.0));
+            hcM = applyAerial(hcM, Rm, clamp(san(hitDistM), 0.0, 1000.0));
+            reflM = mix(reflM, hdrLimit(hcM, HDR_REFL_MAX), confM);
+        }
+        outColor = mix(outColor, reflM, clamp01(Fm));
+#if WM_DEBUG
+        outColor = vec3(confM, skyVisM, Fm);
+#endif
+    return outColor;
+}
+
+#endif
 
 // Final scene colour: lit surfaces with aerial fog, atmosphere sky + Mie sun/moon, volumetric light shafts.
 void main() {
@@ -860,66 +932,7 @@ void main() {
                 waterPath * WATER_FOG_DENSITY, waterDir);
             outColor *= mix(WATER_CENTER_TINT, vec3(1.0), pow(1.0 - clamp01(-pixelRay.y), WATER_CENTER_POWER));
 #if WATER_MIRROR_FINAL
-            {
-                // mirror of the water surface: SSR of the lit scene of THIS frame (full resolution, no temporal noise) where the ray hits
-                // something, the sky (+ clouds) where it does not and the surface is open to the sky. Weighted by Fresnel.
-                // the face of the water surface itself, not the normal of the bed behind it (see waterSurfaceNormal)
-                vec3 nM = waterSurfaceNormal(uv0, waterSurfPos, pixelRay);
-                if (dot(nM, pixelRay) > 0.0) nM = -nM;
-                nM = normalize(mix(nM, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, surfDistOut)));
-                float flatWaterM = smoothstep(0.6, 0.9, abs(nM.y));   // horizontal water (a waterfall / pool wall keeps its own face)
-                {
-                    // calm normal for the reflection ray: the soft waves, less tilt far away and at a grazing view
-                    vec3 wS = waveNormalSoft(waterSurfPos.xz + WAVE_WORLD_SIGN * WorldOrigin.xz, waterTime(), WM_SOFT);
-                    wS = normalize(mix(wS, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, surfDistOut)));
-                    float calm = mix(WM_CALM, WM_CALM_FAR, smoothstep(WM_CALM_NEAR_DIST, WM_CALM_FAR_DIST, surfDistOut));
-                    calm *= mix(WM_GRAZE_CALM, 1.0, smoothstep(WM_GRAZE_LO, WM_GRAZE_HI, -pixelRay.y));
-                    vec3 nCalm = normalize(vec3(wS.x * calm, wS.y, wS.z * calm));
-                    nM = normalize(mix(nM, nCalm, flatWaterM));
-                }
-                vec3 Rm = reflect(pixelRay, nM);
-                // a ray that still points into the water is bounced up again by the surface; never flatter than WM_MIN_ELEV
-                Rm.y = mix(Rm.y, max(abs(Rm.y), WM_MIN_ELEV), flatWaterM);
-                Rm = normalize(Rm);
-                float nDotVm = max(dot(nM, -pixelRay), 1e-3);
-                float c5 = pow(1.0 - nDotVm, WM_POW);
-                float Fm = WM_F0 + (1.0 - WM_F0) * c5;
-                Fm = min(Fm * WM_GAIN, WM_MAX) * mix(WM_SIDE, 1.0, smoothstep(0.25, 0.75, abs(nM.y)));
-                uvec4 w16 = texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(
-                    uv0 * vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0))), 0) & 0xFFFFu;
-#if WM_SKY_FROM_BED
-                float skyVisM = isOverworld(FogSkyBlend.g) ? smoothstep(0.5, 1.0, float(w16.a & 0xFFu) / 255.0) : 0.0;
-#else
-                float skyVisM = isOverworld(FogSkyBlend.g) ? smoothstep(-0.06, WM_SKY_EDGE, Rm.y) : 0.0;   // a ray that goes down has no sky to show
-#endif
-                vec2 hitUvM;
-                float hitDistM;
-                float confM = clamp(san(traceSSRWater(s_SceneDepth, s_Normal, waterSurfPos + nM * 0.03, Rm, hitUvM, hitDistM)), 0.0, 1.0);
-                if (confM > 0.0) {
-                    // a reflection shows what is ABOVE the water: a hit at or under the surface level is the bed / a submerged wall, not a reflection
-                    float hitD = sampleDepth(s_SceneDepth, hitUvM);
-                    vec3 hitP = projToWorld(vec3(ssrUvToNdc(hitUvM), hitD), u_invViewProj);
-                    float hitYAbs = hitP.y + WAVE_WORLD_SIGN * WorldOrigin.y;
-                    confM *= mix(1.0, smoothstep(surfYAbs - WM_HIT_BELOW, surfYAbs - WM_HIT_BELOW + WM_HIT_SOFT, hitYAbs), flatWaterM);
-                }
-                vec3 skyM = skyVisM > 0.0 ? calcAerialColor(Rm) : vec3(0.0);
-#if CLOUD_ENABLED
-                if (skyVisM > 0.0 && confM < 0.999) {
-                    skyM = clamp(san(applyClouds(skyM, waterSurfPos, Rm, 1e6, gl_FragCoord.xy, SubPixelOffset.xy,
-                        CLOUD_REFL_STEPS, CLOUD_REFL_LSTEPS)), vec3(0.0), vec3(CLOUD_HDR_MAX));
-                }
-#endif
-                vec3 reflM = mix(outColor, hdrLimit(san(skyM), HDR_REFL_MAX), skyVisM);
-                if (confM > 0.0) {
-                    vec3 hcM = max(san(textureLod(s_DiffuseLighting, hitUvM, 0.0).rgb), vec3(0.0));
-                    hcM = applyAerial(hcM, Rm, clamp(san(hitDistM), 0.0, 1000.0));
-                    reflM = mix(reflM, hdrLimit(hcM, HDR_REFL_MAX), confM);
-                }
-                outColor = mix(outColor, reflM, clamp01(Fm));
-#if WM_DEBUG
-                outColor = vec3(confM, skyVisM, Fm);
-#endif
-            }
+            outColor = waterMirror(outColor, uv0, waterSurfPos, pixelRay, surfDistOut, surfYAbs);
 #endif
         }
 #endif
@@ -942,6 +955,12 @@ void main() {
         // seen from outside: water with nothing behind it shows the water medium (as under water), not the sky
         if (!isUnderwaterFog() && viewDir.y < 0.0 && wdOk) {
             outColor = waterFogColor(refract(viewDir, vec3(0.0, 1.0, 0.0), 1.0 / WATER_IOR));
+#if WATER_MIRROR_FINAL
+            // Nothing lies behind this water (open sea, past the end of the terrain): it is the same surface as the water above the bed, with
+            // the same Fresnel weight. It used to get the bare water colour, so the mirror only existed over the terrain under the water.
+            outColor = waterMirror(outColor, uv0, waterSurfPos, viewDir, length(waterSurfPos), surfYAbs);
+#endif
+            outColor = applyAerial(outColor, viewDir, length(waterSurfPos));   // haze of the air leg, as for the water over a bed
         }
     }
 

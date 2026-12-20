@@ -285,6 +285,21 @@ uniform vec4 FogSkyBlend;
 #define WATER_MIRAI_EXTINCTION 1            // 0 = pack medium only (fix 70 look)
 #define WATER_EXTINCTION_COEFFICIENTS vec3(0.85, 0.28, 0.2)   // per block, Mirai / game
 #define WATER_EXTINCTION_SCALE 1.0          // 1 = Mirai; < 1 clearer water
+// Fix 74: full alpha water seen from OUTSIDE. The water leg used to be the difference of two depth buffer distances (bed - surface). Far away that
+// difference falls under the depth precision and reads 0: the bed (a kelp stalk, an island wall) kept all its colour and only the air haze
+// and the sky mirror lay over it, so it showed through as a pale cut-out. Now the leg is the larger of: that difference, the straight distance
+// down to the bed (depth / -ray.y, flat surface, the way Mirai's extinction measures it) and a floor that grows with the distance of the surface.
+// Beyond WATER_HIDE_START the bed is replaced by the open water colour (the colour of water that has nothing behind it): same pixel, same Fresnel.
+#define WATER_FULL_ALPHA 1
+#define WATER_PATH_MIN_SIN 0.03     // smallest -ray.y of the vertical path (flatter rays are clamped, WATER_PATH_MAX caps the result)
+#define WATER_PATH_MAX 400.0        // blocks
+#define WATER_FAR_START 24.0        // blocks to the surface from where the water leg gets a floor ...
+#define WATER_FAR_RATE 0.30         // ... of this many blocks of water per block of distance (0.3: 100 blocks away = 23 blocks of water)
+#define WATER_HIDE_START 60.0       // blocks to the surface: the bed starts to be replaced by the open water colour ...
+#define WATER_HIDE_END 120.0        // ... and is gone here (nothing seen through, full alpha)
+#define WATER_HIDE_START_FRAC 0.30  // the hide distances are also capped by a share of the render distance (FogAndDistanceControl.z, else the fog end):
+#define WATER_HIDE_END_FRAC 0.65    // the bed must be gone BEFORE the edge of the loaded terrain, or that edge is a visible ring on the sea (fix 75)
+#define WATER_DEPTH_OPACITY 0.35    // water cover that grows with the depth of what is seen (1 - exp(-0.5 * depth)): deep water is never glass
 #define WATER_HORIZON_MIN 0.0002   // -ray.y below which a WaterDepth texel is not taken as water (0.005 before: the far sea was left out)
 // water mirror (WATER_MIRROR_FINAL): same look as the water pass had
 #define WM_F0 0.03   // reflection looking straight down (physical water 0.02). Was 0.2: even a straight down view was 20% mirror
@@ -331,7 +346,6 @@ uniform vec4 FogSkyBlend;
 //  2. WATER_SEA_FALLBACK 1: when it is not there from outside, the surface is the sea plane (WATER_SURFACE_Y) at pixels inside the
 //     water body mask (the way fix 26 did it), so the fog + refraction still show.
 #define WATER_SEA_FALLBACK 1
-#define WATER_NEIGHBOUR_SURFACE 1   // far water without a valid WaterDepth: take the surface height from a valid texel nearby (flat water, any sea level)
 #define FINAL_PASS_MIRROR 0   // 0 = Mirai: no mirror in this pass (DeferredIndirectSpecular does it), 1 = old in-pass mirror (needs sampleSSR / SSRTexture)
 #define WATERMASK_ENABLED 1   // 1 = water body mask from the caustics pass (SpecularLighting.r < 1), 0 = below sea level + open sky
 bool waterBodyAt(vec2 uv) {
@@ -422,10 +436,6 @@ out vec4 fragData0;
 // (fix 49, unused: no refraction) #define SNELL_BEND_SKY 1.0         // 0..1: same for open sky + clouds (the Snell window itself)
 #define SNELL_SURFACE_DROP 1.0     // blocks: the surface used for the window / terrain-through-surface is moved this far DOWN (bigger = lower).
                            // Use it when the Snell effect starts at the top of buildings instead of at the water line (e.g. a block on the surface)
-#define SNELL_TIR 0                // 0 = the open sky is seen at EVERY angle from under water (normal sky + clouds, only the water between the eye and the surface tints it); 1 = Snell cone:
-                           // outside the critical angle the sky is replaced by the water colour (total reflection)
-#define UW_HORIZON_PATH 40.0       // blocks of water assumed on a ray that points just above the horizon (the surface is seen at a grazing angle = a long way through the water)
-#define UW_HORIZON_BAND 0.25       // viewDir.y up to which that extra path fades out (about 14 degrees above the horizon)
 #define SNELL_EDGE_START 0.78      // sin^2 of the refracted angle where the window starts to fade (1 = critical angle, hard edge)
 
 // Colour of the lit scene read the SEUS way: the three channels from three slightly different places (chromatic aberration of the
@@ -586,9 +596,7 @@ void main() {
         if (isUnderwaterFog()) wdOk = waterSurfPos.y > 0.0 && pixRay0.y > 0.03;
         // a valid WaterDepth texel IS a water surface: the ray only has to point down. The old limit (-0.005) skipped all water within
         // ~0.3 degrees of the horizon, i.e. the far sea, which then showed the bare terrain under it (no fog, no refraction, no mirror).
-        // (relative tolerance: far away the depth of the surface and of the bed are only a few steps of the buffer apart, a fixed 0.01 blocks
-        // threw the surface out along every step of the bed = the notched (coak) edges of the water)
-        else wdOk = waterSurfPos.y < 0.0 && pixRay0.y < -WATER_HORIZON_MIN && length(waterSurfPos) <= length(worldPos) * 1.003 + 0.6;
+        else wdOk = waterSurfPos.y < 0.0 && pixRay0.y < -WATER_HORIZON_MIN && length(waterSurfPos) <= length(worldPos) + 0.01;
     }
 #if WATER_SEA_FALLBACK
     {
@@ -597,28 +605,6 @@ void main() {
             && worldPos.y < ySeaRel - 0.05 && waterBodyAt(uv)) {
             waterSurfPos = pixRay0 * (ySeaRel / pixRay0.y);
             wdOk = true;
-        }
-    }
-#endif
-#if WATER_NEIGHBOUR_SURFACE
-    // Flat water, unknown sea level: where WaterDepth is rejected (far sea) and the mask says water, take the height of the surface from a valid WaterDepth
-    // texel a little up / down the screen (the nearer water). The surface is then the plane of that height. Only for pixels that failed above.
-    if (!wdOk && !isUnderwaterFog() && depth < 1.0 && pixRay0.y < -WATER_HORIZON_MIN && waterBodyAt(uv)) {
-        for (int k = 0; k < 6; k++) {
-            float off = (k < 3 ? 1.0 : -1.0) * (0.05 + 0.09 * float(k - 3 * (k / 3)));
-            vec2 nuv = vec2(uv.x, clamp(uv.y + off, 0.002, 0.998));
-            float nd = sampleDepth(s_WaterDepth, nuv);
-            if (waterDepthValid(nd, sampleDepth(s_SceneDepth, nuv))) {
-                vec3 nP = projToWorld(vec3(ssrUvToNdc(nuv), nd), u_invViewProj);
-                if (nP.y < -0.05) {
-                    vec3 sp = pixRay0 * (nP.y / pixRay0.y);
-                    if (length(sp) <= length(worldPos) * 1.003 + 0.6) {
-                        waterSurfPos = sp;
-                        wdOk = true;
-                        break;
-                    }
-                }
-            }
         }
     }
 #endif
@@ -692,6 +678,19 @@ void main() {
     // depth of this pixel below the water level (used for the light that reaches it)
     // depth of what is seen below the water level: from the real surface when the camera is outside (geometry, no sky light)
     float uwD = seeThrough ? max(surfYAbs - (worldPos.y + WAVE_WORLD_SIGN * WorldOrigin.y), 0.0) : bedDepth;
+#if WATER_FULL_ALPHA
+    float waterOpaque = 0.0;      // 0 = the bed shows through (extinction), 1 = open water colour only
+    if (seeThrough) {
+        float pathV = min(uwD / max(-pixelRay.y, WATER_PATH_MIN_SIN), WATER_PATH_MAX);
+        float pathFar = WATER_FAR_RATE * max(surfDistOut - WATER_FAR_START, 0.0);
+        waterPath = max(waterPath, max(pathV, pathFar));
+        float rdist = FogAndDistanceControl.z > 8.0 ? FogAndDistanceControl.z : max(FogAndDistanceControl.y, 96.0);
+        float hideA = min(WATER_HIDE_START, WATER_HIDE_START_FRAC * rdist);
+        float hideB = max(min(WATER_HIDE_END, WATER_HIDE_END_FRAC * rdist), hideA + 1.0);
+        waterOpaque = max(smoothstep(hideA, hideB, surfDistOut),
+            WATER_DEPTH_OPACITY * (1.0 - exp(-0.5 * uwD)));
+    }
+#endif
     // caustic coordinates only: projected to the water level (just shifts the pattern)
     float cauPlane = surfYAbs - (worldPos.y + WAVE_WORLD_SIGN * WorldOrigin.y);
 
@@ -797,30 +796,20 @@ void main() {
     // The water mask only covers a limited range, so the FAR sea bed right at the horizon was not in the body -> air shading without water fog =
     // a thin strip of unfogged coloured blocks along the horizon. Geometric guard: land above the water lies behind the surface crossing of its ray.
     float tNomSurf = max(UW_WAVE_PLANE_Y - SNELL_SURFACE_DROP - camAbsY, 0.5) / max(viewDir.y, 1e-3);
-    // ADD to what the surface / sky light rules above decided, never replace it: the mask also covers walls above the water, and where it said water
-    // the wall kept the water fog (and the other under water effects) over its whole distance = the fog leaking out of the water.
-    uwThroughSurface = uwThroughSurface || (isUnderwaterFog() && depth < 1.0 && viewDir.y > 0.0 && !waterBodyAt(uv)
-        && (haveSurf || dist > tNomSurf * UW_SURF_BEYOND));
+    uwThroughSurface = isUnderwaterFog() && depth < 1.0 && viewDir.y > 0.0 && !waterBodyAt(uv)
+        && (haveSurf || dist > tNomSurf * UW_SURF_BEYOND);
 #endif
     // Open sky AND the terrain above the water are both seen through the surface: both go through the refracted ray below,
     // so the geometry above the waterline is bent too (it used to stay where it is, only the sky was refracted).
     // Fix 49: no refraction any more. The window is only the OPEN SKY seen from below; terrain / buildings above the water are drawn where they
     // are by the normal terrain path below (water fog only on the leg camera -> surface, uwThroughSurface).
-    bool window = isUnderwaterFog() && viewDir.y > 0.0 && depth >= 1.0;   // (0.03 before: a band of 1.7 degrees at the horizon was the seam that followed the player)
+    bool window = isUnderwaterFog() && viewDir.y > 0.03 && depth >= 1.0;
     // Geometric fact, no measurement: the water surface is in FRONT of the dry terrain this ray hits. Without this the
     // nominal path put the "surface" behind nearby terrain, the refracted ray never found it and a hard border that
     // followed the player cut the picture.
     if (depth < 1.0) tSurf = min(tSurf, dist * 0.95);
     if (isUnderwaterFog() && haveSurf) tSurf = max(surfDist, 0.5);
     if (uwThroughSurface && !haveSurf) surfDist = tSurf;   // no measured surface: the nominal water leg (already limited to in front of the terrain)
-    // The seam at the horizon: just below it every ray is water all the way (fog, opaque); just above it the water leg to the surface was only
-    // (depth of the player) / sin(angle), a few blocks when the player is near the surface = clear air, a hard line that moved with the player's
-    // eye. A ray that grazes the surface goes a long way through the water: the leg grows towards the horizon, so the two sides meet.
-    if (isUnderwaterFog() && viewDir.y > 0.0) {
-        float horizonPath = UW_HORIZON_PATH * (1.0 - smoothstep(0.0, UW_HORIZON_BAND, viewDir.y));
-        tSurf = max(tSurf, depth < 1.0 ? min(horizonPath, dist) : horizonPath);
-        if (uwThroughSurface) surfDist = max(surfDist, min(horizonPath, dist));
-    }
 
     bool windowTIR = false;     // total internal reflection: only the mirror (water pass) is seen here
     vec3 outColor;
@@ -846,10 +835,6 @@ void main() {
         float cosI = clamp(dot(viewDir, wn), 0.0, 1.0);
         float sin2t = WATER_IOR * WATER_IOR * (1.0 - cosI * cosI);
         float windowW = 1.0 - smoothstep(SNELL_EDGE_START, 1.0, sin2t);
-#if !SNELL_TIR
-        windowW = 1.0;
-        sin2t = 0.0;      // no total reflection: the sky is the sky, the water leg tints it (and hides it at the horizon, see UW_HORIZON_PATH)
-#endif
         if (sin2t < 1.0) {
             outColor = calcSkyOrFogColor(viewDir);
 #if CLOUD_ENABLED
@@ -992,6 +977,10 @@ void main() {
 #endif
             outColor = applyWaterFog(bedColor, waterPath * WATER_FOG_DENSITY, waterDir);
             outColor *= mix(WATER_CENTER_TINT, vec3(1.0), pow(1.0 - clamp01(-pixelRay.y), WATER_CENTER_POWER));
+#if WATER_FULL_ALPHA
+            // the same colour as water with nothing behind it (the sky branch below), so the bed and the open sea join without an edge
+            outColor = mix(outColor, waterFogColor(refract(pixelRay, vec3(0.0, 1.0, 0.0), 1.0 / WATER_IOR)), waterOpaque);
+#endif
 #if WATER_MIRROR_FINAL
             outColor = waterMirror(outColor, uv0, waterSurfPos, pixelRay, surfDistOut, surfYAbs);
 #endif

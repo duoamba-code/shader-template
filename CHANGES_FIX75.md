@@ -1,14 +1,17 @@
-# Fix 75: underwater: langit jadi sky biasa, garis pemotong di horizon
-Belum dikompilasi.
+# Fix 75: air dari luar menutup penuh (alpha penuh) sebelum tepi terrain yang termuat
 
-Dibandingkan dengan fix 47 (yang diperiksa): blok klasifikasi darat / air underwater identik, kecuali perubahan fix 74 (aturan Mirai ditambah `||`). Jadi garis itu bukan regresi klasifikasi;
-ia berasal dari dua hal di cabang `window` / jalur permukaan.
+Belum dikompilasi. Menggantikan fix 74 (isinya sama ditambah poin di bawah). `WATER_BED_DEBUG` = 0.
 
-1. Langit teal: `window` hanya menampilkan sky di dalam kerucut Snell; di luar sudut kritis (sin2t >= 1) langit diganti `waterFogColor` (pantulan total), dan kamera yang menatap datar
-   melihat seluruh langit di luar kerucut. `SNELL_TIR 0` (baru, default): tidak ada pantulan total, sky + awan tampil di semua sudut, hanya jalur air antara mata dan permukaan yang menggelapkannya.
-   `SNELL_TIR 1` = perilaku lama.
-2. Garis pemotong di horizon: (a) `window` baru aktif untuk `viewDir.y > 0.03`, jadi pita 1.7 derajat di atas horizon jatuh ke jalur fog biasa; (b) jalur air untuk sinar tepat di atas horizon = (kedalaman pemain) / sin(sudut),
-   hanya beberapa blok bila pemain dekat permukaan = udara bersih, sedangkan sinar tepat di bawah horizon penuh fog. Garis itu bergerak mengikuti mata pemain.
-   Sekarang `window` untuk `viewDir.y > 0`, dan jalur air sinar yang menyerempet permukaan tumbuh menuju horizon: `UW_HORIZON_PATH` 40 blok yang memudar sampai `UW_HORIZON_BAND` 0.25 (sekitar 14 derajat).
-   Berlaku untuk langit (`tSurf`) dan darat di atas air (`surfDist`, dibatasi jarak piksel).
-Tuning: `UW_HORIZON_PATH` lebih besar = horizon lebih teal dan seam hilang lebih lebar; 0 = tanpa penyatuan.
+## Dari screenshot fix 73 debug
+Hijau = dasar / tanaman yang dilihat tembus air (terang = jalur air pendek); magenta = air tanpa apa-apa di belakangnya. Cincin magenta di jauh adalah tepi terrain yang
+termuat (jarak render): di dalamnya dasar + kelp masih tampak (gelap, ujung kelp terang), di luarnya laut terbuka. Itu yang terlihat sebagai air yang "terpotong" mengikuti geometri.
+
+## Perbaikan
+- `waterPath` = terbesar dari selisih depth, jarak lurus `kedalaman / -ray.y`, dan lantai jarak (`WATER_FAR_START`, `WATER_FAR_RATE`).
+- Dasar diganti warna air terbuka (`waterOpaque`) mulai `WATER_HIDE_START` dan selesai `WATER_HIDE_END` blok, TETAPI dibatasi juga oleh jarak render:
+  mulai 0.30 x dan selesai 0.65 x `FogAndDistanceControl.z` (kalau nol: fog end, minimal 96). Dasar sudah hilang sebelum tepi terrain, jadi tidak ada cincin.
+- Makin dalam makin tertutup: `WATER_DEPTH_OPACITY` 0.35.
+- Fallback bidang laut sampai `WATER_HORIZON_MIN`.
+
+## Tuning
+Cincin / kelp masih terlihat: turunkan `WATER_HIDE_START_FRAC` / `WATER_HIDE_END_FRAC`. Air dekat terlalu keruh: turunkan `WATER_DEPTH_OPACITY`. `WATER_FULL_ALPHA 0` = fix 72.

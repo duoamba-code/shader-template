@@ -7,7 +7,7 @@
 //   * no OVERWORLD_PRE_EXPOSURE_MUL scheme here (preExpMul = 1.0): the lighting of this pack is not scaled by it.
 //   * no atmosphere scatter colour for the water surface seen from below (this pack's DeferredWater pass draws the medium).
 
-#define INDIRECT_SSR_GATE 0     // 1 = Mirai: SSR only when SSRParameters.r > 0 (engine flag). 0 = always read SSRTexture (this pack's SSR pass runs regardless)
+#define INDIRECT_SSR_GATE 1     // 1 = Mirai: SSR only when SSRParameters.r > 0 (engine flag). 0 = always read SSRTexture (this pack's SSR pass runs regardless)
 #define INDIRECT_DEBUG 0        // 2 = shows the SSR image alone (ssr.rgb * ssr.a, no Fresnel): bright where the SSR pass found a hit.
                                 // 1 = shows R: SSRParameters.r > 0, G: IBLParameters.r > 0, B: confidence of SSRTexture (added to the scene: if nothing shows, the output of this pass is not used)
 #define INDIRECT_UW_START_MAX 0.05   // fog start (blocks) below which the camera is under water: the same value as UW_DETECT_START_MAX (lib/fog.glsl); Mirai's 1e-4 is too small here

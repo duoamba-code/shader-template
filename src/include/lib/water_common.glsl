@@ -24,7 +24,9 @@
 #define WATER_DEPTH_ENABLED 1
 bool waterDepthValid(float wd, float sceneDepth) {
     // a cleared texel reads 1 (or 0): neither is a surface. A real surface is in front of (or at) what the scene depth holds.
-    return wd > 0.01 && wd < 0.9999 && wd <= sceneDepth + 3e-5;
+    // wd < 1 only (sky / cleared = 1): 0.9999 rejected every surface farther than a few hundred blocks. The tolerance covers the rounding of the
+    // WaterDepth texture: far away one step of it is several blocks, so the surface can read a little behind the bed.
+    return wd > 0.01 && wd < 0.999999 && wd <= sceneDepth + 6e-5;
 }
 // Snell window: wave slope multiplier seen from below (shared by the water pass and the final pass).
 // 1 = same waves as above; higher = more broken window edge.

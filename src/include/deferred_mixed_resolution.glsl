@@ -285,9 +285,6 @@ uniform vec4 FogSkyBlend;
 #define WATER_MIRAI_EXTINCTION 1            // 0 = pack medium only (fix 70 look)
 #define WATER_EXTINCTION_COEFFICIENTS vec3(0.85, 0.28, 0.2)   // per block, Mirai / game
 #define WATER_EXTINCTION_SCALE 1.0          // 1 = Mirai; < 1 clearer water
-#define WATER_FAR_TOL 0.0001            // blocks of tolerance per block^2 of distance when the surface must be in front of the bed (1 block at 100, 4 at 200)
-#define WATER_FALLBACK_ABOVE 0.5        // blocks: the sea plane fallback also takes a bed this far ABOVE the sea level (kelp / seagrass that reach the surface)
-#define WATER_PATH_MIN_SIN 0.02         // the water path is at least (depth below the surface) / max(-ray.y, this): far, flat views are thick water
 #define WATER_HORIZON_MIN 0.0002   // -ray.y below which a WaterDepth texel is not taken as water (0.005 before: the far sea was left out)
 // water mirror (WATER_MIRROR_FINAL): same look as the water pass had
 #define WM_F0 0.03   // reflection looking straight down (physical water 0.02). Was 0.2: even a straight down view was 20% mirror
@@ -334,6 +331,7 @@ uniform vec4 FogSkyBlend;
 //  2. WATER_SEA_FALLBACK 1: when it is not there from outside, the surface is the sea plane (WATER_SURFACE_Y) at pixels inside the
 //     water body mask (the way fix 26 did it), so the fog + refraction still show.
 #define WATER_SEA_FALLBACK 1
+#define WATER_NEIGHBOUR_SURFACE 1   // far water without a valid WaterDepth: take the surface height from a valid texel nearby (flat water, any sea level)
 #define FINAL_PASS_MIRROR 0   // 0 = Mirai: no mirror in this pass (DeferredIndirectSpecular does it), 1 = old in-pass mirror (needs sampleSSR / SSRTexture)
 #define WATERMASK_ENABLED 1   // 1 = water body mask from the caustics pass (SpecularLighting.r < 1), 0 = below sea level + open sky
 bool waterBodyAt(vec2 uv) {
@@ -584,19 +582,39 @@ void main() {
         if (isUnderwaterFog()) wdOk = waterSurfPos.y > 0.0 && pixRay0.y > 0.03;
         // a valid WaterDepth texel IS a water surface: the ray only has to point down. The old limit (-0.005) skipped all water within
         // ~0.3 degrees of the horizon, i.e. the far sea, which then showed the bare terrain under it (no fog, no refraction, no mirror).
-        // Fix 74: the depth buffer has little precision far away: the surface and the bed of shallow water differ by blocks of error in
-        // the distance rebuilt from them (dDist ~ dist^2 / 2near * dz), so the +0.01 tolerance threw the far sea out (it showed the bare bed).
-        else wdOk = waterSurfPos.y < 0.0 && pixRay0.y < -WATER_HORIZON_MIN
-            && length(waterSurfPos) <= length(worldPos) + 0.01 + WATER_FAR_TOL * dot(worldPos, worldPos);
+        // (relative tolerance: far away the depth of the surface and of the bed are only a few steps of the buffer apart, a fixed 0.01 blocks
+        // threw the surface out along every step of the bed = the notched (coak) edges of the water)
+        else wdOk = waterSurfPos.y < 0.0 && pixRay0.y < -WATER_HORIZON_MIN && length(waterSurfPos) <= length(worldPos) * 1.003 + 0.6;
     }
 #if WATER_SEA_FALLBACK
     {
         float ySeaRel = WATER_SURFACE_Y - WAVE_WORLD_SIGN * WorldOrigin.y;
         if (!wdOk && !isUnderwaterFog() && depth < 1.0 && ySeaRel < 0.0 && pixRay0.y < -WATER_HORIZON_MIN
-            && worldPos.y < ySeaRel + WATER_FALLBACK_ABOVE && waterBodyAt(uv)) {
-            // the sea plane, but never behind what is seen (a plant that reaches the surface: no water in front of it)
-            waterSurfPos = pixRay0 * min(ySeaRel / pixRay0.y, length(worldPos));
+            && worldPos.y < ySeaRel - 0.05 && waterBodyAt(uv)) {
+            waterSurfPos = pixRay0 * (ySeaRel / pixRay0.y);
             wdOk = true;
+        }
+    }
+#endif
+#if WATER_NEIGHBOUR_SURFACE
+    // Flat water, unknown sea level: where WaterDepth is rejected (far sea) and the mask says water, take the height of the surface from a valid WaterDepth
+    // texel a little up / down the screen (the nearer water). The surface is then the plane of that height. Only for pixels that failed above.
+    if (!wdOk && !isUnderwaterFog() && depth < 1.0 && pixRay0.y < -WATER_HORIZON_MIN && waterBodyAt(uv)) {
+        for (int k = 0; k < 6; k++) {
+            float off = (k < 3 ? 1.0 : -1.0) * (0.05 + 0.09 * float(k - 3 * (k / 3)));
+            vec2 nuv = vec2(uv.x, clamp(uv.y + off, 0.002, 0.998));
+            float nd = sampleDepth(s_WaterDepth, nuv);
+            if (waterDepthValid(nd, sampleDepth(s_SceneDepth, nuv))) {
+                vec3 nP = projToWorld(vec3(ssrUvToNdc(nuv), nd), u_invViewProj);
+                if (nP.y < -0.05) {
+                    vec3 sp = pixRay0 * (nP.y / pixRay0.y);
+                    if (length(sp) <= length(worldPos) * 1.003 + 0.6) {
+                        waterSurfPos = sp;
+                        wdOk = true;
+                        break;
+                    }
+                }
+            }
         }
     }
 #endif
@@ -775,8 +793,10 @@ void main() {
     // The water mask only covers a limited range, so the FAR sea bed right at the horizon was not in the body -> air shading without water fog =
     // a thin strip of unfogged coloured blocks along the horizon. Geometric guard: land above the water lies behind the surface crossing of its ray.
     float tNomSurf = max(UW_WAVE_PLANE_Y - SNELL_SURFACE_DROP - camAbsY, 0.5) / max(viewDir.y, 1e-3);
-    uwThroughSurface = isUnderwaterFog() && depth < 1.0 && viewDir.y > 0.0 && !waterBodyAt(uv)
-        && (haveSurf || dist > tNomSurf * UW_SURF_BEYOND);
+    // ADD to what the surface / sky light rules above decided, never replace it: the mask also covers walls above the water, and where it said water
+    // the wall kept the water fog (and the other under water effects) over its whole distance = the fog leaking out of the water.
+    uwThroughSurface = uwThroughSurface || (isUnderwaterFog() && depth < 1.0 && viewDir.y > 0.0 && !waterBodyAt(uv)
+        && (haveSurf || dist > tNomSurf * UW_SURF_BEYOND));
 #endif
     // Open sky AND the terrain above the water are both seen through the surface: both go through the refracted ray below,
     // so the geometry above the waterline is bent too (it used to stay where it is, only the sky was refracted).
@@ -945,19 +965,16 @@ void main() {
 #if UW_OUTSIDE_FOG
         if (seeThrough) {
             // water leg: same fog function as when the camera dives, along the path the light really took
-            // the distance rebuilt from depth is noisy far away, the height of the bed is not (dy = ray.y * dDist): the path of a straight ray from
-            // the surface down to a bed uwD blocks deeper is uwD / -ray.y. Take the larger of the two.
-            float waterPathV = max(waterPath, min(uwD / max(-pixelRay.y, WATER_PATH_MIN_SIN), 400.0));
-            vec3 bedColor = outColor * waterLightAtten(uwD) * waterSceneDarken(uwD, -uwRs.y, waterPathV * WATER_FOG_DENSITY);
+            vec3 bedColor = outColor * waterLightAtten(uwD) * waterSceneDarken(uwD, -uwRs.y, waterPath * WATER_FOG_DENSITY);
 #if WATER_MIRAI_EXTINCTION
             {
                 // applyWaterFog already multiplies by the pack transmittance exp(-WATER_SIGMA_T * path): add only what Mirai's
                 // coefficient takes on top of it, so the total transmittance of the bed is exactly exp(-WATER_EXTINCTION_COEFFICIENTS * path)
                 vec3 extMirai = WATER_EXTINCTION_COEFFICIENTS * WATER_EXTINCTION_SCALE;
-                bedColor *= exp(-max(extMirai - WATER_SIGMA_T, vec3(0.0)) * (waterPathV * WATER_FOG_DENSITY));
+                bedColor *= exp(-max(extMirai - WATER_SIGMA_T, vec3(0.0)) * (waterPath * WATER_FOG_DENSITY));
             }
 #endif
-            outColor = applyWaterFog(bedColor, waterPathV * WATER_FOG_DENSITY, waterDir);
+            outColor = applyWaterFog(bedColor, waterPath * WATER_FOG_DENSITY, waterDir);
             outColor *= mix(WATER_CENTER_TINT, vec3(1.0), pow(1.0 - clamp01(-pixelRay.y), WATER_CENTER_POWER));
 #if WATER_MIRROR_FINAL
             outColor = waterMirror(outColor, uv0, waterSurfPos, pixelRay, surfDistOut, surfYAbs);

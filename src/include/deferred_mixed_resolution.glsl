@@ -285,6 +285,9 @@ uniform vec4 FogSkyBlend;
 #define WATER_MIRAI_EXTINCTION 1            // 0 = pack medium only (fix 70 look)
 #define WATER_EXTINCTION_COEFFICIENTS vec3(0.85, 0.28, 0.2)   // per block, Mirai / game
 #define WATER_EXTINCTION_SCALE 1.0          // 1 = Mirai; < 1 clearer water
+#define WATER_FAR_TOL 0.0001            // blocks of tolerance per block^2 of distance when the surface must be in front of the bed (1 block at 100, 4 at 200)
+#define WATER_FALLBACK_ABOVE 0.5        // blocks: the sea plane fallback also takes a bed this far ABOVE the sea level (kelp / seagrass that reach the surface)
+#define WATER_PATH_MIN_SIN 0.02         // the water path is at least (depth below the surface) / max(-ray.y, this): far, flat views are thick water
 #define WATER_HORIZON_MIN 0.0002   // -ray.y below which a WaterDepth texel is not taken as water (0.005 before: the far sea was left out)
 // water mirror (WATER_MIRROR_FINAL): same look as the water pass had
 #define WM_F0 0.03   // reflection looking straight down (physical water 0.02). Was 0.2: even a straight down view was 20% mirror
@@ -347,7 +350,7 @@ bool waterBodyAt(vec2 uv) {
 // Camera OUTSIDE the water: where there is water, and how thick, comes from the real surface (WaterDepth) only.
 // No water mask, no sky light, no sea level (those made fog areas with straight edges that followed the sun / player).
 #define REFRACT_AMOUNT 1.0         // 1 = physical bend (IOR 1.33), 0 = off; the picture is refracted for real, not offset
-#define WATER_BED_DEBUG 1          // fix 73, DIAGNOSTIC (set 0 for the normal look): green = what is seen through the water, brightness = how much of it the
+#define WATER_BED_DEBUG 0          // fix 73, DIAGNOSTIC (set 0 for the normal look): green = what is seen through the water, brightness = how much of it the
                            // Mirai extinction lets through (exp(-0.2 * path), bright = visible); magenta = a water pixel that is NOT seen through (WaterDepth
                            // rejected); the normal picture = not a water pixel of this pass (a plant drawn later keeps its colour inside the tinted water)
 #define REFRACT_DEBUG 0            // 1 = refracted pixels red, blue = the march found nothing (straight view)
@@ -581,14 +584,18 @@ void main() {
         if (isUnderwaterFog()) wdOk = waterSurfPos.y > 0.0 && pixRay0.y > 0.03;
         // a valid WaterDepth texel IS a water surface: the ray only has to point down. The old limit (-0.005) skipped all water within
         // ~0.3 degrees of the horizon, i.e. the far sea, which then showed the bare terrain under it (no fog, no refraction, no mirror).
-        else wdOk = waterSurfPos.y < 0.0 && pixRay0.y < -WATER_HORIZON_MIN && length(waterSurfPos) <= length(worldPos) + 0.01;
+        // Fix 74: the depth buffer has little precision far away: the surface and the bed of shallow water differ by blocks of error in
+        // the distance rebuilt from them (dDist ~ dist^2 / 2near * dz), so the +0.01 tolerance threw the far sea out (it showed the bare bed).
+        else wdOk = waterSurfPos.y < 0.0 && pixRay0.y < -WATER_HORIZON_MIN
+            && length(waterSurfPos) <= length(worldPos) + 0.01 + WATER_FAR_TOL * dot(worldPos, worldPos);
     }
 #if WATER_SEA_FALLBACK
     {
         float ySeaRel = WATER_SURFACE_Y - WAVE_WORLD_SIGN * WorldOrigin.y;
-        if (!wdOk && !isUnderwaterFog() && depth < 1.0 && ySeaRel < 0.0 && pixRay0.y < -0.01
-            && worldPos.y < ySeaRel - 0.05 && waterBodyAt(uv)) {
-            waterSurfPos = pixRay0 * (ySeaRel / pixRay0.y);
+        if (!wdOk && !isUnderwaterFog() && depth < 1.0 && ySeaRel < 0.0 && pixRay0.y < -WATER_HORIZON_MIN
+            && worldPos.y < ySeaRel + WATER_FALLBACK_ABOVE && waterBodyAt(uv)) {
+            // the sea plane, but never behind what is seen (a plant that reaches the surface: no water in front of it)
+            waterSurfPos = pixRay0 * min(ySeaRel / pixRay0.y, length(worldPos));
             wdOk = true;
         }
     }
@@ -938,16 +945,19 @@ void main() {
 #if UW_OUTSIDE_FOG
         if (seeThrough) {
             // water leg: same fog function as when the camera dives, along the path the light really took
-            vec3 bedColor = outColor * waterLightAtten(uwD) * waterSceneDarken(uwD, -uwRs.y, waterPath * WATER_FOG_DENSITY);
+            // the distance rebuilt from depth is noisy far away, the height of the bed is not (dy = ray.y * dDist): the path of a straight ray from
+            // the surface down to a bed uwD blocks deeper is uwD / -ray.y. Take the larger of the two.
+            float waterPathV = max(waterPath, min(uwD / max(-pixelRay.y, WATER_PATH_MIN_SIN), 400.0));
+            vec3 bedColor = outColor * waterLightAtten(uwD) * waterSceneDarken(uwD, -uwRs.y, waterPathV * WATER_FOG_DENSITY);
 #if WATER_MIRAI_EXTINCTION
             {
                 // applyWaterFog already multiplies by the pack transmittance exp(-WATER_SIGMA_T * path): add only what Mirai's
                 // coefficient takes on top of it, so the total transmittance of the bed is exactly exp(-WATER_EXTINCTION_COEFFICIENTS * path)
                 vec3 extMirai = WATER_EXTINCTION_COEFFICIENTS * WATER_EXTINCTION_SCALE;
-                bedColor *= exp(-max(extMirai - WATER_SIGMA_T, vec3(0.0)) * (waterPath * WATER_FOG_DENSITY));
+                bedColor *= exp(-max(extMirai - WATER_SIGMA_T, vec3(0.0)) * (waterPathV * WATER_FOG_DENSITY));
             }
 #endif
-            outColor = applyWaterFog(bedColor, waterPath * WATER_FOG_DENSITY, waterDir);
+            outColor = applyWaterFog(bedColor, waterPathV * WATER_FOG_DENSITY, waterDir);
             outColor *= mix(WATER_CENTER_TINT, vec3(1.0), pow(1.0 - clamp01(-pixelRay.y), WATER_CENTER_POWER));
 #if WATER_MIRROR_FINAL
             outColor = waterMirror(outColor, uv0, waterSurfPos, pixelRay, surfDistOut, surfYAbs);

@@ -279,10 +279,10 @@ uniform vec4 FogSkyBlend;
 
 #define UW_OUTSIDE_FOG 1
 // water mirror (WATER_MIRROR_FINAL): same look as the water pass had
-#define WM_F0 0.02              // reflectance looking straight down (physical water 0.02)
-#define WM_ROUGH 0.14           // perceptual roughness: takes a little off the grazing Fresnel
-#define WM_GAIN 1.0             // multiplier on the whole curve
-#define WM_MAX 0.65             // ceiling of the reflection
+#define WM_F0 0.05              // reflectance looking straight down (physical water 0.02)
+#define WM_ROUGH 0.06           // perceptual roughness: takes a little off the grazing Fresnel
+#define WM_GAIN 1.4             // multiplier on the whole curve
+#define WM_MAX 0.80             // ceiling of the reflection
 #define WM_SIDE 0.3             // share kept on non horizontal faces (waterfalls, pool walls)
 // Sky visibility of the mirror. The sky light that is read at this pixel belongs to the BED, and water takes it away (a few
 // blocks down it is 0), so using it switched the sky + cloud reflection off on almost every water surface.
@@ -316,11 +316,13 @@ bool waterBodyAt(vec2 uv) {
 // Camera OUTSIDE the water: where there is water, and how thick, comes from the real surface (WaterDepth) only.
 // No water mask, no sky light, no sea level (those made fog areas with straight edges that followed the sun / player).
 #define REFRACT_AMOUNT 1.0         // 1 = physical bend (IOR 1.33), 0 = off; the picture is refracted for real, not offset
-#define REFRACT_STEPS 8            // march steps of the refracted ray (through the depth buffer)
-#define REFRACT_REFINE 3           // bisection steps on the crossing
-#define REFRACT_MAX_PATH 24.0      // blocks: longest water path that is searched
 #define REFRACT_DEBUG 0            // 1 = refracted pixels red, blue = the march found nothing (straight view)
 #define REFRACT_TIME 0.45          // wave speed used for the refraction (1 = same as the surface); small = slow sway
+#define REFRACT_STRENGTH 0.5       // screen slide per unit of wave tilt, divided by the distance to the surface
+#define REFRACT_DEPTH 1.0          // water depth (blocks) that gives the full slide; shallower water slides less
+#define REFRACT_NEAR 3.0           // blocks: the distance divisor never goes below this (no huge slide right under the camera)
+#define REFRACT_BELOW 0.4          // blocks below the surface over which the slide is let in (no cut at the waterline of a shore)
+#define REFRACT_EDGE 0.18          // screen border (uv) over which the bend fades to nothing: no stair at the corners
 #define REFRACT_SOFT 0.6           // 0 = all wave layers, 1 = only the big waves (smoother)
 #define WATER_FOG_DENSITY 1.0      // multiplier of the water path used for the fog (>1 = thicker)
 
@@ -430,63 +432,33 @@ void main() {
         float straightPath = max(bedDist - surfDistOut, 0.0);
         waterPath = straightPath;
         if (pixelRay.y < -0.01) {
+            // Single sample refraction (the IterationT way, no ray march): the picture under the surface slides by the tilt of the wave
+            // against a flat surface (view space xy), scaled by how deep the water is (up to 1 block) and divided by the distance to
+            // the surface (far water bends less). One depth fetch decides how much of that slide is allowed; the colour is read once
+            // at the end by the normal shading below (everything that follows uses the pixel that was moved to).
             vec3 wn = waveNormalSoft(S.xz + WAVE_WORLD_SIGN * WorldOrigin.xz, waterTime() * REFRACT_TIME, REFRACT_SOFT);
             wn = normalize(mix(wn, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, surfDistOut)));
-            vec3 rdFull = refract(pixelRay, wn, 1.0 / WATER_IOR);
-            float maxL = clamp(straightPath * 1.6 + 1.0, 2.0, REFRACT_MAX_PATH);
-            // second attempt with half the bend: where the full bend leaves the screen or finds nothing the picture
-            // shrinks smoothly towards the straight view instead of being cut
-            for (int att = 0; att < 2; att++) {
-                if (refrFound) break;
-                vec3 rd = normalize(mix(pixelRay, rdFull, (att == 0 ? 1.0 : 0.45) * REFRACT_AMOUNT));
-                float prevL = 0.0;
-                for (int i = 1; i <= REFRACT_STEPS; i++) {
-                    float Lc = maxL * float(i) / float(REFRACT_STEPS);
-                    vec3 P = S + rd * Lc;
-                    vec2 suv;
-                    if (!ssrProject(P, suv)) break;
-                    float sd = sampleDepth(s_SceneDepth, suv);
-                    bool behind = false;
-                    if (sd < 1.0) {
-                        vec3 sp = projToWorld(vec3(ssrUvToNdc(suv), sd), u_invViewProj);
-                        behind = length(P) > length(sp);
-                    }
-                    if (behind) {
-                        float lo = prevL;
-                        float hi = Lc;
-                        for (int j = 0; j < REFRACT_REFINE; j++) {
-                            float mid = 0.5 * (lo + hi);
-                            vec3 Pm = S + rd * mid;
-                            vec2 muv;
-                            bool mb = false;
-                            if (ssrProject(Pm, muv)) {
-                                float msd = sampleDepth(s_SceneDepth, muv);
-                                if (msd < 1.0) mb = length(Pm) > length(projToWorld(vec3(ssrUvToNdc(muv), msd), u_invViewProj));
-                            }
-                            if (mb) hi = mid; else lo = mid;
-                        }
-                        vec3 Ph = S + rd * hi;
-                        vec2 huv;
-                        if (ssrProject(Ph, huv)) {
-                            float hsd = sampleDepth(s_SceneDepth, huv);
-                            if (hsd < 1.0) {
-                                vec3 hp = projToWorld(vec3(ssrUvToNdc(huv), hsd), u_invViewProj);
-                                // a real hit: something UNDER the surface, and on the ray (not the face of a thing in front of
-                                // the water, not a block that stands above it)
-                                if (hp.y < S.y + 0.1 && length(Ph - hp) < 0.4 + 0.15 * hi) {
-                                    uv = huv;
-                                    depth = hsd;
-                                    worldPos = hp;
-                                    waterPath = length(hp - S);
-                                    waterDir = rd;
-                                    refrFound = true;
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    prevL = Lc;
-                }
+            vec2 tilt = (u_view * vec4(0.0, 1.0, 0.0, 0.0)).xy - (u_view * vec4(wn, 0.0)).xy;
+            float k = clamp01(straightPath * REFRACT_DEPTH) * REFRACT_STRENGTH / max(surfDistOut, REFRACT_NEAR);
+            float bendEdge = smoothstep(0.0, REFRACT_EDGE, min(min(uv0.x, 1.0 - uv0.x), min(uv0.y, 1.0 - uv0.y)));
+            vec2 slide = ssrNdcToUv(tilt * (2.0 * k * bendEdge * REFRACT_AMOUNT)) - ssrNdcToUv(vec2(0.0));   // keeps the y flip of this target
+            vec2 uvR = clamp(uv0 + slide, vec2(0.002), vec2(0.998));
+            float sdR = sampleDepth(s_SceneDepth, uvR);
+            float wR = 0.0;
+            if (sdR < 1.0) {
+                vec3 pR = projToWorld(vec3(ssrUvToNdc(uvR), sdR), u_invViewProj);
+                // allowed where the new pixel is below the surface and behind it (not a block that stands in the water or in front of it)
+                wR = smoothstep(0.0, REFRACT_BELOW, S.y - pR.y) * smoothstep(surfDistOut, surfDistOut + 0.6, length(pR));
+            }
+            vec2 uvF = mix(uv0, uvR, wR);
+            float sdF = sampleDepth(s_SceneDepth, uvF);
+            if (wR > 0.001 && sdF < 1.0) {
+                uv = uvF;
+                depth = sdF;
+                worldPos = projToWorld(vec3(ssrUvToNdc(uvF), sdF), u_invViewProj);
+                waterPath = max(length(worldPos - S), 0.0);
+                waterDir = normalize(mix(pixelRay, refract(pixelRay, wn, 1.0 / WATER_IOR), wR * REFRACT_AMOUNT));
+                refrFound = true;
             }
         }
     }

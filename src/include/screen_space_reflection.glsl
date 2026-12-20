@@ -100,6 +100,8 @@ vec4 getReflectedColor(vec4 hit) {
 }
 
 // Quality floors: the engine values (SSRRayMarchingParams) are tuned for a cheap vanilla pass; below these the picture gets noisy / full of holes.
+#define SSR_TEMPORAL_NEW 0.75   // minimum weight of the current frame in the resolve (0.1 = engine like, 1 = no temporal)
+#define SSR_TEMPORAL_SIGMA 1.0  // the history is clamped to mean +- this many sigma (smaller = less ghosting)
 #define SSR_STEPS_MIN 40         // at least this many coarse steps
 #define SSR_REFINE_MIN 5         // at least this many binary search steps (the hit is exact to a fraction of a stride: no staircase noise)
 #define SSR_STEP_GROWTH 0.025    // step i is (1 + growth * i) strides long: fine near the surface (contact, thin objects), coarse far away
@@ -276,10 +278,11 @@ void main() {
         vec2 prevUV = getPreviousUV(vec3(v_texcoord0 * 2.0 - 1.0, hitData.z * 2.0 - 1.0));
         vec4 prev = texture(s_PreviousReflectionBuffer, prevUV * ViewportScale.zw);
         // too few neighbours to know the spread: no clamp, only the new frame (no ghost)
-        history = count >= 3.0 ? clamp(prev, mean - sigma * SSRTemporalAccumulationParams.y,
-            mean + sigma * SSRTemporalAccumulationParams.y) : reflColor;
+        history = count >= 3.0 ? clamp(prev, mean - sigma * min(SSRTemporalAccumulationParams.y, SSR_TEMPORAL_SIGMA),
+            mean + sigma * min(SSRTemporalAccumulationParams.y, SSR_TEMPORAL_SIGMA)) : reflColor;
     }
-    fragData0 = mix(history, reflColor, SSRTemporalAccumulationParams.w);
+    // SSR_TEMPORAL_NEW: share of the NEW frame is never below this (the engine value is small = a lot of history = soft, smeared, ghosting reflections)
+    fragData0 = mix(history, reflColor, max(SSRTemporalAccumulationParams.w, SSR_TEMPORAL_NEW));
 #endif
 }
 #endif

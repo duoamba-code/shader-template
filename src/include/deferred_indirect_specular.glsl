@@ -8,6 +8,7 @@
 //   * no atmosphere scatter colour for the water surface seen from below (this pack's DeferredWater pass draws the medium).
 
 #define INDIRECT_SSR_GATE 1     // 1 = Mirai: SSR only when SSRParameters.r > 0 (engine flag). 0 = always read SSRTexture (this pack's SSR pass runs regardless)
+#define INDIRECT_SSR_WEIGHT 1   // 1 = like the original: SSR weight = confidence * SSRParameters.y
 #define INDIRECT_DEBUG 0        // 2 = shows the SSR image alone (ssr.rgb * ssr.a, no Fresnel): bright where the SSR pass found a hit.
                                 // 1 = shows R: SSRParameters.r > 0, G: IBLParameters.r > 0, B: confidence of SSRTexture (added to the scene: if nothing shows, the output of this pass is not used)
 #define INDIRECT_UW_START_MAX 0.05   // fog start (blocks) below which the camera is under water: the same value as UW_DETECT_START_MAX (lib/fog.glsl); Mirai's 1e-4 is too small here
@@ -58,6 +59,7 @@ uniform vec4 IBLParameters;
 uniform vec4 LastSpecularIBLIdx;
 uniform vec4 FogAndDistanceControl;
 uniform vec4 SSRParameters;
+uniform vec4 ViewportScale;
 uniform vec4 FogSkyBlend;
 
 SAMPLER2D(s_ColorMetalnessSubsurface);
@@ -104,11 +106,13 @@ void main() {
         float preExpMul = 1.0;
 
         vec4 ssr = vec4(0.0);
-        if (INDIRECT_SSR_GATE == 0 || SSRParameters.r > 0.0) {
-            ssr = texture(s_SSRTexture, v_texcoord0);
+        if (INDIRECT_SSR_GATE == 0 || SSRParameters.r != 0.0) {
+            // the original reads SSRTexture at uv * ViewportScale.xy (the SSR buffer is laid out in the scaled viewport) and weights it by SSRParameters.y
+            ssr = texture(s_SSRTexture, v_texcoord0 * ViewportScale.xy);
             // the SSR pass writes a plain colour; never let a bad texel (NaN, negative) reach the lighting
             ssr = vec4(max(san(ssr.rgb), vec3(0.0)), clamp(san(ssr.a), 0.0, 1.0));
             ssr.rgb = unExposeLighting(ssr.rgb / preExpMul, exposure);
+            ssr.a *= (INDIRECT_SSR_WEIGHT == 1 && SSRParameters.y > 0.0) ? SSRParameters.y : 1.0;
         }
 
         if (FogAndDistanceControl.r < INDIRECT_UW_START_MAX) {

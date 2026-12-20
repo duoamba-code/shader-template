@@ -1,9 +1,22 @@
 #include "lib/bgfx_uniforms.glsl"
 
+// ScreenSpaceReflections = the ORIGINAL (vanilla) algorithm, ported from the compiled shaders of the game (unpacked_26_70), not Mirai's.
+// What Mirai changed and this does like the original:
+//   * every engine parameter is used: SSRRayMarchingParams (x = max steps, y = stride in pixels, z = ray start offset along the normal,
+//     w = binary refine steps), SSRFadingParamsAndThickness (xyz = fades, w = thickness), SSRTemporalAccumulationParams (x = on/off,
+//     y = colour box size, z = kernel radius, w = weight of the new frame), SSRRoughnessCutoffParams.
+//   * ViewportScale.xy scales the uv of every pass (vertex shader) and the ray in screen space. Mirai ignored it: with a render scale
+//     other than 1 its rays and its buffer reads land on the wrong pixels (SSR on some faces / directions only).
+//   * a ray start offset along the normal (no self hit), a binary refinement of the hit, a real thickness test.
+//   * the confidence is min(screen edge fade, end of ray fade, facing of the hit, roughness fade); alpha >= 0 = valid, -1 = no hit.
+//   * gap fill (vertical, 1 or 2 pixels) and a temporal filter that treats the pixels without hit as black (Mirai kept the last colour).
+
 ///////////////////////////////////////////////////////////
 // VERTEX SHADER
 ///////////////////////////////////////////////////////////
 #if SHADER_STAGE__VERTEX
+uniform vec4 ViewportScale;
+
 in vec3 a_position;
 in vec2 a_texcoord0;
 
@@ -16,7 +29,7 @@ layout(location = 1) out vec2 v_projPos;
 
 void main() {
 #if !SSR_RAY_MARCH_HZB_PASS
-    v_texcoord0 = a_texcoord0;
+    v_texcoord0 = a_texcoord0 * ViewportScale.xy;
 #endif
 #if SSR_RAY_MARCH_PASS
     v_projPos = a_position.xy * 2.0 - 1.0;
@@ -48,12 +61,13 @@ USAMPLER2D(s_GbufferRoughness);
 #include "lib/materials.glsl"
 #include "lib/space_transf.glsl"
 
+// previous frame uv of the point that a pass pixel sees (the original: invProj -> invView -> prevViewProj)
 vec2 getPreviousUV(vec3 ndc) {
-    vec3 worldPos = projToWorld(ndc, u_invViewProj);
+    vec3 viewPos = projToView(ndc, u_invProj);
+    vec3 worldPos = (u_invView * vec4(viewPos, 1.0)).xyz;
     vec4 prevClipPos = u_prevViewProj * vec4(worldPos, 1.0);
     vec3 prevNdc = prevClipPos.xyz / prevClipPos.w;
-    vec2 prevUV = prevNdc.xy * 0.5 + 0.5;
-    return prevUV;
+    return prevNdc.xy * 0.5 + 0.5;
 }
 
 bool isDepthInCameraBounds(float depth) {
@@ -74,76 +88,16 @@ float calcRoughnessFading(float roughness) {
     float roughnessFadeDist = SSRRoughnessCutoffParams.x - SSRRoughnessCutoffParams.y;
     float roughnessLerpAlpha = (max(roughness, SSRRoughnessCutoffParams.y)
         - SSRRoughnessCutoffParams.y) / roughnessFadeDist;
-    float fadeValueRoughness = mix(1.0, 0.0, roughnessLerpAlpha);
-    return fadeValueRoughness;
+    return mix(1.0, 0.0, roughnessLerpAlpha);
 }
 
-float calcPixelsToExit(vec3 rayStartSS, vec3 dir) {
-#if TRANSPILE_TARGET__GLSL
-    const float zMin = -1.0;
-#else
-    const float zMin = 0.0;
-#endif
-    float tx = dir.x < 0.0 ? -rayStartSS.x / dir.x : (1.0 - rayStartSS.x) / dir.x;
-    float ty = dir.y < 0.0 ? -rayStartSS.y / dir.y : (1.0 - rayStartSS.y) / dir.y;
-    float tz = dir.z < 0.0 ? (zMin - rayStartSS.z) / dir.z : (1.0 - rayStartSS.z) / dir.z;
-    return max(min(min(tx, ty), tz), 0.0);
+// colour of the previous frame at the point hit by the ray stored in `hit` (alpha < 0 = no hit = black)
+vec4 getReflectedColor(vec4 hit) {
+    if (hit.w < 0.0) return vec4(0.0);
+    float depth = sampleDepth(s_GbufferDepth, hit.xy);
+    vec2 prevUV = getPreviousUV(vec3(hit.xy * 2.0 - 1.0, depth));
+    return vec4(texture(s_RasterColor, prevUV).rgb, hit.w);
 }
-
-int doLinearSearch(
-    vec3 rayStartSS,
-    vec3 rayStepSS,
-    int stepsCount,
-    inout vec3 foundCoord
-) {
-    int foundIter = -1;
-    float prevRayDepth = projToLinearDepth(rayStartSS.z);
-
-    for (int i = 1; i <= stepsCount; i++) {
-        vec3 posSS = rayStartSS + rayStepSS * float(i);
-        float rayLinearDepth = projToLinearDepth(posSS.z);
-        float sceneDepth = sampleDepth(s_GbufferDepth, posSS.xy);
-        float sceneLinearDepth = projToLinearDepth(sceneDepth);
-
-        float thickness = smoothstep(0.0, 0.005, sceneLinearDepth) * 0.9 + 0.1;
-        if (sceneLinearDepth <= rayLinearDepth
-            && prevRayDepth <= (sceneLinearDepth + sceneLinearDepth * thickness)) {
-            foundIter = i;
-            foundCoord = posSS;
-            break;
-        }
-
-        prevRayDepth = rayLinearDepth;
-    }
-
-    return foundIter;
-}
-
-// void doBinarySearch(
-//     int foundIter,
-//     vec3 rayStartSS,
-//     vec3 rayStepSS,
-//     inout vec3 foundCoord
-// ) {
-//     float iterBeforeHit = float(foundIter - 1);
-//     float iterAfterHit = float(foundIter);
-//     int bStepCount = int(SSRRayMarchingParams.w);
-//
-//     for (int i = 0; i < bStepCount; i++) {
-//         float iterMid = (iterBeforeHit + iterAfterHit) * 0.5;
-//         vec3 posMid = rayStartSS + (rayStepSS * iterMid);
-//         float rayLinearDepth = projToLinearDepth(posMid.z);
-//         float sceneDepth = sampleDepth(s_GbufferDepth, posMid.xy);
-//         float sceneLinearDepth = projToLinearDepth(sceneDepth);
-//
-//         if (rayLinearDepth > sceneLinearDepth) {
-//             iterAfterHit = iterMid;
-//             foundCoord = posMid;
-//         } else {
-//             iterBeforeHit = iterMid;
-//         }
-//     }
-// }
 
 #if !SSR_RAY_MARCH_HZB_PASS
 layout(location = 0) in vec2 v_texcoord0;
@@ -158,54 +112,97 @@ void main() {
 #if SSR_RAY_MARCH_PASS
     fragData0 = vec4(0.0, 0.0, 0.0, -1.0);
 
-    uvec4 data16 = texelFetch(s_GbufferRoughness, ivec2(gl_FragCoord.xy), 0) & 0xFFFFu;
+    // centre of the pixel (the uv is already scaled by ViewportScale)
+    vec2 uv = (floor(v_texcoord0 * ScreenSize.xy) + 0.5) * ScreenSize.zw;
+
+    uvec4 data16 = texelFetch(s_GbufferRoughness, ivec2(vec2(textureSize(s_GbufferRoughness, 0)) * uv), 0) & 0xFFFFu;
     float roughness = float(data16.r >> 8) / 255.0;
     if (roughness > SSRRoughnessCutoffParams.x) return;
 
-    float depth = sampleDepth(s_GbufferDepth, v_texcoord0);
+    int binarySteps = int(SSRRayMarchingParams.w);
+
+    float depth = sampleDepth(s_GbufferDepth, uv);
     vec3 viewPos = projToView(vec3(v_projPos, depth), u_invProj);
-    vec3 normal = octToNdirSnorm(texture(s_GbufferNormal, v_texcoord0).rg);
-    vec3 viewNormal = (u_view * vec4(normal, 0.0)).xyz;
+    vec3 normal = octToNdirSnorm(texture(s_GbufferNormal, uv).rg);
+    vec3 viewNormal = normalize((u_view * vec4(normal, 0.0)).xyz);
 
-    vec3 reflectedView = reflect(normalize(viewPos), viewNormal);
-    vec3 rayEndView = viewPos + reflectedView;
+    vec3 reflectedView = normalize(reflect(normalize(viewPos), viewNormal));
+    vec3 rayStartView = viewPos + viewNormal * SSRRayMarchingParams.z;
+    vec3 rayEndView = rayStartView + reflectedView;
 
-    if (!isDepthInCameraBounds(viewPos.z) || !isDepthInCameraBounds(rayEndView.z)) return;
+    if (!isDepthInCameraBounds(rayEndView.z) || !isDepthInCameraBounds(rayStartView.z)) return;
 
-    vec3 rayStartSS = viewToProj(viewPos, u_proj);
-    vec3 rayEndSS = viewToProj(rayEndView, u_proj);
-    vec3 raySpanSS = rayEndSS - rayStartSS;
+    vec3 vpScale = vec3(ViewportScale.xy, 1.0);
+    vec3 rayStartSS = viewToProj(rayStartView, u_proj) * vpScale;
+    vec3 raySpanSS = viewToProj(rayEndView, u_proj) * vpScale - rayStartSS;
     vec2 raySpanPx = raySpanSS.xy * ScreenSize.xy;
     float majorPx = max(abs(raySpanPx.x), abs(raySpanPx.y));
     if (majorPx < EPS_4) return;
 
-    vec3 dirPerPx = raySpanSS / majorPx;
-    float pxToExit = calcPixelsToExit(rayStartSS, dirPerPx);
-    float stridePx = max(1.0, pxToExit / 50.0);
-    int stepsCount = int(pxToExit / stridePx);
+    // one step = SSRRayMarchingParams.y pixels along the major axis
+    vec3 rayStepSS = raySpanSS / majorPx * SSRRayMarchingParams.y;
 
-    vec3 rayStepSS = dirPerPx * stridePx;
+    // steps until the ray leaves the screen (x, y, z), at most SSRRayMarchingParams.x
+    vec3 tNeg = rayStartSS / rayStepSS;
+    vec3 tPos = (vec3(1.0) - rayStartSS) / rayStepSS;
+    float tx = rayStepSS.x < 0.0 ? abs(tNeg.x) : tPos.x;
+    float ty = rayStepSS.y < 0.0 ? abs(tNeg.y) : tPos.y;
+    float tz = rayStepSS.z < 0.0 ? abs(tNeg.z) : tPos.z;
+    float tExit = clamp(min(min(tx, ty), tz), 0.0, 4096.0);
+    int stepsCount = min(int(tExit), int(SSRRayMarchingParams.x));
 
-    const mat4 bayerIndex = mat4(
-        vec4(0.0, 12.0/16.0, 3.0/16.0, 15.0/16.0),
-        vec4(8.0/16.0, 4.0/16.0, 11.0/16.0, 7.0/16.0),
-        vec4(2.0/16.0, 14.0/16.0, 1.0/16.0, 13.0/16.0),
-        vec4(10.0/16.0, 6.0/16.0, 9.0/16.0, 5.0/16.0)
-    );
-    float bayerDither = bayerIndex[int(gl_FragCoord.x) % 4][int(gl_FragCoord.y) % 4];
-    rayStartSS += rayStepSS * bayerDither;
-
+    // linear search
+    float thickness = SSRFadingParamsAndThickness.w;
+    int foundIter = -1;
     vec3 foundCoord = vec3(0.0);
-    int foundIter = doLinearSearch(rayStartSS, rayStepSS, stepsCount, foundCoord);
+    float prevRayDepth = projToLinearDepth(rayStartSS.z);
+    for (int i = 1; i <= stepsCount; i++) {
+        vec3 posSS = rayStartSS + rayStepSS * float(i);
+        float rayLinearDepth = projToLinearDepth(posSS.z);
+        float sceneLinearDepth = projToLinearDepth(sampleDepth(s_GbufferDepth, posSS.xy));
+        if (sceneLinearDepth <= rayLinearDepth
+            && prevRayDepth <= (sceneLinearDepth + thickness * sceneLinearDepth)) {
+            foundIter = i;
+            foundCoord = posSS;
+            break;
+        }
+        prevRayDepth = rayLinearDepth;
+    }
     if (foundIter < 1) return;
 
-    // doBinarySearch(foundIter, rayStartSS, rayStepSS, foundCoord);
-
-    if (foundCoord.x > 0.0 && foundCoord.x < 1.0 && foundCoord.y > 0.0 && foundCoord.y < 1.0
-        && foundCoord.z < 1.0) {
-        fragData0.rgb = foundCoord;
-        fragData0.a = calcRoughnessFading(roughness);
+    // binary refinement between the last step before the hit and the hit
+    float iterBeforeHit = float(foundIter - 1);
+    float iterAfterHit = float(foundIter);
+    float hitIter = iterAfterHit;
+    for (int i = 0; i < binarySteps; i++) {
+        float iterMid = (iterBeforeHit + iterAfterHit) * 0.5;
+        vec3 posMid = rayStartSS + rayStepSS * iterMid;
+        float rayLinearDepth = projToLinearDepth(posMid.z);
+        float sceneLinearDepth = projToLinearDepth(sampleDepth(s_GbufferDepth, posMid.xy));
+        if (rayLinearDepth > sceneLinearDepth) {
+            iterAfterHit = iterMid;
+            hitIter = iterMid;
+            foundCoord = posMid;
+        } else {
+            iterBeforeHit = iterMid;
+        }
     }
+
+    // confidence = min(screen edge fade, end of ray fade, facing of the hit, roughness fade)
+    vec2 edge = foundCoord.xy * 2.0 - 1.0;
+    edge.x = pow(abs(edge.x), SSRFadingParamsAndThickness.x * CameraData.z);
+    edge.y = pow(abs(edge.y), SSRFadingParamsAndThickness.y);
+    vec3 hitNormal = octToNdirSnorm(texture(s_GbufferNormal, foundCoord.xy).rg);
+    vec3 reflectedWorld = normalize((u_invView * vec4(reflectedView, 0.0)).xyz);
+
+    float conf = min(
+        min(
+            min((1.0 - edge.x) * (1.0 - edge.y),
+                1.0 - smoothstep(SSRFadingParamsAndThickness.z, 1.0, hitIter / float(stepsCount))),
+            clamp(1.0 - dot(normalize(hitNormal), reflectedWorld), 0.0, 1.0)),
+        calcRoughnessFading(roughness));
+
+    fragData0 = vec4(foundCoord, conf);
 #endif
 
 // currently unused
@@ -213,56 +210,51 @@ void main() {
     fragData0 = vec4(0.0);
 #endif
 
-// skip
+// fill a pixel without hit from the hits above and below it
 #if SSR_FILL_GAPS_PASS
-    fragData0 = texture(s_InputTexture, v_texcoord0);
+    vec2 px = ScreenSize.zw;
+    vec4 center = texture(s_InputTexture, v_texcoord0);
+    if (!(center.w >= 0.0)) {
+        vec4 up = texture(s_InputTexture, v_texcoord0 + vec2(0.0, px.y));
+        vec4 down = texture(s_InputTexture, v_texcoord0 + vec2(0.0, -px.y));
+#if EXTENDED_GAP_FILL__ON
+        if (!(up.w >= 0.0)) up = texture(s_InputTexture, v_texcoord0 + vec2(0.0, px.y * 2.0));
+        if (!(down.w >= 0.0)) down = texture(s_InputTexture, v_texcoord0 + vec2(0.0, -px.y * 2.0));
+#endif
+        if (up.w >= 0.0 && down.w >= 0.0) center = (up + down) * 0.5;
+    }
+    fragData0 = center;
 #endif
 
 #if SSR_GET_REFLECTED_COLOR_PASS
     vec4 hitData = texture(s_InputTexture, v_texcoord0);
-    if (hitData.a < 0.0) {
-        fragData0 = vec4(0.0);
-        return;
-    }
-    float depth = sampleDepth(s_GbufferDepth, hitData.xy);
-    vec2 currUV = getPreviousUV(vec3(hitData.xy * 2.0 - 1.0, depth));
-    vec4 reflColor = vec4(texture(s_RasterColor, currUV).rgb,
-        hitData.a);
+    vec4 reflColor = getReflectedColor(hitData);
+    vec4 history = reflColor;
 
-#if 1
-    // apply meh filter
-    vec4 mean = vec4(0.0);
-    vec4 m2 = vec4(0.0);
-    float count = 0.0;
-    vec4 nReflCol = vec4(0.0);
-
-    for (int x = -1; x <= 1; ++x) {
-        for (int y = -1; y <= 1; ++y) {
-            vec2 nUV = v_texcoord0 + vec2(x, y) * ScreenSize.zw;
-            vec4 nHitData = texture(s_InputTexture, nUV);
-            if (nHitData.a > 0.0) {
-                float nDepth = sampleDepth(s_GbufferDepth, nHitData.xy);
-                vec2 nCurrUV = getPreviousUV(vec3(nHitData.xy * 2.0 - 1.0, nDepth));
-                nReflCol = vec4(texture(s_RasterColor, nCurrUV).rgb, nHitData.a);
+    if (SSRTemporalAccumulationParams.x > 0.0) {
+        // statistics of the reflected colour around this pixel (Welford); pixels without hit count as black
+        int radius = int(SSRTemporalAccumulationParams.z);
+        vec4 mean = vec4(0.0);
+        vec4 m2 = vec4(0.0);
+        float count = 0.0;
+        for (int x = -radius; x <= radius; ++x) {
+            for (int y = -radius; y <= radius; ++y) {
+                vec4 nHit = texture(s_InputTexture, v_texcoord0 + vec2(float(x), float(y)) * ScreenSize.zw);
+                vec4 nColor = getReflectedColor(nHit);
+                count += 1.0;
+                vec4 delta = nColor - mean;
+                mean += delta / count;
+                m2 += delta * (nColor - mean);
             }
-
-            count += 1.0;
-            vec4 delta = nReflCol - mean;
-            mean += delta / count;
-            m2 += delta * delta;
         }
+        vec4 sigma = sqrt(max(vec4(0.0), m2 / vec4(count - 1.0)));
+
+        vec2 prevUV = getPreviousUV(vec3(v_texcoord0 * 2.0 - 1.0, hitData.z * 2.0 - 1.0));
+        vec4 prev = texture(s_PreviousReflectionBuffer, prevUV * ViewportScale.zw);
+        history = clamp(prev, mean - sigma * SSRTemporalAccumulationParams.y,
+            mean + sigma * SSRTemporalAccumulationParams.y);
     }
-
-    vec2 prevUV = getPreviousUV(vec3(v_texcoord0 * 2.0 - 1.0, hitData.z));
-    vec4 variance = sqrt(max(vec4(0.0), m2 / vec4(count - 1.0))) * 0.25;
-    vec4 prevReflCol = clamp(
-        texture(s_PreviousReflectionBuffer, prevUV * ViewportScale.zw),
-        mean - variance, mean + variance);
-
-    fragData0 = mix(prevReflCol, reflColor, SSRTemporalAccumulationParams.a);
-#else
-    fragData0 = reflColor;
-#endif
+    fragData0 = mix(history, reflColor, SSRTemporalAccumulationParams.w);
 #endif
 }
 #endif

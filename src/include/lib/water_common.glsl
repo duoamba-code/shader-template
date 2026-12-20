@@ -36,7 +36,8 @@ bool waterDepthValid(float wd, float sceneDepth) {
     // a cleared texel reads 1 (or 0): neither is a surface. A real surface is in front of (or at) what the scene depth holds.
     // 3e-5 in depth units is only ~0.01 block at 5 blocks from the camera (depth is non linear): the TAA jitter flipped the test along every
     // waterline / shore, near the player, and the water edge changed shape from frame to frame. The exact test is made in world units by the caller.
-    return wd > 0.01 && wd < 0.9999 && wd <= sceneDepth + WATER_DEPTH_TOL;
+    // 0.99999, not 0.9999: depth is non linear, 0.9999 is only a few hundred blocks away, so the far sea (the end of the world) had no surface at all
+    return wd > 0.01 && wd < 0.99999 && wd <= sceneDepth + WATER_DEPTH_TOL;
 }
 // Snell window: wave slope multiplier seen from below (shared by the water pass and the final pass).
 // 1 = same waves as above; higher = more broken window edge.

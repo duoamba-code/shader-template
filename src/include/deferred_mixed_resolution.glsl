@@ -302,7 +302,6 @@ uniform vec4 FogSkyBlend;
 #define WATER_HIDE_START_FRAC 0.30  // the hide distances are also capped by a share of the render distance (FogAndDistanceControl.z, else the fog end):
 #define WATER_HIDE_END_FRAC 0.65    // the bed must be gone BEFORE the edge of the loaded terrain, or that edge is a visible ring on the sea (fix 75)
 #define WATER_DEPTH_OPACITY 0.35    // water cover that grows with the depth of what is seen (1 - exp(-0.5 * depth)): deep water is never glass
-#define WATER_HORIZON_MIN 0.0002   // -ray.y below which a WaterDepth texel is not taken as water (0.005 before: the far sea was left out)
 // water mirror (WATER_MIRROR_FINAL): same look as the water pass had
 #define WM_F0 0.03   // reflection looking straight down (physical water 0.02). Was 0.2: even a straight down view was 20% mirror
 #define WM_POW 5.0   // power of (1 - N.V): 5 = Schlick. Was 3: the reflection reached 40 - 65% at 10 - 20 degrees above the water, i.e. nearly a mirror at mid distance
@@ -641,21 +640,25 @@ void main() {
 #endif
     if (wdOk) {
         if (isUnderwaterFog()) wdOk = waterSurfPos.y > 0.0 && pixRay0.y > 0.03;
-        // a valid WaterDepth texel IS a water surface: the ray only has to point down. The old limit (-0.005) skipped all water within
-        // ~0.3 degrees of the horizon, i.e. the far sea, which then showed the bare terrain under it (no fog, no refraction, no mirror).
-        else wdOk = waterSurfPos.y < 0.0 && pixRay0.y < -WATER_HORIZON_MIN
-            && length(waterSurfPos) <= length(worldPos) + WATER_SURF_TOL_ABS + WATER_SURF_TOL_REL * length(worldPos);
+        // Fix 86: a valid WaterDepth texel IN FRONT OF the bed (world space) IS a water surface. No height test (surface below the camera) and no ray direction test:
+        // they cut every water face above eye level (a column / waterfall: a line at the height of the camera that followed the player) and
+        // made the water pass and this pass disagree about who draws the mirror (a second reflection over the SSR near the horizon).
+        else wdOk = length(waterSurfPos) <= length(worldPos) + WATER_SURF_TOL_ABS + WATER_SURF_TOL_REL * length(worldPos);
     }
+    // the pixels whose surface is the REAL WaterDepth texel: this pass draws their mirror (the water pass draws none there, same predicate, deferred_water.glsl)
+    bool wdReal = wdOk && !isUnderwaterFog();
 #if WATER_SEA_FALLBACK
     {
         // surface of a lake / sea over this bed without a WaterDepth texel: bed y + the water depth from its sky light (at least 1 block).
         // No sea level constant: the water level is adaptive (rivers, lakes, a sea at any height), like Mirai.
         float ySeaRel = depth < 1.0 ? uwBedSurfaceY(worldPos.y + WAVE_WORLD_SIGN * WorldOrigin.y, uwSkyDepthAt(uv), WATER_MIN_DEPTH)
                                       - WAVE_WORLD_SIGN * WorldOrigin.y : 0.0;
-        if (!wdOk && !isUnderwaterFog() && depth < 1.0 && ySeaRel < 0.0 && pixRay0.y < -WATER_HORIZON_MIN
+        // the plane through the estimated surface must lie IN FRONT of the bed along this ray (geometry, not the player's height)
+        float tSea = abs(pixRay0.y) > 1e-3 ? ySeaRel / pixRay0.y : -1.0;
+        if (!wdOk && !isUnderwaterFog() && depth < 1.0 && tSea > 0.0 && tSea < length(worldPos) - 0.05
             && worldPos.y < ySeaRel - 0.05 && waterBodyAt(uv)) {
-            waterSurfPos = pixRay0 * (ySeaRel / pixRay0.y);
-            wdOk = true;
+            waterSurfPos = pixRay0 * tSea;
+            wdOk = true;           // refraction + fog; the mirror of these pixels is the water pass's (wdReal stays false)
         }
     }
 #endif
@@ -1073,7 +1076,7 @@ void main() {
             outColor = mix(outColor, waterFogColor(refract(pixelRay, vec3(0.0, 1.0, 0.0), 1.0 / WATER_IOR)), waterOpaque);
 #endif
 #if WATER_MIRROR_FINAL
-            outColor = waterMirror(outColor, uv0, waterSurfPos, pixelRay, surfDistOut, surfYAbs);
+            if (wdReal) outColor = waterMirror(outColor, uv0, waterSurfPos, pixelRay, surfDistOut, surfYAbs);
 #endif
         }
 #endif
@@ -1094,7 +1097,7 @@ void main() {
     } else {
         outColor = calcSkyOrFogColor(viewDir);
         // seen from outside: water with nothing behind it shows the water medium (as under water), not the sky
-        if (!isUnderwaterFog() && viewDir.y < 0.0 && wdOk) {
+        if (wdReal) {
             outColor = waterFogColor(refract(viewDir, vec3(0.0, 1.0, 0.0), 1.0 / WATER_IOR));
 #if WATER_MIRROR_FINAL
             // Nothing lies behind this water (open sea, past the end of the terrain): it is the same surface as the water above the bed, with

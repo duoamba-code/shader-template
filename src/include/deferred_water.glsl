@@ -142,10 +142,11 @@ void main() {
         float camAbsY0 = WAVE_WORLD_SIGN * WorldOrigin.y;
         float dOne = length(worldPos);
         vec3 vd = worldPos / max(dOne, EPS_4);
-        if (depth < 1.0 && vd.y < -1e-3) {
+        if (depth < 1.0 && abs(vd.y) > 1e-3) {
             float ySurfRel = uwBedSurfaceY(worldPos.y + camAbsY0, uwSkyDepthAt(v_texcoord0), 1.0) - camAbsY0;   // camera relative
             float tS = ySurfRel / vd.y;
-            if (ySurfRel < 0.0 && worldPos.y < ySurfRel - 0.15 && tS > 0.0 && tS < dOne - 0.05) {
+            // the plane must lie in front of the bed along the ray (geometry); no test on the height of the camera
+            if (worldPos.y < ySurfRel - 0.15 && tS > 0.0 && tS < dOne - 0.05) {
                 worldPos = vd * tS;
                 seaFallback = true;
             }
@@ -217,7 +218,10 @@ void main() {
         // The final pass mirrors every pixel that has a valid WaterDepth texel under the camera. A water pixel that does not (open water without
         // a bed, a texel the engine did not write) got NO mirror at all: the reflection existed only over terrain. This pass covers those itself
         // (alpha = Fresnel, over the frame), so the mirror is on the whole surface.
-        bool finalMirrors = (wdOk || seaFallback) && worldPos.y < 0.0 && viewDir.y < -0.0002;   // seaFallback: the final pass mirrors it too (mask + sky light depth)
+        // Fix 86: EXACTLY the pixels the final pass calls wdReal (valid WaterDepth in front of the bed): no height / ray direction test here. A pixel where the two passes
+        // disagreed got both mirrors (the sky reflection of this pass over the SSR of the final pass) or neither.
+        // Sea fallback pixels (no WaterDepth): the final pass only refracts / fogs them, this pass draws their mirror.
+        bool finalMirrors = wdOk;
         if (finalMirrors) {
             outColor = vec3(0.0);   // the final pass already mixed the mirror (SSR + sky + clouds) into the frame
             alpha = 0.0;

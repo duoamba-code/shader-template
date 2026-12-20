@@ -47,6 +47,7 @@ void main() {
 #else
 uniform vec4 FogColor;
 uniform vec4 FogAndDistanceControl;
+uniform vec4 CameraLightIntensity;   // engine: light at the camera (same value as the final pass)
 uniform vec4 CameraIsUnderwater;   // already in the vanilla material (Mirai uses it the same way)
 #define UW_CAMERA_UNIFORM 1
 uniform vec4 RenderChunkFogAlpha;
@@ -150,7 +151,7 @@ void main() {
     vec3 viewDir = worldPos / max(dist, EPS_4);
     initAtmosphere();
     if (isUnderwaterFog()) g_uwSurfY = uwEstimateSurfaceY(WAVE_WORLD_SIGN * WorldOrigin.y);
-    g_uwEye = uwEyeLight(max(g_uwSurfY - WAVE_WORLD_SIGN * WorldOrigin.y, 0.0));   // light at the camera under water (SEUS eye brightness)
+    g_uwEye = clamp(CameraLightIntensity.y, UW_EYE_MIN, 1.0);   // light at the camera under water (SEUS eye brightness)
 
     vec3 outColor = WATER_TINT * luminance(v_absorbColor * 0.2 + v_scatterColor);
     float alpha = WATER_ALPHA;

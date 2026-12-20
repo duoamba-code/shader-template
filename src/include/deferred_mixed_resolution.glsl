@@ -247,6 +247,7 @@ void main() {
 #if SURFACE_RADIANCE_UPSCALE_PASS
 uniform vec4 FogColor;
 uniform vec4 FogAndDistanceControl;
+uniform vec4 CameraLightIntensity;   // engine: light at the camera (smoothed by the engine). Mirai: wFogModulator = luminance(absorb) * CameraLightIntensity.y
 uniform vec4 CameraIsUnderwater;   // camera state from the engine (same as Mirai); used by isUnderwaterFog()
 #define UW_CAMERA_UNIFORM 1
 uniform vec4 RenderChunkFogAlpha;
@@ -413,6 +414,7 @@ out vec4 fragData0;
 #define UW_DRY_MIN_Y 0.08          // dry (air) terrain needs a ray at least this steep upward; flatter rays are water
 #define UW_RAY_SKY_LEN 24.0        // blocks: length of the light shafts marched towards the sky window (no water height is assumed for them)
 #define SNELL_HDR_MAX 24.0
+#define UW_WIN_SKY_TINT vec3(0.80, 0.93, 1.0)   // constant tint of the sky seen through the window (1 = none)
 #define UW_WIN_SKY_SEPARATE 1      // 1 = the sky in the Snell window is its own light path (tint of a short leg), not the underwater fog colour; 0 = old
 #define UW_WIN_PATH_SCALE 0.35     // share of the nominal slanted leg that tints / fogs the sky in the window (smaller = clearer sky)
 #define UW_WIN_TINT_BASE 0.5       // share of the base absorption exponent (UW_ABSORB_BASE) applied to the window sky
@@ -730,7 +732,7 @@ void main() {
 #endif
 
     initAtmosphere();
-    g_uwEye = uwEyeLight(max(g_uwSurfY - WAVE_WORLD_SIGN * WorldOrigin.y, 0.0));   // light at the camera under water (SEUS eye brightness): darkens + blues the fog with depth
+    g_uwEye = clamp(CameraLightIntensity.y, UW_EYE_MIN, 1.0);   // light at the camera: the engine value (smoothed over time by the engine), no depth guess   // light at the camera under water (SEUS eye brightness): darkens + blues the fog with depth
 
     // under water: does this pixel look THROUGH the surface?
     // No water level is assumed anywhere in the under-water code. What is used instead:
@@ -850,20 +852,10 @@ void main() {
             outColor = applyClouds(outColor, vec3(0.0), viewDir, 1e6, gl_FragCoord.xy, SubPixelOffset.xy, CLOUD_STEPS, CLOUD_LSTEPS);
 #endif
             outColor = clamp(san(outColor), vec3(0.0), vec3(SNELL_HDR_MAX));
-#if UW_SEUS && UW_WIN_SKY_SEPARATE
-            {
-                // The sky seen through the window is LIGHT that came down through the water: it is tinted by the short leg it travels, it is NOT
-                // replaced by the fog colour. applyWaterFog(sky, tSurf) with tSurf = 4 / viewDir.y blended the sky to the fog colour (exp(-d * 0.05)
-                // with a long slanted leg) so the window was always the colour of the fog, and the fog colour is dark looking down.
-                float dW = tSurf * UW_WIN_PATH_SCALE;
-                vec3 tintW = pow(UW_ABSORB_TINT, vec3(dW * UW_ABSORB_RATE + UW_ABSORB_BASE * UW_WIN_TINT_BASE));
-                float visW = exp(-dW * UW_FOG_DENSITY);
-                vec3 fogW = uwSeusFogColor(vec3(viewDir.x, max(viewDir.y, 0.3), viewDir.z));   // in-scatter of the leg: always the upward fog colour
-                outColor = outColor * tintW * visW + fogW * (1.0 - visW) * UW_WIN_FOG_MIX;
-            }
-#else
-            outColor = applyWaterFog(outColor, tSurf, viewDir);   // only the leg inside the water
-#endif
+            // The sky seen through the window is the sky: the same atmosphere + clouds as above the water, as in Mirai (a pixel that is not in the
+            // water body is air). NO fog colour, no path length: only a constant light tint of the water. The transition to the water outside the cone is
+            // made by windowW below (and by the Fresnel of the surface in the water pass).
+            outColor *= UW_WIN_SKY_TINT;
             outColor = mix(winFallback, outColor, windowW);
         } else {
             outColor = winFallback;                            // total reflection: the water pass covers it with the mirror

@@ -42,3 +42,12 @@ Dua sumber, keduanya per-frame yang tidak stabil:
 - Klasifikasi udara memakai mask satu piksel; mask itu bising di tepi badan air (garis putus-putus biru gelap di horizon). Sekarang `waterBodyNear` (piksel + 4 tetangga 1.5 texel, udara hanya kalau semuanya udara)
   dan sinar harus naik minimal `UW_DRY_MIN_Y` 0.08 (sinar hampir datar = dasar laut jauh di horizon = air).
 - Belum dikompilasi.
+
+## 6. Kedip + langit = warna fog (fix 79)
+- Cahaya mata (`g_uwEye`, kecerahan + warna SELURUH fog bawah air) sekarang dari uniform engine `CameraLightIntensity.y` (Mirai: `wFogModulator = luminance(absorb) * CameraLightIntensity.y`), yang sudah dihaluskan engine
+  terhadap waktu. Sebelumnya dari 6 tap layar (WaterDepth / sky light) yang di lokasi kelp / tepi geometri berubah tiap frame karena jitter TAA, dan kedipnya mengubah kecerahan semua fog.
+  Uniform itu sudah ada di material DeferredMixedResolutionSurfaceRadiance dan DeferredWater (vanilla json), tidak perlu berkas uniform baru.
+  `uwEstimateSurfaceY` tinggal dipakai untuk pola gelombang window (bidang lookup), bukan untuk kecerahan.
+- Langit di Snell window = langit asli (atmosfer + awan) dikali tint konstan `UW_WIN_SKY_TINT`; tanpa jalur, tanpa warna fog, seperti Mirai (piksel bukan badan air = udara). Peralihan ke air di luar kerucut:
+  `windowW` + Fresnel permukaan di pass air.
+- Belum dikompilasi.

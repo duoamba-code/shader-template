@@ -1,3 +1,9 @@
+#ifndef WATER_MIRROR_FINAL
+// 1 = the mirror of the water surface seen from outside (SSR of the scene + sky + clouds) is made by the FINAL pass, at full resolution, from the lit scene
+// of THIS frame (no previous frame, no temporal noise) and mixed into the frame with the Fresnel weight; the water pass then only adds the sun glint.
+// 0 = the old way (the water pass blends a sky mirror over the frame).
+#define WATER_MIRROR_FINAL 1
+#endif
 #ifndef WATER_WAVES_INCLUDED
 #define WATER_WAVES_INCLUDED
 // include setelah water_common.glsl

@@ -195,8 +195,13 @@ void main() {
             reflection = mix(reflection, san(ssr.rgb), confidence);   // previous frame colour: already lit and fogged
         }
 
+#if WATER_MIRROR_FINAL
+        outColor = vec3(0.0);       // the final pass already mixed the mirror (SSR + sky + clouds) into the frame
+        alpha = 0.0;
+#else
         outColor = reflection;      // alpha = fresnel, so dst * (1 - F) + reflection * F
         alpha = fresnel;
+#endif
 
         // Direct sun / moon: Cook-Torrance with a stretched GGX lobe + the real shadow map.
         vec3 lightDir = DirectionalLightSourceWorldSpaceDirection.xyz;

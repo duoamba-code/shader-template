@@ -99,6 +99,15 @@ vec4 getReflectedColor(vec4 hit) {
     return vec4(texture(s_RasterColor, prevUV).rgb, hit.w);
 }
 
+// Quality floors: the engine values (SSRRayMarchingParams) are tuned for a cheap vanilla pass; below these the picture gets noisy / full of holes.
+#define SSR_STEPS_MIN 40         // at least this many coarse steps
+#define SSR_REFINE_MIN 5         // at least this many binary search steps (the hit is exact to a fraction of a stride: no staircase noise)
+#define SSR_STEP_GROWTH 0.025    // step i is (1 + growth * i) strides long: fine near the surface (contact, thin objects), coarse far away
+
+float ssrT(float i) {
+    return i * (1.0 + SSR_STEP_GROWTH * i);   // distance (in strides) of step i
+}
+
 #if !SSR_RAY_MARCH_HZB_PASS
 layout(location = 0) in vec2 v_texcoord0;
 #endif
@@ -119,7 +128,7 @@ void main() {
     float roughness = float(data16.r >> 8) / 255.0;
     if (roughness > SSRRoughnessCutoffParams.x) return;
 
-    int binarySteps = int(SSRRayMarchingParams.w);
+    int binarySteps = max(int(SSRRayMarchingParams.w), SSR_REFINE_MIN);
 
     float depth = sampleDepth(s_GbufferDepth, uv);
     vec3 viewPos = projToView(vec3(v_projPos, depth), u_invProj);
@@ -149,42 +158,49 @@ void main() {
     float ty = rayStepSS.y < 0.0 ? abs(tNeg.y) : tPos.y;
     float tz = rayStepSS.z < 0.0 ? abs(tNeg.z) : tPos.z;
     float tExit = clamp(min(min(tx, ty), tz), 0.0, 4096.0);
-    int stepsCount = min(int(tExit), int(SSRRayMarchingParams.x));
+    int stepsCount = max(int(SSRRayMarchingParams.x), SSR_STEPS_MIN);
+    float tEnd = max(min(tExit, ssrT(float(stepsCount))), 1.0);   // where the ray ends: leaves the screen or runs out of steps
 
-    // linear search
+    // linear search (steps grow with the distance, see ssrT)
     float thickness = SSRFadingParamsAndThickness.w;
-    int foundIter = -1;
+    bool found = false;
+    float foundT = 0.0;
+    float beforeT = 0.0;
     vec3 foundCoord = vec3(0.0);
     float prevRayDepth = projToLinearDepth(rayStartSS.z);
     for (int i = 1; i <= stepsCount; i++) {
-        vec3 posSS = rayStartSS + rayStepSS * float(i);
+        float t = ssrT(float(i));
+        if (t > tExit) break;
+        vec3 posSS = rayStartSS + rayStepSS * t;
         float rayLinearDepth = projToLinearDepth(posSS.z);
         float sceneLinearDepth = projToLinearDepth(sampleDepth(s_GbufferDepth, posSS.xy));
         if (sceneLinearDepth <= rayLinearDepth
             && prevRayDepth <= (sceneLinearDepth + thickness * sceneLinearDepth)) {
-            foundIter = i;
+            found = true;
+            foundT = t;
             foundCoord = posSS;
             break;
         }
+        beforeT = t;
         prevRayDepth = rayLinearDepth;
     }
-    if (foundIter < 1) return;
+    if (!found) return;
 
     // binary refinement between the last step before the hit and the hit
-    float iterBeforeHit = float(foundIter - 1);
-    float iterAfterHit = float(foundIter);
-    float hitIter = iterAfterHit;
+    float tBefore = beforeT;
+    float tAfter = foundT;
+    float hitT = tAfter;
     for (int i = 0; i < binarySteps; i++) {
-        float iterMid = (iterBeforeHit + iterAfterHit) * 0.5;
-        vec3 posMid = rayStartSS + rayStepSS * iterMid;
+        float tMid = (tBefore + tAfter) * 0.5;
+        vec3 posMid = rayStartSS + rayStepSS * tMid;
         float rayLinearDepth = projToLinearDepth(posMid.z);
         float sceneLinearDepth = projToLinearDepth(sampleDepth(s_GbufferDepth, posMid.xy));
         if (rayLinearDepth > sceneLinearDepth) {
-            iterAfterHit = iterMid;
-            hitIter = iterMid;
+            tAfter = tMid;
+            hitT = tMid;
             foundCoord = posMid;
         } else {
-            iterBeforeHit = iterMid;
+            tBefore = tMid;
         }
     }
 
@@ -198,7 +214,7 @@ void main() {
     float conf = min(
         min(
             min((1.0 - edge.x) * (1.0 - edge.y),
-                1.0 - smoothstep(SSRFadingParamsAndThickness.z, 1.0, hitIter / float(stepsCount))),
+                1.0 - smoothstep(SSRFadingParamsAndThickness.z, 1.0, hitT / tEnd)),
             clamp(1.0 - dot(normalize(hitNormal), reflectedWorld), 0.0, 1.0)),
         calcRoughnessFading(roughness));
 
@@ -231,8 +247,15 @@ void main() {
     vec4 reflColor = getReflectedColor(hitData);
     vec4 history = reflColor;
 
+    // a pixel without a hit has no reflection: nothing to resolve (the old resolve blended it with its neighbours, ghosts and speckles)
+    if (hitData.w < 0.0) {
+        fragData0 = vec4(0.0);
+        return;
+    }
+
     if (SSRTemporalAccumulationParams.x > 0.0) {
-        // statistics of the reflected colour around this pixel (Welford); pixels without hit count as black
+        // statistics of the reflected colour around this pixel (Welford). ONLY neighbours that have a hit count: the old version counted
+        // the others as black, which made sigma huge at every edge of a reflection and the clamp of the history useless (= noise).
         int radius = int(SSRTemporalAccumulationParams.z);
         vec4 mean = vec4(0.0);
         vec4 m2 = vec4(0.0);
@@ -240,6 +263,7 @@ void main() {
         for (int x = -radius; x <= radius; ++x) {
             for (int y = -radius; y <= radius; ++y) {
                 vec4 nHit = texture(s_InputTexture, v_texcoord0 + vec2(float(x), float(y)) * ScreenSize.zw);
+                if (nHit.w < 0.0) continue;
                 vec4 nColor = getReflectedColor(nHit);
                 count += 1.0;
                 vec4 delta = nColor - mean;
@@ -247,12 +271,13 @@ void main() {
                 m2 += delta * (nColor - mean);
             }
         }
-        vec4 sigma = sqrt(max(vec4(0.0), m2 / vec4(count - 1.0)));
+        vec4 sigma = sqrt(max(vec4(0.0), m2 / vec4(max(count - 1.0, 1.0))));
 
         vec2 prevUV = getPreviousUV(vec3(v_texcoord0 * 2.0 - 1.0, hitData.z * 2.0 - 1.0));
         vec4 prev = texture(s_PreviousReflectionBuffer, prevUV * ViewportScale.zw);
-        history = clamp(prev, mean - sigma * SSRTemporalAccumulationParams.y,
-            mean + sigma * SSRTemporalAccumulationParams.y);
+        // too few neighbours to know the spread: no clamp, only the new frame (no ghost)
+        history = count >= 3.0 ? clamp(prev, mean - sigma * SSRTemporalAccumulationParams.y,
+            mean + sigma * SSRTemporalAccumulationParams.y) : reflColor;
     }
     fragData0 = mix(history, reflColor, SSRTemporalAccumulationParams.w);
 #endif

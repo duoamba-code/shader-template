@@ -78,8 +78,40 @@ layout(location = 1) in vec2 v_projPos;
 
 out vec4 fragColor;
 
+// The SSR buffer is smaller than the screen: plain bilinear smears the reflection over every depth edge (blocky, noisy, haloed at
+// the borders of objects). Each of the 4 texels is weighted by bilinear x similarity of its DEPTH to the depth of this pixel, and by its
+// confidence (a texel with no hit adds nothing instead of pulling the colour towards black).
+#define INDIRECT_SSR_UPSAMPLE 1
+vec4 fetchSSRUpsampled(vec2 uv, float depthC, float slope) {
+    vec2 suv = uv * ViewportScale.xy;
+    vec2 sz = vec2(textureSize(s_SSRTexture, 0));
+    vec2 p = suv * sz - 0.5;
+    vec2 f = fract(p);
+    vec2 base = (floor(p) + 0.5) / sz;
+    vec2 px = 1.0 / sz;
+    float tol = slope * 4.0 + 1e-6;                                 // texels are about 2 pixels away (plus the slope of the surface)
+    vec4 acc = vec4(0.0);    // rgb * a * w, a * w
+    float wAll = 0.0;
+    for (int j = 0; j < 2; j++) {
+        for (int i = 0; i < 2; i++) {
+            vec2 tuv = base + vec2(float(i), float(j)) * px;
+            vec4 s = texture(s_SSRTexture, tuv);
+            float wb = (i == 0 ? 1.0 - f.x : f.x) * (j == 0 ? 1.0 - f.y : f.y);
+            float d = sampleDepth(s_SceneDepth, tuv / ViewportScale.xy);
+            float wd = exp(-abs(d - depthC) / tol);
+            float w = wb * wd + 1e-5;
+            float a = clamp(san(s.a), 0.0, 1.0);
+            acc += vec4(max(san(s.rgb), vec3(0.0)) * a, a) * w;
+            wAll += w;
+        }
+    }
+    if (acc.a < 1e-5) return vec4(0.0);
+    return vec4(acc.rgb / acc.a, acc.a / wAll);
+}
+
 void main() {
     float depth = sampleDepth(s_SceneDepth, v_texcoord0);
+    float depthSlope = abs(dFdx(depth)) + abs(dFdy(depth));   // uniform control flow (derivatives): how much the depth changes from pixel to pixel here
     vec3 outColor = vec3(0.0);
 
     if (depth < 1.0) {
@@ -108,7 +140,11 @@ void main() {
         vec4 ssr = vec4(0.0);
         if (INDIRECT_SSR_GATE == 0 || SSRParameters.r != 0.0) {
             // the original reads SSRTexture at uv * ViewportScale.xy (the SSR buffer is laid out in the scaled viewport) and weights it by SSRParameters.y
+#if INDIRECT_SSR_UPSAMPLE
+            ssr = fetchSSRUpsampled(v_texcoord0, depth, depthSlope);
+#else
             ssr = texture(s_SSRTexture, v_texcoord0 * ViewportScale.xy);
+#endif
             // the SSR pass writes a plain colour; never let a bad texel (NaN, negative) reach the lighting
             ssr = vec4(max(san(ssr.rgb), vec3(0.0)), clamp(san(ssr.a), 0.0, 1.0));
             ssr.rgb = unExposeLighting(ssr.rgb / preExpMul, exposure);

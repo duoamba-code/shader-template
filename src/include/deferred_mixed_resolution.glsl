@@ -278,6 +278,18 @@ uniform vec4 FogSkyBlend;
 #include "lib/water_waves.glsl"
 
 #define UW_OUTSIDE_FOG 1
+// water mirror (WATER_MIRROR_FINAL): same look as the water pass had
+#define WM_F0 0.02              // reflectance looking straight down (physical water 0.02)
+#define WM_ROUGH 0.14           // perceptual roughness: takes a little off the grazing Fresnel
+#define WM_GAIN 1.0             // multiplier on the whole curve
+#define WM_MAX 0.65             // ceiling of the reflection
+#define WM_SIDE 0.3             // share kept on non horizontal faces (waterfalls, pool walls)
+// Sky visibility of the mirror. The sky light that is read at this pixel belongs to the BED, and water takes it away (a few
+// blocks down it is 0), so using it switched the sky + cloud reflection off on almost every water surface.
+// 0 = the surface is open to the sky unless the SSR ray finds a roof / wall (needs no light data)
+// 1 = the old way (bed sky light), only good for shallow water
+#define WM_SKY_FROM_BED 0
+#define WM_DEBUG 0              // 1 = mirror weights: R = SSR hit, G = sky share, B = Fresnel
 // WaterDepth is not always usable (it made the water effect vanish, from outside and from inside). Two guards:
 //  1. the buffer is only believed when it makes geometric sense: seen from outside the surface is BELOW the camera and in front of
 //     the scene; from under water it is ABOVE the camera and the ray goes up. Anything else is ignored (it was treated as a surface
@@ -402,6 +414,7 @@ void main() {
     float bedDist = length(worldPos);
     float bedDown = -worldPos.y / max(bedDist, EPS_4);
     float bedDepth = isUnderwaterFog() ? waterDepthAt(uv) : 0.0;
+    vec2 uv0 = uv;                                    // the pixel of the water surface itself (uv is replaced by the refracted one below)
     bool seeThrough = !isUnderwaterFog() && wdOk && depth < 1.0;
     vec3 pixelRay = worldPos / max(bedDist, EPS_4);   // the ray of this pixel, whatever the refraction finds
     vec3 waterDir = pixelRay;                         // direction of the light inside the water
@@ -649,14 +662,14 @@ void main() {
         // (the water pass blends over it), so it gets the same caustics. Caves below sea level have no sky light and are skipped.
         // outside the water uwD > 0 only inside the water body mask, so the mask is not read a second time
         bool uwOutsideBed = !isUnderwaterFog() && uwD > 0.15;
-        if ((isUnderwaterFog() || uwOutsideBed) && !uwThroughSurface && uwLightLen > 0.5) {
+        if ((isUnderwaterFog() || uwOutsideBed) && !uwThroughSurface) {
             vec3 uwN = octToNdirSnorm(texture(s_Normal, uv).rg);
-            float lUp = smoothstep(0.0, 0.1, uwLight.y / uwLightLen);
+            float lUp = uwLightLen > 0.5 ? smoothstep(0.0, 0.1, uwLight.y / uwLightLen) : 0.0;
             float facing = smoothstep(0.0, 0.3, dot(uwN, -uwRs));          // faces turned away from the light get none
             // outside: not on the water surface itself. Camera under water: every pixel here is under water (see window), and the
             // sky light of a bed barely drops in shallow / medium water, so the depth gate switched the caustics off
             float belowSurf = isUnderwaterFog() ? 1.0 : smoothstep(0.05, 0.6, uwD);
-            float reach = volShadow(worldPos + uwN * 0.05);                // the shadow map: roofs, overhangs, trees
+            float reach = lUp > 0.0 ? volShadow(worldPos + uwN * 0.05) : 0.0;   // the shadow map: roofs, overhangs, trees (not needed when there is no sun)
             // ONE caustic function (Gerstner waves, lib/water_caustics.glsl): one evaluation gives the value AND the bed displacement
             // of the same waves (`slope`, in blocks): it is the light / shadow side of the lines, the colour split and the refraction.
             float tc = waterTime();
@@ -668,7 +681,9 @@ void main() {
                 * vec3(1.0 + split, 1.0, 1.0 - split);
             cau = min(cau, vec3(CAUSTIC_MAX));
             vec2 buv;
-            if (ssrProject(worldPos + vec3(slope.x, 0.0, slope.y) * (CAUSTIC_BEND * sunOn), buv)) {
+            // The picture of the bed is bent by the waves everywhere under the surface: in shadow, behind a wall of the sun light, at night, on faces
+            // turned away from the sun. Only the caustic LIGHT needs the sun (sunOn); the bend does not (it used to be multiplied by sunOn).
+            if (ssrProject(worldPos + vec3(slope.x, 0.0, slope.y) * (CAUSTIC_BEND * belowSurf), buv)) {
                 vec3 bp = projToWorld(vec3(ssrUvToNdc(buv), sampleDepth(s_SceneDepth, buv)), u_invViewProj);
                 if (length(bp - worldPos) < 0.5 + CAUSTIC_BEND * 4.0) outColor = textureLod(s_DiffuseLighting, buv, 0.0).rgb;
             }
@@ -755,6 +770,47 @@ void main() {
             outColor = applyWaterFog(outColor * waterLightAtten(uwD) * waterSceneDarken(uwD, -uwRs.y, waterPath * WATER_FOG_DENSITY),
                 waterPath * WATER_FOG_DENSITY, waterDir);
             outColor *= mix(WATER_CENTER_TINT, vec3(1.0), pow(1.0 - clamp01(-pixelRay.y), WATER_CENTER_POWER));
+#if WATER_MIRROR_FINAL
+            {
+                // mirror of the water surface: SSR of the lit scene of THIS frame (full resolution, no temporal noise) where the ray hits
+                // something, the sky (+ clouds) where it does not and the surface is open to the sky. Weighted by Fresnel.
+                vec3 nM = octToNdirSnorm(texture(s_Normal, uv0).rg);
+                if (dot(nM, pixelRay) > 0.0) nM = -nM;
+                nM = normalize(mix(nM, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, surfDistOut)));
+                vec3 Rm = reflect(pixelRay, nM);
+                float nDotVm = max(dot(nM, -pixelRay), 1e-3);
+                float c5 = pow(1.0 - nDotVm, 5.0);
+                float Fm = WM_F0 + (max(1.0 - WM_ROUGH, WM_F0) - WM_F0) * c5;
+                Fm = min(Fm * WM_GAIN, WM_MAX) * mix(WM_SIDE, 1.0, smoothstep(0.25, 0.75, abs(nM.y)));
+                uvec4 w16 = texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(
+                    uv0 * vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0))), 0) & 0xFFFFu;
+#if WM_SKY_FROM_BED
+                float skyVisM = isOverworld(FogSkyBlend.g) ? smoothstep(0.5, 1.0, float(w16.a & 0xFFu) / 255.0) : 0.0;
+#else
+                float skyVisM = isOverworld(FogSkyBlend.g) ? smoothstep(-0.02, 0.12, Rm.y) : 0.0;   // a ray that goes down has no sky to show
+#endif
+                vec2 hitUvM;
+                float hitDistM;
+                float confM = clamp(san(traceSSR(s_SceneDepth, s_Normal, waterSurfPos + nM * 0.03, Rm, hitUvM, hitDistM)), 0.0, 1.0);
+                vec3 skyM = skyVisM > 0.0 ? calcAerialColor(Rm) : vec3(0.0);
+#if CLOUD_ENABLED
+                if (skyVisM > 0.0 && confM < 0.999) {
+                    skyM = clamp(san(applyClouds(skyM, waterSurfPos, Rm, 1e6, gl_FragCoord.xy, SubPixelOffset.xy,
+                        CLOUD_REFL_STEPS, CLOUD_REFL_LSTEPS)), vec3(0.0), vec3(CLOUD_HDR_MAX));
+                }
+#endif
+                vec3 reflM = mix(outColor, hdrLimit(san(skyM), HDR_REFL_MAX), skyVisM);
+                if (confM > 0.0) {
+                    vec3 hcM = max(san(textureLod(s_DiffuseLighting, hitUvM, 0.0).rgb), vec3(0.0));
+                    hcM = applyAerial(hcM, Rm, clamp(san(hitDistM), 0.0, 1000.0));
+                    reflM = mix(reflM, hdrLimit(hcM, HDR_REFL_MAX), confM);
+                }
+                outColor = mix(outColor, reflM, clamp01(Fm));
+#if WM_DEBUG
+                outColor = vec3(confM, skyVisM, Fm);
+#endif
+            }
+#endif
         }
 #endif
         if (uwThroughSurface) {

@@ -278,6 +278,7 @@ uniform vec4 FogSkyBlend;
 #include "lib/water_waves.glsl"
 
 #define UW_OUTSIDE_FOG 1
+#define WATER_HORIZON_MIN 0.0002   // -ray.y below which a WaterDepth texel is not taken as water (0.005 before: the far sea was left out)
 // water mirror (WATER_MIRROR_FINAL): same look as the water pass had
 #define WM_F0 0.2               // reflection looking straight down (fixed at 0.2)
 #define WM_POW 3.0              // power of (1 - N.V): 5 = Schlick, lower = the reflection grows sooner, so far water (grazing) is nearly all sky
@@ -440,6 +441,49 @@ vec3 refractFetch(vec2 uvc, vec2 slide, float blurPx) {
     return acc / 6.0;
 }
 
+// Normal of the WATER SURFACE at a pixel, from the surface itself (WaterDepth): the position of the neighbours of the surface texel.
+// The G-buffer normal at a water pixel belongs to what lies BEHIND the water (bed, terrace risers, pillars of an island), so a mirror that
+// read it changed its behaviour along every step of the bed: the reflection was cut into the stairs of the terrain under the water.
+// Returns the up vector where a neighbour is not a surface or is a different surface (an edge), the true face where the water is vertical.
+vec3 waterSurfaceNormal(vec2 uvS, vec3 P, vec3 pixRay) {
+    vec2 px = 1.0 / vec2(textureSize(s_WaterDepth, 0));
+    float lenP = length(P);
+    float tol = 0.25 + 0.03 * lenP;
+    vec3 dX = vec3(0.0);
+    vec3 dY = vec3(0.0);
+    float okX = 0.0;
+    float okY = 0.0;
+    float bestX = 1e9;
+    float bestY = 1e9;
+    for (int i = 0; i < 2; i++) {
+        float sgn = i == 0 ? 1.0 : -1.0;
+        vec2 uX = uvS + vec2(px.x * sgn, 0.0);
+        vec2 uY = uvS + vec2(0.0, px.y * sgn);
+        float wX = sampleDepth(s_WaterDepth, uX);
+        float wY = sampleDepth(s_WaterDepth, uY);
+        if (waterDepthValid(wX, wX)) {
+            vec3 PX = projToWorld(vec3(ssrUvToNdc(uX), wX), u_invViewProj);
+            float e = abs(length(PX) - lenP);
+            if (e < tol && e < bestX) { bestX = e; dX = (PX - P) * sgn; okX = 1.0; }
+        }
+        if (waterDepthValid(wY, wY)) {
+            vec3 PY = projToWorld(vec3(ssrUvToNdc(uY), wY), u_invViewProj);
+            float e = abs(length(PY) - lenP);
+            if (e < tol && e < bestY) { bestY = e; dY = (PY - P) * sgn; okY = 1.0; }
+        }
+    }
+    if (okX * okY < 0.5) return vec3(0.0, 1.0, 0.0);
+    vec3 n = cross(dX, dY);
+    float nl = length(n);
+    if (nl < 1e-8) return vec3(0.0, 1.0, 0.0);
+    n /= nl;
+    if (dot(n, pixRay) > 0.0) n = -n;
+    // far away the depth precision makes the face noisy: it is horizontal water there; near, a clearly tilted face is kept (waterfall, pool wall)
+    float farK = smoothstep(40.0, 80.0, lenP);
+    vec3 nUp = vec3(0.0, 1.0, 0.0);
+    return normalize(mix(abs(n.y) >= 0.75 ? nUp : n, nUp, farK));
+}
+
 // Final scene colour: lit surfaces with aerial fog, atmosphere sky + Mie sun/moon, volumetric light shafts.
 void main() {
     vec2 uv = v_texcoord0;
@@ -453,7 +497,9 @@ void main() {
     vec3 pixRay0 = worldPos / max(length(worldPos), EPS_4);
     if (wdOk) {
         if (isUnderwaterFog()) wdOk = waterSurfPos.y > 0.0 && pixRay0.y > 0.03;
-        else wdOk = waterSurfPos.y < 0.0 && pixRay0.y < -0.005 && length(waterSurfPos) <= length(worldPos) + 0.01;
+        // a valid WaterDepth texel IS a water surface: the ray only has to point down. The old limit (-0.005) skipped all water within
+        // ~0.3 degrees of the horizon, i.e. the far sea, which then showed the bare terrain under it (no fog, no refraction, no mirror).
+        else wdOk = waterSurfPos.y < 0.0 && pixRay0.y < -WATER_HORIZON_MIN && length(waterSurfPos) <= length(worldPos) + 0.01;
     }
 #if WATER_SEA_FALLBACK
     {
@@ -817,7 +863,8 @@ void main() {
             {
                 // mirror of the water surface: SSR of the lit scene of THIS frame (full resolution, no temporal noise) where the ray hits
                 // something, the sky (+ clouds) where it does not and the surface is open to the sky. Weighted by Fresnel.
-                vec3 nM = octToNdirSnorm(texture(s_Normal, uv0).rg);
+                // the face of the water surface itself, not the normal of the bed behind it (see waterSurfaceNormal)
+                vec3 nM = waterSurfaceNormal(uv0, waterSurfPos, pixelRay);
                 if (dot(nM, pixelRay) > 0.0) nM = -nM;
                 nM = normalize(mix(nM, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, surfDistOut)));
                 float flatWaterM = smoothstep(0.6, 0.9, abs(nM.y));   // horizontal water (a waterfall / pool wall keeps its own face)

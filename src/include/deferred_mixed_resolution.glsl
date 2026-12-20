@@ -278,6 +278,13 @@ uniform vec4 FogSkyBlend;
 #include "lib/water_waves.glsl"
 
 #define UW_OUTSIDE_FOG 1
+// Fix 72: the water leg of what is seen through the surface from outside uses the extinction of Mirai (water_extinction.glsl, the engine
+// WaterExtinction pass): T = exp(-WATER_EXTINCTION_COEFFICIENTS * distance(water surface, what is behind it)), the straight distance along
+// the view ray. This pack's own medium (WATER_SIGMA_T ~ 0.1 per block) is 3 to 7 times clearer, so at a flat angle, where that distance is
+// 10 - 20 blocks, a plant under the far sea still showed through. The in-scatter of the medium (the water colour) is unchanged.
+#define WATER_MIRAI_EXTINCTION 1            // 0 = pack medium only (fix 70 look)
+#define WATER_EXTINCTION_COEFFICIENTS vec3(0.85, 0.28, 0.2)   // per block, Mirai / game
+#define WATER_EXTINCTION_SCALE 1.0          // 1 = Mirai; < 1 clearer water
 #define WATER_HORIZON_MIN 0.0002   // -ray.y below which a WaterDepth texel is not taken as water (0.005 before: the far sea was left out)
 // water mirror (WATER_MIRROR_FINAL): same look as the water pass had
 #define WM_F0 0.03   // reflection looking straight down (physical water 0.02). Was 0.2: even a straight down view was 20% mirror
@@ -928,8 +935,16 @@ void main() {
 #if UW_OUTSIDE_FOG
         if (seeThrough) {
             // water leg: same fog function as when the camera dives, along the path the light really took
-            outColor = applyWaterFog(outColor * waterLightAtten(uwD) * waterSceneDarken(uwD, -uwRs.y, waterPath * WATER_FOG_DENSITY),
-                waterPath * WATER_FOG_DENSITY, waterDir);
+            vec3 bedColor = outColor * waterLightAtten(uwD) * waterSceneDarken(uwD, -uwRs.y, waterPath * WATER_FOG_DENSITY);
+#if WATER_MIRAI_EXTINCTION
+            {
+                // applyWaterFog already multiplies by the pack transmittance exp(-WATER_SIGMA_T * path): add only what Mirai's
+                // coefficient takes on top of it, so the total transmittance of the bed is exactly exp(-WATER_EXTINCTION_COEFFICIENTS * path)
+                vec3 extMirai = WATER_EXTINCTION_COEFFICIENTS * WATER_EXTINCTION_SCALE;
+                bedColor *= exp(-max(extMirai - WATER_SIGMA_T, vec3(0.0)) * (waterPath * WATER_FOG_DENSITY));
+            }
+#endif
+            outColor = applyWaterFog(bedColor, waterPath * WATER_FOG_DENSITY, waterDir);
             outColor *= mix(WATER_CENTER_TINT, vec3(1.0), pow(1.0 - clamp01(-pixelRay.y), WATER_CENTER_POWER));
 #if WATER_MIRROR_FINAL
             outColor = waterMirror(outColor, uv0, waterSurfPos, pixelRay, surfDistOut, surfYAbs);

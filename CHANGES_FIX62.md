@@ -5,3 +5,6 @@ Belum dikompilasi.
   atap/dinding ditangkap oleh SSR hit; sinar yang menunjuk ke bawah tidak menampilkan langit.
 - `WM_DEBUG 1`: R = SSR hit, G = bagian langit, B = Fresnel.
 - Kaca: Mirai juga tidak punya SSR untuk kaca (hanya pass SSR engine untuk G-buffer opaque + air). Kaca di pack ini tetap memantulkan langit dan awan di pass forward.
+
+## Fix 63
+- Build error: `CLOUD_HDR_MAX` hanya didefinisikan di deferred_water.glsl, tapi dipakai mirror air di pass akhir (kode fix61). Sekarang didefinisikan juga di sana.

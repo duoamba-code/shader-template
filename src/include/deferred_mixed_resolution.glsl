@@ -289,6 +289,9 @@ uniform vec4 FogSkyBlend;
 // 0 = the surface is open to the sky unless the SSR ray finds a roof / wall (needs no light data)
 // 1 = the old way (bed sky light), only good for shallow water
 #define WM_SKY_FROM_BED 0
+#ifndef CLOUD_HDR_MAX
+#define CLOUD_HDR_MAX 24.0       // cap on the sky + cloud colour of the mirror (also defined in deferred_water.glsl)
+#endif
 #define WM_DEBUG 0              // 1 = mirror weights: R = SSR hit, G = sky share, B = Fresnel
 // WaterDepth is not always usable (it made the water effect vanish, from outside and from inside). Two guards:
 //  1. the buffer is only believed when it makes geometric sense: seen from outside the surface is BELOW the camera and in front of

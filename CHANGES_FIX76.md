@@ -34,3 +34,11 @@ Langit window masih terlalu biru / gelap: turunkan `UW_WIN_PATH_SCALE` atau `UW_
 - Volumetrik (Mirai: `!isWaterbody ^^ isUndewater`): piksel udara di bawah air tidak dapat shafts air; langit di window dapat shafts sepanjang `UW_RAY_SKY_LEN` (24 blok), tanpa tinggi air.
   Koordinat kaustik shafts tidak lagi digeser ke bidang air: titik itu sendiri (matahari lewat `volShadow` yang menentukan mana yang terang).
 - Estimasi tinggi air (`g_uwSurfY`) tinggal dipakai untuk cahaya mata, bidang gelombang window dan tint langit window; kedalaman dari WaterDepth atau sky light.
+
+## 5. Kedip-kedip bawah air (fix 78)
+Dua sumber, keduanya per-frame yang tidak stabil:
+- `uwEstimateSurfaceY` memilih kelas (tap eksak, lalu tap dasar, lalu default) sehingga kedalaman kamera melompat beberapa blok saat tap muncul / hilang, dan cahaya mata (kecerahan + warna seluruh fog) ikut kedip.
+  Sekarang satu rata-rata berbobot (eksak 1, dasar 0.5, prior lemah `UW_PRIOR_WEIGHT` 0.6): satu tap yang berubah menggeser hasil sebagian kecil.
+- Klasifikasi udara memakai mask satu piksel; mask itu bising di tepi badan air (garis putus-putus biru gelap di horizon). Sekarang `waterBodyNear` (piksel + 4 tetangga 1.5 texel, udara hanya kalau semuanya udara)
+  dan sinar harus naik minimal `UW_DRY_MIN_Y` 0.08 (sinar hampir datar = dasar laut jauh di horizon = air).
+- Belum dikompilasi.

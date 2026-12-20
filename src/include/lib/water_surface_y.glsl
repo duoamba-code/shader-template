@@ -39,19 +39,24 @@ vec2 uwSurfaceTap(vec2 uv, float camAbsY) {
     return vec2(0.0, 0.0);
 }
 
-// Camera under water: absolute y of the surface above it. Six taps spread over the screen; the exact ones win, then the bed estimates.
+// Camera under water: absolute y of the surface above it. Six taps spread over the screen.
+// The old version took the exact taps if any, else the bed taps, else a default: whole classes switched on and off as the view moved (a tap
+// crossing the edge of the screen's data), the depth jumped by several blocks from one frame to the next and the eye light, i.e. the brightness
+// and colour of the whole fog, flickered. Now ONE weighted mean: exact taps weigh 1, bed taps 0.5, plus a weak prior (the default depth), so a
+// tap that appears or disappears moves the result by a fraction, never by the whole difference between two classes.
+#define UW_PRIOR_WEIGHT 0.6
 float uwEstimateSurfaceY(float camAbsY) {
-    float sumE = 0.0, nE = 0.0, sumB = 0.0, nB = 0.0;
+    float sum = (camAbsY + UW_EYE_DEFAULT_DEPTH) * UW_PRIOR_WEIGHT;
+    float wsum = UW_PRIOR_WEIGHT;
     for (int i = 0; i < 6; i++) {
         vec2 uv = i == 0 ? vec2(0.50, 0.50) : (i == 1 ? vec2(0.25, 0.30) : (i == 2 ? vec2(0.75, 0.30)
                 : (i == 3 ? vec2(0.25, 0.72) : (i == 4 ? vec2(0.75, 0.72) : vec2(0.50, 0.12)))));
         vec2 t = uwSurfaceTap(uv, camAbsY);
-        if (t.y > 1.5) { sumE += t.x; nE += 1.0; }
-        else if (t.y > 0.5) { sumB += t.x; nB += 1.0; }
+        float w = t.y > 1.5 ? 1.0 : (t.y > 0.5 ? 0.5 : 0.0);
+        sum += t.x * w;
+        wsum += w;
     }
-    if (nE > 0.5) return sumE / nE;
-    if (nB > 0.5) return sumB / nB;
-    return camAbsY + UW_EYE_DEFAULT_DEPTH;
+    return sum / wsum;
 }
 
 // Surface y (absolute) of the water over a bed pixel that has no WaterDepth (camera outside): bed y + water depth, at least `minDepth`.

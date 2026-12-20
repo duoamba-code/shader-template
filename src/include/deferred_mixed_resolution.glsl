@@ -410,6 +410,7 @@ out vec4 fragData0;
 
 // Snell window: what lies above the surface, seen along the refracted ray
 #define WATER_MIN_DEPTH 1.0        // blocks: least water depth assumed over a bed whose surface is not measured (sky light barely drops in shallow water)
+#define UW_DRY_MIN_Y 0.08          // dry (air) terrain needs a ray at least this steep upward; flatter rays are water
 #define UW_RAY_SKY_LEN 24.0        // blocks: length of the light shafts marched towards the sky window (no water height is assumed for them)
 #define SNELL_HDR_MAX 24.0
 #define UW_WIN_SKY_SEPARATE 1      // 1 = the sky in the Snell window is its own light path (tint of a short leg), not the underwater fog colour; 0 = old
@@ -587,6 +588,14 @@ vec3 waterMirror(vec3 outColor, vec2 uv0, vec3 waterSurfPos, vec3 pixelRay, floa
 }
 
 #endif
+
+// Mask with its 4 neighbours (1.5 texel): a pixel is 'dry' only when the pixel AND its neighbours are outside the water body. The mask is the caustics
+// output, jittered / noisy at the edge of the body: a single pixel flipping between water and air flashed the fog on and off (dashes at the horizon).
+bool waterBodyNear(vec2 uv) {
+    vec2 px = 1.5 / vec2(textureSize(s_SpecularLighting, 0));
+    return waterBodyAt(uv) || waterBodyAt(uv + vec2(px.x, 0.0)) || waterBodyAt(uv - vec2(px.x, 0.0))
+        || waterBodyAt(uv + vec2(0.0, px.y)) || waterBodyAt(uv - vec2(0.0, px.y));
+}
 
 // Final scene colour: lit surfaces with aerial fog, atmosphere sky + Mie sun/moon, volumetric light shafts.
 void main() {
@@ -796,7 +805,8 @@ void main() {
     //   camera under water + not in the body    -> air: the scene as it is, air fog, no water fog, no refraction
     // No surface distance, no surface height, no sky light: the stop of the water fog at the surface is not computed, it is the edge of the mask.
     // (a ray that goes down can only hit things under water: always water)
-    uwThroughSurface = isUnderwaterFog() && depth < 1.0 && viewDir.y > 0.0 && !waterBodyAt(uv);
+    // viewDir.y > UW_DRY_MIN_Y: rays that are almost level are the far sea bed at the horizon, where the mask is the least reliable (flashing dashes there)
+    uwThroughSurface = isUnderwaterFog() && depth < 1.0 && viewDir.y > UW_DRY_MIN_Y && !waterBodyNear(uv);
 #endif
     // Open sky AND the terrain above the water are both seen through the surface: both go through the refracted ray below,
     // so the geometry above the waterline is bent too (it used to stay where it is, only the sky was refracted).

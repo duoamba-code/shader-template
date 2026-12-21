@@ -51,7 +51,7 @@
 #define VOL_UW_CORE_WEIGHT 0.35  // share of the tight lobe
 #define VOL_UW_PHASE_MAX 40.0    // cap of the phase (the very centre of the sun would burn a hole)
 #define VOL_UW_STEPS 16          // shadow lookups per pixel under water (more steps = clean, sharp shafts; the air keeps VOL_STEPS)
-#define VOL_UW_STRAND_CONTRAST 1.7  // contrast of the caustic strands inside the shafts (1 = the tiles as they are)
+#define VOL_UW_STRAND_CONTRAST 1.0  // 1 = the caustic tiles exactly as they are
 #define VOL_UW_STRENGTH 0.09     // overall brightness of the underwater shafts
 #define VOL_UW_COLOR vec3(0.30, 0.78, 1.00)   // water absorbs red first: the shafts are blue-green
 #define VOL_UW_IOR 1.333
@@ -60,7 +60,7 @@
 #define VOL_UW_BEAMS 0.0         // radial beams around the apparent sun (0 = off). They depend only on the view angle, so they were glued
                                  // to the camera (the rays "followed the player"); the world anchored caustic strands replace them
 #define VOL_UW_CORE 0.6          // soft bright centre where the beams meet (0 = off)
-#define VOL_UW_PATTERN 0.55      // size of the caustic strands in the shafts (lower = wider beams)
+#define VOL_UW_PATTERN 1.0      // size of the caustic strands in the shafts (lower = wider beams)
 #define VOL_UW_CAUSTIC 1         // 1 = the shafts follow the caustic pattern (the light is focused into bright strands)
 #define VOL_UW_CAUSTIC_AMOUNT 1.0  // 0 = plain shafts, 1 = full caustic modulation
 #define VOL_UW_CAUSTIC_BLUR 0.05 // blocks of blur per block of depth below the surface: deep water = softer strands

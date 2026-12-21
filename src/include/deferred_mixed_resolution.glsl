@@ -348,7 +348,7 @@ uniform vec4 FogSkyBlend;
 //     on pixels that never cross one, which cut the fog / caustics / light loss of the whole under water view).
 //  2. WATER_SEA_FALLBACK 1: when it is not there from outside, the surface is the sea plane (WATER_SURFACE_Y) at pixels inside the
 //     water body mask (the way fix 26 did it), so the fog + refraction still show.
-#define WATER_SEA_FALLBACK 1
+#define WATER_SEA_FALLBACK 0   // fix 89: gone (it estimated a surface from the sky light of the bed: a border that followed the player). Outside, only a real WaterDepth texel is a surface.
 #define FINAL_PASS_MIRROR 0   // 0 = Mirai: no mirror in this pass (DeferredIndirectSpecular does it), 1 = old in-pass mirror (needs sampleSSR / SSRTexture)
 #define WATERMASK_ENABLED 1   // 1 = water body mask from the caustics pass (SpecularLighting.r < 1), 0 = below sea level + open sky
 bool waterBodyAt(vec2 uv) {
@@ -644,19 +644,6 @@ void main() {
         // made the water pass and this pass disagree about who draws the mirror (a second reflection over the SSR near the horizon).
         else wdOk = length(waterSurfPos) <= length(worldPos) + WATER_SURF_TOL_ABS + WATER_SURF_TOL_REL * length(worldPos);
     }
-#if WATER_SEA_FALLBACK
-    {
-        // Fix 87: no WaterDepth texel here (outside the water, a bed pixel the mask calls water): the surface is the plane over the BED pixel
-        // (bed y + water depth from its sky light), in front of the bed along the ray. Nothing of the player's height is used.
-        // The same function runs in the water pass, so the two passes agree about who draws the mirror (this pass: SSR + sky + clouds).
-        vec3 Sfb;
-        if (!wdOk && !isUnderwaterFog() && depth < 1.0 && waterBodyAt(uv)
-            && outsideSurfaceOverBed(worldPos, uwSkyDepthAt(uv), WATER_MIN_DEPTH, Sfb)) {
-            waterSurfPos = Sfb;
-            wdOk = true;
-        }
-    }
-#endif
     // every pixel that has a surface (real WaterDepth or the plane above) gets its mirror (SSR + sky + clouds) in this pass; the water pass draws none there
     bool wdReal = wdOk && !isUnderwaterFog();
     float camAbsY = WAVE_WORLD_SIGN * WorldOrigin.y;
@@ -855,18 +842,19 @@ void main() {
         // Open sky seen from under water = the real sky (the same sky + clouds as above the water, one evaluation, no refraction, no warp
         // fetch) inside the Snell cone. The cone edge (critical angle) is the only thing the waves still shape: it ripples with the water clock.
         vec3 winFallback = waterFogColor(viewDir);
-        // Wave lookup point (fix 87): the REAL surface (WaterDepth, fixed in the world: it does not slide when the player moves) when it is valid at this
-        // pixel; otherwise a point that only depends on the view direction. No estimated water height anywhere.
-        vec3 surfW;
-#if UW_SNELL_REAL_SURFACE
-        if (haveSurf) surfW = surfPos;
-        else
-#endif
-        surfW = viewDir * min(UW_SNELL_FIXED_DEPTH / max(viewDir.y, 0.03), 400.0);
-        float tWave = length(surfW);
-        // waterTime(): ViewPositionAndTime.w alone is not advancing in this pass (the Snell waves stood still); same clock as caustics and shafts
-        vec3 wn = waveNormal(surfW.xz + WAVE_WORLD_SIGN * WorldOrigin.xz, waterTime());
-        wn = normalize(mix(wn, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, tWave)));
+        // Fix 91, the way Mirai does it (deferred_water.glsl): NO lookup, NO height. The wave normal of the Snell window is the normal that the water SURFACE pass
+        // (water_prepass.glsl, DO_WATER_SURFACE_BUFFER_PASS) wrote at this pixel from the real mesh position: it is the surface itself, fixed in the world,
+        // and it is the same normal the engine uses for everything else. The surface pass stores (wave.x, wave.y * face sign, wave.z): |y| gives the upward normal.
+        // A texel that holds no surface normal (|y| small: cleared / not written) has no wave information: flat, like Mirai.
+        vec3 wn = vec3(0.0, 1.0, 0.0);
+        bool wnOk = false;
+        {
+            vec3 gn = octToNdirSnorm(texture(s_Normal, uv).rg);
+            wnOk = abs(gn.y) > UW_SURF_NORMAL_MIN;
+            if (wnOk) wn = normalize(vec3(gn.x, abs(gn.y), gn.z));
+        }
+        // distance to the surface, only for the origin of the mirror trace and its fog: the real WaterDepth point when valid, else a nominal distance (no height)
+        float tWave = haveSurf ? max(length(surfPos), 0.5) : UW_MIRROR_ORIGIN_DIST;
         wn = normalize(vec3(wn.x * UW_WAVE_GAIN, wn.y, wn.z * UW_WAVE_GAIN));
         float cosI = clamp(dot(viewDir, wn), 0.0, 1.0);
         float sin2t = WATER_IOR * WATER_IOR * (1.0 - cosI * cosI);
@@ -918,6 +906,11 @@ void main() {
             mirrorUw *= mix(1.0, clamp(1.0 + (cosI - clamp01(viewDir.y)) * UW_RIPPLE, 0.6, 1.8), horizonK);
             outColor = mix(outColor, mirrorUw, clamp01(fUw) * horizonK);
         }
+#endif
+#if UW_SNELL_DEBUG
+        // DIAGNOSTIC: green = the window normal comes from the water surface pass (G-buffer, fixed in the world), red = no surface normal was written at this texel (flat)
+        // (view direction only lookup: this is the "procedural" look). Take one screenshot under water looking up and send it.
+        outColor = mix(outColor, wnOk ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), 0.35);
 #endif
     } else if (depth < 1.0) {
 #if UW_BLUR

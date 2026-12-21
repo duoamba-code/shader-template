@@ -15,17 +15,10 @@
 #define WAVE_GERSTNER_LAYER 0
 #define WAVE_VORONOISE_LAYER 3
 #define WAVE_VN_GRAD_MAX 6.0       // same as VN_GRAD_MAX in tools/bake_water.py
-#define WAVE_GAIN_G 0.8            // HTML "Gelombang: Gerstner"
-#define WAVE_GAIN_V 0.8            // HTML "Gelombang: Voronoise"
-#define WAVE_VN_SLOPE 0.06         // HTML: gradient of the Voronoise x 0.06
-#define WAVE_SCALE_A 0.055         // tile repeats every 1 / this blocks (18 blocks)
-#define WAVE_SCALE_B 0.040
-#define WAVE_SCALE_VA 0.040
-#define WAVE_SCALE_VB 0.092
-#define WAVE_VEL_A vec2(0.78, 0.45)    // drift in blocks / s (times WAVE_SPEED)
-#define WAVE_VEL_B vec2(-0.30, 0.55)
-#define WAVE_VEL_VA vec2(0.50, 0.30)
-#define WAVE_VEL_VB vec2(-0.40, 0.28)
+#define WAVE_GAIN_G 0.8            // HTML uWG
+#define WAVE_GAIN_V 0.8            // HTML uWV
+#define WAVE_VN_SLOPE 0.06         // HTML: vg() x .06 x uWV
+#define WAVE_TIME_SCALE 1.05       // HTML "Kecepatan" (spd)
 // Fix 84: the waves of the Snell window / the mirror seen from under water are looked up at a FIXED depth below the camera's ray, not where the ray
 // crosses the real (or nominal) surface. That crossing point moves with the player's height (dist = (surface - camY) / ray.y), so the pattern slid
 // when the player went up or down. Now the lookup is xz = ray.xz * (UW_SNELL_FIXED_DEPTH / ray.y) + world xz: it only depends on the view direction
@@ -59,14 +52,16 @@ vec2 waveVoronoiseGrad(vec2 uv) {
 // p = absolute world xz in blocks. soft 0 = both Gerstner taps + both Voronoise gradients (the surface), soft 1 = only the big tap (refraction / mirror).
 // Returns the perturbed normal of an upward facing surface.
 vec3 waveNormalSoft(vec2 p, float t, float soft) {
-    float ts = t * WAVE_SPEED;
+    // exactly the scene of the HTML (pw.xz = p):
+    //   g = (G(p*.15 + (.012,.008)*T) + G(p*.11 + (.3,.7) - (.01,-.014)*T) - 1) * uWG + (vg(p*.1 + (.01,.006)*T) + .6 * vg(p*.23 + .4 - (.012,-.009)*T)) * .06 * uWV
+    float T = t * WAVE_TIME_SCALE;
     float k = 1.0 - soft;
-    vec2 gA = waveGerstner((p - WAVE_VEL_A * ts) * WAVE_SCALE_A);
-    vec2 gB = waveGerstner((p - WAVE_VEL_B * ts) * WAVE_SCALE_B + vec2(0.3, 0.7));
-    vec2 g = (gA + k * gB) / (1.0 + k) * WAVE_GAIN_G;
+    vec2 gA = waveGerstner(p * 0.15 + vec2(0.012, 0.008) * T);
+    vec2 gB = waveGerstner(p * 0.11 + vec2(0.3, 0.7) - vec2(0.01, -0.014) * T);
+    vec2 g = (gA + k * gB) / (1.0 + k) * WAVE_GAIN_G;     // soft = 0: .5 * (sA + sB), the (rg + rg - 1) of the HTML
     if (k > 0.001) {
-        vec2 vA = waveVoronoiseGrad((p - WAVE_VEL_VA * ts) * WAVE_SCALE_VA);
-        vec2 vB = waveVoronoiseGrad((p - WAVE_VEL_VB * ts) * WAVE_SCALE_VB + 0.4);
+        vec2 vA = waveVoronoiseGrad(p * 0.1 + vec2(0.01, 0.006) * T);
+        vec2 vB = waveVoronoiseGrad(p * 0.23 + 0.4 - vec2(0.012, -0.009) * T);
         g += (vA + 0.6 * vB) * (WAVE_VN_SLOPE * WAVE_GAIN_V * k);
     }
     return normalize(vec3(-g.x, 1.0, -g.y));

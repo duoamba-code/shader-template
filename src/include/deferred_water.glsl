@@ -133,16 +133,7 @@ void main() {
         if (lenSurf > lenBed + WATER_SURF_TOL_ABS + WATER_SURF_TOL_REL * lenBed) wdOk = false;
     }
     vec3 worldPos = projToWorld(vec3(v_projPos, wdOk ? wdepth : depth), u_invViewProj);
-    bool seaFallback = false;
-    if (!wdOk && !isUnderwaterFog() && depth < 1.0) {
-        // Fix 87: same function as the final pass (lib/water_surface_y.glsl): the plane over the bed pixel (bed y + water depth from its sky light), in front of the
-        // bed along the ray. No camera height. The final pass draws the mirror (SSR + sky + clouds) of these pixels, like those of a real WaterDepth texel.
-        vec3 Sfb;
-        if (outsideSurfaceOverBed(worldPos, uwSkyDepthAt(v_texcoord0), 1.0, Sfb)) {
-            worldPos = Sfb;
-            seaFallback = true;
-        }
-    }
+    bool seaFallback = false;   // fix 89: no fallback surface any more
     vec3 dbgCloud = vec3(0.0);
 
     float dist = length(worldPos);
@@ -211,7 +202,7 @@ void main() {
         // Fix 86: EXACTLY the pixels the final pass calls wdReal (valid WaterDepth in front of the bed): no height / ray direction test here. A pixel where the two passes
         // disagreed got both mirrors (the sky reflection of this pass over the SSR of the final pass) or neither.
         // Sea fallback pixels (no WaterDepth): the final pass only refracts / fogs them, this pass draws their mirror.
-        bool finalMirrors = wdOk || seaFallback;   // fix 87: the final pass draws the mirror (SSR) for the plane of the fallback too: the SSR of the water over a bed without WaterDepth came back
+        bool finalMirrors = wdOk;   // fix 87: the final pass draws the mirror (SSR) for the plane of the fallback too: the SSR of the water over a bed without WaterDepth came back
         if (finalMirrors) {
             outColor = vec3(0.0);   // the final pass already mixed the mirror (SSR + sky + clouds) into the frame
             alpha = 0.0;
@@ -259,19 +250,11 @@ void main() {
             uint sa = texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(gl_FragCoord.xy), 0).a;
             dryAbove = (1.0 - float(sa & 0xFFu) / 255.0) * WATER_SKY_BLOCKS < UW_DRY_DEPTH_W;
         }
-        // The G-buffer normal is only a surface normal where the surface itself was drawn (real WaterDepth) or on open sky;
-        // anywhere else (terrain behind the surface, texel not written -> flat = a mirror that never moves) take the animated wave normal.
+        // Fix 91, Mirai: the normal of the surface is the one the water SURFACE pass wrote at this pixel (G-buffer, real mesh position, fixed in the world).
+        // It is only a surface normal on open sky (the window / total reflection zone); behind it there is terrain, whose normal is not the water: flat there.
         {
-            // Fix 87: same lookup point as the final pass: the REAL surface (WaterDepth) where it is valid there (same conditions), else a point that only depends on
-            // the view direction. No estimated water height.
-            vec3 surfW;
-#if UW_SNELL_REAL_SURFACE
-            if (wdOk && worldPos.y > 0.0 && viewDir.y > 0.03) surfW = worldPos;
-            else
-#endif
-            surfW = viewDir * min(UW_SNELL_FIXED_DEPTH / max(abs(viewDir.y), 0.03), 400.0);
-            vec3 wn = waveNormal(surfW.xz + WAVE_WORLD_SIGN * WorldOrigin.xz, waterTime());   // same clock as the final pass (ViewPositionAndTime.w alone stands still here)
-            normal = normalize(mix(wn, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, length(surfW))));
+            vec3 gn = normal;
+            normal = (depth >= 1.0 && abs(gn.y) > UW_SURF_NORMAL_MIN) ? normalize(vec3(gn.x, abs(gn.y), gn.z)) : vec3(0.0, 1.0, 0.0);
         }
         normal = normalize(vec3(normal.x * UW_WAVE_GAIN, normal.y, normal.z * UW_WAVE_GAIN));
         if (dot(normal, viewDir) > 0.0) normal = -normal;          // faces the camera (down)

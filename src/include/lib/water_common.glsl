@@ -16,7 +16,11 @@
 #endif
 // Fix 87: there is no estimated water height any more (g_uwSurfY is gone). Under water the window uses the real WaterDepth point or a view-direction-only lookup.
 #define UW_WINDOW_MIN_Y 0.0         // under water: a ray of the open sky that points up more than this belongs to the window / total reflection zone (final pass AND water pass)
-#define UW_SNELL_REAL_SURFACE 1     // 1 = Snell waves are looked up where the ray meets the REAL surface (WaterDepth, fixed in the world) when it is valid; else the fixed-depth lookup
+// Fix 91: no height anywhere under water. The Snell window uses the normal of the water surface pass (G-buffer, like Mirai).
+#define UW_SURF_NORMAL_MIN 0.5      // |normal.y| above this = a water surface normal was written at the texel (a cleared texel has none)
+#define UW_MIRROR_ORIGIN_DIST 4.0   // blocks: where the mirror trace under water starts when no WaterDepth point exists (origin of the ray only, nothing is detected)
+#define UW_SNELL_DEBUG 0            // 1 = green: window waves from the REAL surface, red: no surface texel from below (view direction lookup)
+
 // WaterDepth = depth of the water SURFACE seen at a pixel (engine buffer, the one WaterExtinction reads; added to the
 // DeferredWater and SurfaceRadiance materials on free slots). With it every water body is measured where it really is
 // (sea, cave pool, mountain lake, waterfall), no sea level needed. WATER_SURFACE_Y is only the fallback when the buffer is

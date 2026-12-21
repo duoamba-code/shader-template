@@ -99,6 +99,14 @@ float linearstep(float edge0, float edge1, float x) {
 #define DEFAULT_F0 vec3(0.04)
 #define GLASS_F0 vec3(0.07)
 #define WATER_F0 vec3(0.14)
+// Fix 92: 1 = the WATER pipeline (which pixel is water, the medium under water, the water surface pass, the water reflection) is Mirai, exactly:
+//   final pass : isWaterbody = SpecularLighting.r < 1 (caustics pass mask); under water + waterbody = exp(-extinction * dist) + scattering; outside the mask = air fog
+//   water pass : specular glint + air fog + clouds, alpha 0.5 (from below: smoothstep of the refracted normal)
+//   indirect   : water surface = SSR + sky probe (above), SSR only (below), straight from the SSR texture
+// No WaterDepth, no refraction, no Snell window, no surface height estimate, no mirror made by the final pass. 0 = the fix 91 pipeline (all of it is still in the files).
+#define WATER_MIRAI_EXACT 1
+#define WATER_MIRAI_F0 vec3(0.02)
+#define WATER_MIRAI_SCATTERING vec3(0.000203, 0.060810, 0.135335)
 
 float luminance(vec3 color) {
     return dot(color, LUMA_REC709);

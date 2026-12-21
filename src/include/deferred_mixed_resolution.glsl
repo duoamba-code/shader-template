@@ -623,6 +623,78 @@ bool waterBodyNear(vec2 uv) {
 
 // Final scene colour: lit surfaces with aerial fog, atmosphere sky + Mie sun/moon, volumetric light shafts.
 void main() {
+#if WATER_MIRAI_EXACT
+    if (isOverworld(FogSkyBlend.g)) {
+        // ======== Mirai (SURFACE_RADIANCE_UPSCALE_PASS), the water part exactly ========
+        vec2 uvM = v_texcoord0;
+        float depthM = sampleDepth(s_SceneDepth, uvM);
+        vec3 worldPosM = projToWorld(vec3(v_projPos, depthM), u_invViewProj);
+        float worldDistM = length(worldPosM);
+        vec3 worldDirM = worldPosM / max(worldDistM, EPS_4);
+
+        bool isWaterbody = waterBodyAt(uvM);            // texture(s_SpecularLighting, uv).r < 1.0
+        bool isUndewater = isUnderwaterFog();           // Mirai: FogAndDistanceControl.r < EPS_4 here, CameraIsUnderwater in its water pass; this device: the uniform (lib/fog.glsl)
+        bool isTerrain = depthM < 1.0;
+
+        // caustic coordinates: derivatives must be taken in uniform control flow (before any condition on the pixel)
+        vec2 cuM = worldPosM.xz + WAVE_WORLD_SIGN * WorldOrigin.xz;
+        float fwM = min(max(length(dFdx(cuM)), length(dFdy(cuM))), 2.0);
+
+        initAtmosphere();
+
+        vec3 outM = vec3(0.0);
+        if (isTerrain) outM = texture(s_DiffuseLighting, uvM).rgb;
+        else outM = calcOpenSkyColor(worldDirM);        // the atmosphere sky: never the water fog colour
+
+        // Gerstner caustics on what lies in a water body (Mirai: calcCaustic in the lighting pass, only where the mask says water)
+        if (isTerrain && isWaterbody) {
+            vec3 lightM = DirectionalLightSourceWorldSpaceDirection.xyz;
+            float lenM = length(lightM);
+            vec3 rsM = sunRayInWater(lightM / max(lenM, 1e-4));
+            vec3 nM = octToNdirSnorm(texture(s_Normal, uvM).rg);
+            float lUpM = lenM > 0.5 ? smoothstep(0.0, 0.1, lightM.y / lenM) : 0.0;
+            float facingM = smoothstep(0.0, 0.3, dot(nM, -rsM));
+            float reachM = lUpM > 0.0 ? volShadow(worldPosM + nM * 0.05) : 0.0;
+            vec2 slopeM;
+            vec3 c0M = waterCausticRGB(cuM, waterTime(), fwM, CAUSTIC_CONTRAST, slopeM);
+            vec3 cauM = min(c0M * (1.0 - clamp((slopeM.x + slopeM.y) * CAUSTIC_RELIEF, -0.3, 0.3)), vec3(CAUSTIC_MAX));
+            outM *= mix(vec3(1.0), cauM, UW_CAUSTIC_STRENGTH * CAUSTIC_DIRECT_SHARE * lUpM * reachM * facingM);
+        }
+
+#if CLOUD_ENABLED
+        outM = applyClouds(outM, vec3(0.0), worldDirM, isTerrain ? worldDistM : 1e6,
+            gl_FragCoord.xy, SubPixelOffset.xy, CLOUD_STEPS, CLOUD_LSTEPS);
+#endif
+
+        if (isWaterbody && isUndewater) {
+            float wFogModulator = luminance(v_absorbColor) * CameraLightIntensity.y;
+            outM = outM * exp(-WATER_EXTINCTION_COEFFICIENTS * worldDistM)
+                + WATER_MIRAI_SCATTERING * wFogModulator * 0.01;
+        }
+
+        if (!isWaterbody && isTerrain) {
+            g_airOnly = true;                           // air fog even when the camera is under water
+            outM = applyAerial(outM, worldDirM, worldDistM);
+            g_airOnly = false;
+        }
+
+#if VOL_ENABLED
+        if (!isWaterbody != isUndewater) {              // !isWaterbody ^^ isUndewater
+            float cloudVisM = 1.0;
+#if CLOUD_ENABLED
+            if (!isUndewater) cloudVisM = mix(VOL_CLOUD_VIEW_MIN, 1.0, gCloudViewT);
+#endif
+            float rayLenM = isTerrain ? worldDistM : (isUndewater ? VOL_UW_MAX_DIST : VOL_MAX_DIST);
+            outM += volSceneRays(worldDirM, rayLenM, isTerrain ? worldDistM : 1e6, v_absorbColor, cloudVisM,
+                gl_FragCoord.xy, SubPixelOffset);
+        }
+#endif
+
+        outM = preExposeLighting(outM, texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
+        fragData0 = vec4(san(outM), 1.0);
+        return;
+    }
+#endif
     vec2 uv = v_texcoord0;
     float depth = sampleDepth(s_SceneDepth, uv);
     vec3 worldPos = projToWorld(vec3(v_projPos, depth), u_invViewProj);

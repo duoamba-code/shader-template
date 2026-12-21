@@ -11,10 +11,14 @@
 #define INDIRECT_SSR_WEIGHT 1   // 1 = like the original: SSR weight = confidence * SSRParameters.y
 #define INDIRECT_DEBUG 0        // 2 = shows the SSR image alone (ssr.rgb * ssr.a, no Fresnel): bright where the SSR pass found a hit.
                                 // 1 = shows R: SSRParameters.r > 0, G: IBLParameters.r > 0, B: confidence of SSRTexture (added to the scene: if nothing shows, the output of this pass is not used)
-#define INDIRECT_UW_START_MAX 0.05   // fog start (blocks) below which the camera is under water: the same value as UW_DETECT_START_MAX (lib/fog.glsl); Mirai's 1e-4 is too small here
-#define INDIRECT_UW_WATER 0           // 1 = also the SSR on the water surface seen from below (Mirai); 0 = nothing: the DeferredWater pass draws the mirror from below
-#define INDIRECT_WATER_SSR_BOOST 1.6   // multiplies the SSR weight on the water surface (the reflection was too thin)
-#define INDIRECT_SPEC_WATER 0   // 0 = the water surface is NOT reflected here: this path used the roughness of the surface (blurred sky probe, roughness fade of the SSR) and the half resolution temporal SSR buffer = the noisy, unclear water SSR. The mirror of the water is made once, clean, by the final pass (WATER_MIRROR_FINAL). 1 = Mirai: SSR + probe here too (The DeferredWater pass must not read SSRTexture then, WATER_PASS_SSR 0)
+#define INDIRECT_UW_START_MAX 0.05   // Mirai uses 1e-4; kept at 0.05 on purpose: this pass has no CameraIsUnderwater uniform and on this device FogAndDistanceControl.r under water is not below 1e-4 (UW_DETECT_DEBUG measurements)
+#define INDIRECT_UW_START_MAX_OLD 0.05   // fog start (blocks) below which the camera is under water: the same value as UW_DETECT_START_MAX (lib/fog.glsl); Mirai's 1e-4 is too small here
+#define INDIRECT_UW_WATER 1   // fix 92 (WATER_MIRAI_EXACT): 1
+#define INDIRECT_UW_WATER_OLD 0           // 1 = also the SSR on the water surface seen from below (Mirai); 0 = nothing: the DeferredWater pass draws the mirror from below
+#define INDIRECT_WATER_SSR_BOOST 1.0   // fix 92: Mirai has none (was 1.6)
+#define INDIRECT_WATER_SSR_BOOST_OLD 1.6   // multiplies the SSR weight on the water surface (the reflection was too thin)
+#define INDIRECT_SPEC_WATER 1   // fix 92 (WATER_MIRAI_EXACT): 1
+#define INDIRECT_SPEC_WATER_OLD 0   // 0 = the water surface is NOT reflected here: this path used the roughness of the surface (blurred sky probe, roughness fade of the SSR) and the half resolution temporal SSR buffer = the noisy, unclear water SSR. The mirror of the water is made once, clean, by the final pass (WATER_MIRROR_FINAL). 1 = Mirai: SSR + probe here too (The DeferredWater pass must not read SSRTexture then, WATER_PASS_SSR 0)
 
 ///////////////////////////////////////////////////////////
 // VERTEX SHADER
@@ -82,7 +86,7 @@ out vec4 fragColor;
 // The SSR buffer is smaller than the screen: plain bilinear smears the reflection over every depth edge (blocky, noisy, haloed at
 // the borders of objects). Each of the 4 texels is weighted by bilinear x similarity of its DEPTH to the depth of this pixel, and by its
 // confidence (a texel with no hit adds nothing instead of pulling the colour towards black).
-#define INDIRECT_SSR_UPSAMPLE 1
+#define INDIRECT_SSR_UPSAMPLE 0   // fix 92: Mirai reads ssr = texture(s_SSRTexture, v_texcoord0)
 vec4 fetchSSRUpsampled(vec2 uv, float depthC, float slope) {
     vec2 suv = uv * ViewportScale.xy;
     vec2 sz = vec2(textureSize(s_SSRTexture, 0));
@@ -144,7 +148,7 @@ void main() {
 #if INDIRECT_SSR_UPSAMPLE
             ssr = fetchSSRUpsampled(v_texcoord0, depth, depthSlope);
 #else
-            ssr = texture(s_SSRTexture, v_texcoord0 * ViewportScale.xy);
+            ssr = texture(s_SSRTexture, v_texcoord0);   // Mirai: no ViewportScale
 #endif
             // the SSR pass writes a plain colour; never let a bad texel (NaN, negative) reach the lighting
             ssr = vec4(max(san(ssr.rgb), vec3(0.0)), clamp(san(ssr.a), 0.0, 1.0));

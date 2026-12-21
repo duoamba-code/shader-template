@@ -119,6 +119,56 @@ layout(location = 3) in vec2 v_projPos;
 out vec4 fragColor;
 
 void main() {
+#if WATER_MIRAI_EXACT
+    if (isOverworld(FogSkyBlend.g)) {
+        // ======== Mirai (WATER_SURFACE_PASS), exactly: specular glint, air fog, clouds, alpha 0.5 (from below: smoothstep of the refracted normal) ========
+        float depthW = sampleDepth(s_SceneDepth, v_texcoord0);
+        vec3 worldPosW = projToWorld(vec3(v_projPos, depthW), u_invViewProj);
+        float distW = length(worldPosW);
+        vec3 dirW = worldPosW / max(distW, EPS_4);
+        initAtmosphere();
+
+        vec3 normalW = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
+        vec3 outW = vec3(0.0);
+        vec3 lightW = DirectionalLightSourceWorldSpaceDirection.xyz;
+        float lenW = length(lightW);
+        if (lenW > 0.5) {
+            lightW /= lenW;
+            float lightUpW = smoothstep(0.0, 0.2, lightW.y);
+            if (lightUpW > 0.0) {
+                float shadowW = calcDirectionalShadow(worldPosW, normalW, lightW, 1.0);
+                float nDotVW = max(dot(normalW, -dirW), 1e-3);
+                float lowSunW = pow(1.0 - clamp01(lightW.y / WATER_GLINT_STRETCH_ELEV), 1.5);
+                float grazeW = 1.0 - smoothstep(0.2, 0.7, nDotVW);
+                float stretchW = 1.0 + (WATER_GLINT_STRETCH - 1.0) * lowSunW * grazeW;
+                outW = v_absorbColor * shadowW * lightUpW * WATER_SPEC_INTENSITY
+                    * specularGGXStretched(normalW, -dirW, lightW, WATER_ROUGHNESS, WATER_MIRAI_F0,
+                        stretchW, WATER_SUN_RADIUS, WATER_GLINT_KEEP, WATER_SPEC_MAX);
+                outW = clamp(san(outW), vec3(0.0), vec3(WATER_SPEC_MAX));
+            }
+        }
+
+        float alphaW = 0.5;
+        if (CameraIsUnderwater.r > 0.0) {
+            alphaW = smoothstep(1.0, 0.0, dot(normalW, refract(dirW, -normalW, 1.333)) * exp(-distW * 0.15));
+        } else {
+            g_airOnly = true;
+            outW = applyAerial(outW, dirW, distW);
+            g_airOnly = false;
+        }
+
+#if CLOUD_ENABLED
+        outW = applyClouds(outW, vec3(0.0), dirW, distW, gl_FragCoord.xy, vec2(0.0), CLOUD_STEPS, CLOUD_LSTEPS);
+#endif
+#if VOL_ENABLED
+        if (CameraIsUnderwater.r <= 0.0)
+            outW += volSceneRays(dirW, distW, distW, v_absorbColor, 1.0, gl_FragCoord.xy, vec4(0.0));
+#endif
+        outW = preExposeLighting(outW, texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
+        fragColor = vec4(san(outW), clamp01(san(alphaW)));   // not premultiplied: as Mirai
+        return;
+    }
+#endif
     float exposure = texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r;
 
     // SceneDepth is the bed under the water. The surface has its own depth in WaterDepth: the position of this pixel is

@@ -662,7 +662,7 @@ void main() {
         surfDistOut = length(S);
         float straightPath = max(bedDist - surfDistOut, 0.0);
         waterPath = straightPath;
-        if (pixelRay.y < -0.01) {
+        {   // no ray.y gate: refraction on / off at the eye line was another border that followed the player
             // Single sample refraction (the IterationT way, no ray march): the picture under the surface slides by the tilt of the wave
             // against a flat surface (view space xy), scaled by how deep the water is (up to 1 block) and divided by the distance to
             // the surface (far water bends less). One depth fetch decides how much of that slide is allowed; the colour is read once
@@ -707,13 +707,17 @@ void main() {
 
     // depth of this pixel below the water level (used for the light that reaches it)
     // depth of what is seen below the water level: from the real surface when the camera is outside (geometry, no sky light)
-    float uwD = seeThrough ? max(surfYAbs - (worldPos.y + WAVE_WORLD_SIGN * WorldOrigin.y), 0.0) : bedDepth;
+    // Water depth of what is seen: the sky light of that pixel (the water above it takes it away), at least WATER_MIN_DEPTH. It used to be the HEIGHT
+    // between the surface hit and the pixel; for the side of a pool / a column / a waterfall that is a difference of y along the view, so the fog
+    // was zero above the player's eye line and full below it: a border that followed the player.
+    float uwD = seeThrough ? max(waterDepthAt(uv), WATER_MIN_DEPTH) : bedDepth;
 #if WATER_FULL_ALPHA
     float waterOpaque = 0.0;      // 0 = the bed shows through (extinction), 1 = open water colour only
     if (seeThrough) {
-        float pathV = min(uwD / max(-pixelRay.y, WATER_PATH_MIN_SIN), WATER_PATH_MAX);
+        // Mirai: the water on the ray is the distance between the surface (WaterDepth) and what is behind it (SceneDepth): waterPath above.
+        // The vertical term (depth / -ray.y) is gone: it was zero for every ray above the eye line.
         float pathFar = WATER_FAR_RATE * max(surfDistOut - WATER_FAR_START, 0.0);
-        waterPath = max(waterPath, max(pathV, pathFar));
+        waterPath = max(waterPath, pathFar);
         float rdist = FogAndDistanceControl.z > 8.0 ? FogAndDistanceControl.z : max(FogAndDistanceControl.y, 96.0);
         float hideA = min(WATER_HIDE_START, WATER_HIDE_START_FRAC * rdist);
         float hideB = max(min(WATER_HIDE_END, WATER_HIDE_END_FRAC * rdist), hideA + 1.0);
@@ -722,7 +726,7 @@ void main() {
     }
 #endif
     // caustic coordinates only: projected to the water level (just shifts the pattern)
-    float cauPlane = uwCam ? 0.0 : surfYAbs - (worldPos.y + WAVE_WORLD_SIGN * WorldOrigin.y);   // caustic pattern projected to the water level only from outside
+    float cauPlane = 0.0;   // caustic pattern at the pixel itself (no height is projected to)
 
 #if UW_CAUSTICS
     // caustic coordinates + pixel footprint, in uniform control flow (derivatives)
@@ -873,7 +877,6 @@ void main() {
             }
 #endif
             outColor = applyWaterFog(bedColor, waterPath * WATER_FOG_DENSITY, waterDir);
-            outColor *= mix(WATER_CENTER_TINT, vec3(1.0), pow(1.0 - clamp01(-pixelRay.y), WATER_CENTER_POWER));
 #if WATER_FULL_ALPHA
             // the same colour as water with nothing behind it (the sky branch below), so the bed and the open sea join without an edge
             outColor = mix(outColor, waterFogColor(refract(pixelRay, vec3(0.0, 1.0, 0.0), 1.0 / WATER_IOR)), waterOpaque);

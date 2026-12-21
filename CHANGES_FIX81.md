@@ -13,3 +13,11 @@ Belum dikompilasi.
 - Pass air dari bawah: permukaan SOLID (alpha 1, warna = medium / cermin), Snell window = LUBANG di lembaran itu pada piksel permukaan yang sama: `sin2t = IOR^2 (1 - nDotV^2)`, `hole = 1 - smoothstep(0.78, 1, sin2t)`,
   `alpha = mix(1, fresnel, hole)`. Dari normal gelombang piksel itu sendiri, jadi menempel ke permukaan dan ikut gelombang; tanpa tinggi, jarak, atau refraksi.
 - Cahaya mata dari `CameraLightIntensity.y` (engine). Shafts: hanya piksel air (Mirai). Kaustik tanpa bidang air saat kamera di bawah air.
+
+## Fog air dari atas: pembatas yang mengikuti player (fix 82)
+Sisi kolom air / kolam / air terjun: bagian di atas garis mata bersih, bagian di bawahnya penuh fog. Sebab: jalur fog + opasitas air memakai SELISIH TINGGI (`surfYAbs - y piksel`, dibagi `-ray.y`) dan
+tint pusat `WATER_CENTER_TINT` memakai `ray.y`; semuanya nol untuk sinar ke atas dan besar untuk sinar ke bawah, jadi garisnya jatuh di garis mata.
+- Jalur air = jarak antara permukaan (WaterDepth) dan yang ada di belakangnya (SceneDepth), seperti `WaterExtinction` Mirai; suku vertikal `pathV` dibuang (suku jarak jauh `pathFar` tetap).
+- Kedalaman untuk cahaya / kaustik / opasitas = sky light piksel itu (`waterDepthAt`, minimal `WATER_MIN_DEPTH`), bukan selisih y.
+- Bidang kaustik = 0 (pola di piksel itu sendiri); tint pusat berbasis `ray.y` dihapus.
+- Refraksi: syarat `pixelRay.y < -0.01` dibuang (refraksi hidup / mati di garis mata = pembatas yang sama).

@@ -102,10 +102,15 @@ vec4 getReflectedColor(vec4 hit) {
 // Quality floors: the engine values (SSRRayMarchingParams) are tuned for a cheap vanilla pass; below these the picture gets noisy / full of holes.
 #define SSR_TEMPORAL_NEW 0.75   // minimum weight of the current frame in the resolve (0.1 = engine like, 1 = no temporal)
 #define SSR_TEMPORAL_SIGMA 1.0  // the history is clamped to mean +- this many sigma (smaller = less ghosting)
-#define SSR_STEPS_MIN 96         // coarse steps; spread so that the ray always reaches its end (no cut-off bands)
+#define SSR_STEPS_MIN 192        // most coarse steps (the loop stops at the hit or at the screen edge)
 #define SSR_REFINE_MIN 6         // binary search steps
-#define SSR_STRIDE_MAX_PX 2.0    // stride near the surface, in pixels
-#define SSR_THICKNESS_MIN 0.03   // floor of the thickness (share of the depth)
+#define SSR_STRIDE_MAX_PX 1.5    // first stride, in pixels
+#define SSR_STRIDE_GROWTH 0.05   // every stride is this much (of the first) longer than the one before
+#define SSR_STRIDE_CAP 5.0       // longest stride, in first strides (bounded = far objects are not skipped in bands)
+#define SSR_JITTER 1             // fixed per pixel offset of the steps: what is left of the bands becomes fine grain (no flicker)
+#define SSR_THICKNESS_MIN 0.08   // floor of the thickness (share of the depth)
+#define SSR_WATER_WAVE 1.0       // share of the wave slope the SSR ray sees (< 1 = calmer reflection)
+#define SSR_FILL_RADIUS 4        // largest hole (pixels, each side) that is filled
 
 #if !SSR_RAY_MARCH_HZB_PASS
 layout(location = 0) in vec2 v_texcoord0;
@@ -132,7 +137,11 @@ void main() {
     float depth = sampleDepth(s_GbufferDepth, uv);
     vec3 viewPos = projToView(vec3(v_projPos, depth), u_invProj);
     vec3 normal = octToNdirSnorm(texture(s_GbufferNormal, uv).rg);
+    // water (roughness 0, roughly horizontal): calm the waves for the ray
+    if ((data16.r >> 8) == 0u && abs(normal.y) > 0.8)
+        normal = normalize(vec3(normal.x * SSR_WATER_WAVE, normal.y, normal.z * SSR_WATER_WAVE));
     vec3 viewNormal = normalize((u_view * vec4(normal, 0.0)).xyz);
+    if (dot(viewNormal, viewPos) > 0.0) viewNormal = -viewNormal;    // under water: start the ray on the camera side
 
     vec3 reflectedView = normalize(reflect(normalize(viewPos), viewNormal));
     vec3 rayStartView = viewPos + viewNormal * SSRRayMarchingParams.z;
@@ -158,27 +167,33 @@ void main() {
     float tz = rayStepSS.z < 0.0 ? abs(tNeg.z) : tPos.z;
     float tExit = clamp(min(min(tx, ty), tz), 0.0, 4096.0);
     int stepsCount = max(int(SSRRayMarchingParams.x), SSR_STEPS_MIN);
-    float tEnd = max(tExit, 1.0);
-    // step i ends at i + growth * i * i; the last step lands exactly on the end of the ray
-    float n = float(stepsCount);
-    float growth = max(tEnd - n, 0.0) / (n * n);
-
+    float tEnd = max(min(tExit, 800.0), 1.0);   // 192 strides reach about 800 (end fade stays inside the march)
     // linear search; a crossing is refined at once and REJECTED if the ray only passed behind an object, then the march goes on
     float thickness = max(SSRFadingParamsAndThickness.w, SSR_THICKNESS_MIN);
     bool found = false;
     float hitT = 0.0;
     float beforeT = 0.0;
     vec3 foundCoord = vec3(0.0);
-    float prevRayDepth = projToLinearDepth(rayStartSS.z);
+    bool wasBehind = false;
+    float t = 0.0;
+#if SSR_JITTER
+    float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+#else
+    float jitter = 1.0;
+#endif
     for (int i = 1; i <= stepsCount; i++) {
-        float t = min(float(i) * (1.0 + growth * float(i)), tEnd);
-        vec3 posSS = rayStartSS + rayStepSS * t;
+        float stride = min(1.0 + SSR_STRIDE_GROWTH * float(i), SSR_STRIDE_CAP);
+        t += stride;
+        float ts = min(t + (jitter - 1.0) * stride, tEnd);    // jitter as wide as the stride, near and far
+        vec3 posSS = rayStartSS + rayStepSS * ts;
         float rayLinearDepth = projToLinearDepth(posSS.z);
         float sceneLinearDepth = projToLinearDepth(sampleDepth(s_GbufferDepth, posSS.xy));
-        if (sceneLinearDepth <= rayLinearDepth
-            && prevRayDepth <= sceneLinearDepth * (1.0 + thickness)) {
+        // the ray went from in front of the scene to behind it. The old test compared the previous ray depth with the scene depth of the
+        // CURRENT pixel: on surfaces seen at a slant it failed for whole runs of pixels (stripes). The thickness is tested after refining.
+        bool isBehind = sceneLinearDepth <= rayLinearDepth;
+        if (isBehind && !wasBehind) {
             float lo = beforeT;
-            float hi = t;
+            float hi = ts;
             for (int k = 0; k < binarySteps; k++) {
                 float mid = (lo + hi) * 0.5;
                 vec3 p = rayStartSS + rayStepSS * mid;
@@ -194,9 +209,9 @@ void main() {
                 break;
             }
         }
-        if (t >= tEnd) break;
-        beforeT = t;
-        prevRayDepth = rayLinearDepth;
+        if (ts >= tEnd) break;
+        beforeT = ts;
+        wasBehind = isBehind;
     }
     if (!found) return;
 
@@ -222,18 +237,30 @@ void main() {
     fragData0 = vec4(0.0);
 #endif
 
-// fill a pixel without hit from the hits above and below it
+// fill a pixel without hit: nearest hit on both sides, vertically and horizontally
 #if SSR_FILL_GAPS_PASS
-    vec2 px = ScreenSize.zw;
     vec4 center = texture(s_InputTexture, v_texcoord0);
     if (!(center.w >= 0.0)) {
-        vec4 up = texture(s_InputTexture, v_texcoord0 + vec2(0.0, px.y));
-        vec4 down = texture(s_InputTexture, v_texcoord0 + vec2(0.0, -px.y));
-#if EXTENDED_GAP_FILL__ON
-        if (!(up.w >= 0.0)) up = texture(s_InputTexture, v_texcoord0 + vec2(0.0, px.y * 2.0));
-        if (!(down.w >= 0.0)) down = texture(s_InputTexture, v_texcoord0 + vec2(0.0, -px.y * 2.0));
-#endif
-        if (up.w >= 0.0 && down.w >= 0.0) center = (up + down) * 0.5;
+        vec4 acc = vec4(0.0);
+        float wSum = 0.0;
+        for (int axis = 0; axis < 2; axis++) {
+            vec2 dir = (axis == 0 ? vec2(0.0, 1.0) : vec2(1.0, 0.0)) * ScreenSize.zw;
+            vec4 a = vec4(-1.0);
+            vec4 b = vec4(-1.0);
+            float da = 0.0;
+            float db = 0.0;
+            for (int i = 1; i <= SSR_FILL_RADIUS; i++) {
+                if (!(a.w >= 0.0)) { a = texture(s_InputTexture, v_texcoord0 + dir * float(i)); da = float(i); }
+                if (!(b.w >= 0.0)) { b = texture(s_InputTexture, v_texcoord0 - dir * float(i)); db = float(i); }
+            }
+            // only holes (hits on BOTH sides) are filled, edges of a reflection do not grow
+            if (a.w >= 0.0 && b.w >= 0.0) {
+                float w = 1.0 / (da + db);
+                acc += mix(a, b, da / (da + db)) * w;
+                wSum += w;
+            }
+        }
+        if (wSum > 0.0) center = acc / wSum;
     }
     fragData0 = center;
 #endif

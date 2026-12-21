@@ -49,6 +49,7 @@ SAMPLER2D(s_SceneDepth);
 SAMPLER2D(s_WaterDepth);
 SAMPLER2D(s_PreviousFrameAverageLuminance);
 SAMPLER2D(s_Normal);
+SAMPLER2D(s_ColorMetalnessSubsurface);
 USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 
 #include "lib/common.glsl"
@@ -90,6 +91,13 @@ void main() {
         vec3 n = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
         alpha = clamp01(waterSurfaceAlpha(n, dir, dist));
         color *= alpha;
+#if UW_MIRROR_IN_SPECULAR
+        // water surface pixel (same test as DeferredIndirectSpecular): only dim what is behind it, the colour is already in the frame
+        if (all(lessThan(texture(s_ColorMetalnessSubsurface, v_texcoord0), vec4(EPS_4)))) {
+            alpha = min(alpha, UW_ALPHA_CAP);
+            color = vec3(0.0);
+        }
+#endif
     } else {
         alpha = WATER_SURFACE_ALPHA;
         rayLen = 4.0;

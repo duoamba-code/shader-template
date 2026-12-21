@@ -1,0 +1,6 @@
+{
+    "name": "CameraLightIntensity",
+    "type": "vec4",
+    "count": 1,
+    "default": []
+}

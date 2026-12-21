@@ -61,6 +61,10 @@ uniform vec4 SSRParameters;
 uniform vec4 ViewportScale;
 uniform vec4 FogSkyBlend;
 
+uniform vec4 SunDir;
+uniform vec4 SunColor;
+#define WATER_EYE_UNIFORM 1
+
 SAMPLER2D(s_ColorMetalnessSubsurface);
 SAMPLER2D(s_Normal);
 SAMPLER2D(s_PreviousFrameAverageLuminance);
@@ -71,6 +75,7 @@ USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 #include "lib/materials.glsl"
 #include "lib/ibl.glsl"
 #include "lib/space_transf.glsl"
+#include "lib/water.glsl"
 
 layout(location = 0) in vec2 v_texcoord0;
 layout(location = 1) in vec2 v_projPos;
@@ -154,11 +159,22 @@ void main() {
         if (FogAndDistanceControl.r < INDIRECT_UW_START_MAX) {
             // Mirai, under water: only the water surface seen from below reflects (total internal reflection), SSR only, strongest beyond the
             // critical angle and close to the camera. (Mirai adds a tiny scatter colour here; the water pass already draws the medium colour.)
+#if UW_MIRROR_IN_SPECULAR
+            if (isWaterSurface) {
+                setupAtmosphere(SunDir.xyz, 1.0 - clamp(SunColor.r, 0.0, 1.0), 0.0);
+                float a = min(clamp(waterSurfaceAlpha(normal, worldDir, length(worldPos)), 0.0, 1.0), UW_ALPHA_CAP);
+                // a hit REPLACES the fog colour (no adding, no fog on top); a miss is exactly the fog colour
+                vec3 mirror = mix(waterFogColor(worldDir), ssr.rgb, smoothstep(0.0, 0.6, ssr.a));
+                // the water pass multiplies this by (1 - a)
+                outColor = mirror * (a / (1.0 - a));
+            }
+#else
             if (isWaterSurface) {
                 outColor = ssr.rgb * (ssr.a
                     * smoothstep(0.8, 0.0, dot(normal, refract(worldDir, -normal, 1.333)))
                     * exp(-length(worldPos) * 0.15));
             }
+#endif
         } else {
             // Mirai, above water: EVERY surface, the water surface included (its G-buffer data: albedo 0, roughness 0, the wave normal):
             // sky probe + SSR, weighted by the BRDF LUT Fresnel inside indirectSpecular(). The waves of water_prepass.glsl show up here.

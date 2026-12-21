@@ -14,11 +14,11 @@
 #define WATER_SCATTER vec3(0.000203, 0.060810, 0.135335)    // Mirai
 #define WATER_FOG_BRIGHT 0.30
 #define WATER_IOR 1.333
-#define WATER_WINDOW_FADE 0.15    // Mirai: jendela Snell memudar dengan jarak ke permukaan
+#define WATER_WINDOW_EDGE 0.20    // fix 100: width of the soft rim of the Snell window (cos of the refracted angle); smaller = sharper
 // Fix 97: under water the surface colour (water fog where SSR misses, SSR where it hits) is composed in ONE place, DeferredIndirectSpecular,
 // so the water pass can no longer cover the reflection with fog. 0 = fix 93 behaviour (both passes).
 #define UW_MIRROR_IN_SPECULAR 1
-#define UW_ALPHA_CAP 0.75         // fix 99: was 0.96 (the specular pass multiplied the mirror by a/(1-a), up to x24). Now at most x3
+#define UW_ALPHA_CAP 0.98         // fix 100: opacity outside the window (< 1: the specular pass divides by 1 - alpha; hit is limited by UW_SSR_MAX)
 #define UW_SSR_MAX 1.2            // fix 99: a reflection hit is at most this x the luminance of the water fog (stops the SSR feedback to white)
 #define WATER_SNELL_TOP_ONLY 0    // 0 = Mirai (semua sisi air), 1 = hanya permukaan datar
 
@@ -78,11 +78,11 @@ vec3 waterFog(vec3 color, float d) { return waterFog(color, d, vec3(0.0, 0.0, 1.
 // Snell (rumus Mirai): opacity permukaan dilihat dari bawah. 0 = jendela, 1 = warna fog.
 float waterSurfaceAlpha(vec3 n, vec3 dir, float dist) {
     if (dot(n, dir) > 0.0) n = -n;    // hadap kamera
-    float x = dot(-n, refract(dir, n, WATER_IOR)) * exp(-dist * WATER_WINDOW_FADE);
+    float x = dot(-n, refract(dir, n, WATER_IOR));   // 0 = total internal reflection; no fade with distance
 #if WATER_SNELL_TOP_ONLY
     x *= smoothstep(0.5, 0.8, abs(n.y));
 #endif
-    return 1.0 - smoothstep(0.0, 1.0, x);
+    return 1.0 - smoothstep(0.0, WATER_WINDOW_EDGE, x);
 }
 
 // WaterDepth = depth permukaan air; valid kalau ada di depan geometri di belakangnya.

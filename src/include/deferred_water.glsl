@@ -64,8 +64,8 @@ SAMPLER2D(s_Normal);
 
 #include "lib/common.glsl"
 #include "lib/space_transf.glsl"
-#include "lib/gbuffer_utils.glsl"
 #include "lib/fog.glsl"
+#include "lib/materials.glsl"
 #include "lib/clouds.glsl"
 #include "lib/volumetric_rays.glsl"
 #include "lib/water_light.glsl"

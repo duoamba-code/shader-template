@@ -277,6 +277,11 @@ uniform vec4 FogSkyBlend;
 #include "lib/clouds.glsl"
 #include "lib/water_light.glsl"
 
+layout(location = 2) flat in vec3 v_absorbColor;   // colour of the light, computed once per vertex
+layout(location = 3) in vec2 v_projPos;
+layout(location = 0) in vec2 v_texcoord0;
+out vec4 fragData0;
+
 bool waterBodyAt(vec2 uv) {
     return texture(s_SpecularLighting, uv).r < 1.0;
 }

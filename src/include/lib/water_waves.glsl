@@ -8,13 +8,24 @@
 #define WATER_WAVES_INCLUDED
 // include setelah water_common.glsl
 // ---- Water waves: normal map atlas ---------------------------------------------------------
-// Layer 0 of the caustics texture (textures/rand.png, 8 layers of 512 px) holds 4 tileable normal
-// maps in a 2x2 grid of 256 px (R/G = slope x/z). Four copies with different scale, rotation and
-// speed are summed (same as the Normalmap_Water_Photon_Caustics preview).
+// (fix 88: the four normal maps of layer 0 are gone, see below)
 #define WAVE_ENABLED 1
-#define WAVE_LAYER 0              // layer of the caustics texture that holds the normal tiles
-#define WAVE_HEIGHT 0.7           // wave height (preview slider "Tinggi gelombang", 0.2 .. 1.5)
-#define WAVE_SLOPE 0.32           // slope scale (preview: g *= h * 0.32)
+// Fix 88: waves = "Caustic Photon - Gerstner-Voronoise" (tools/bake_water.py). Layer 0 (sampler 1) is the baked Gerstner field (R,G = slope, +-1), layer 3 holds the
+// gradient of the baked Voronoise (R,G, +-WAVE_VN_GRAD_MAX uv units). Two Gerstner taps + two Voronoise gradient taps, no per pixel wave sum.
+#define WAVE_GERSTNER_LAYER 0
+#define WAVE_VORONOISE_LAYER 3
+#define WAVE_VN_GRAD_MAX 6.0       // same as VN_GRAD_MAX in tools/bake_water.py
+#define WAVE_GAIN_G 0.8            // HTML "Gelombang: Gerstner"
+#define WAVE_GAIN_V 0.8            // HTML "Gelombang: Voronoise"
+#define WAVE_VN_SLOPE 0.06         // HTML: gradient of the Voronoise x 0.06
+#define WAVE_SCALE_A 0.055         // tile repeats every 1 / this blocks (18 blocks)
+#define WAVE_SCALE_B 0.040
+#define WAVE_SCALE_VA 0.040
+#define WAVE_SCALE_VB 0.092
+#define WAVE_VEL_A vec2(0.78, 0.45)    // drift in blocks / s (times WAVE_SPEED)
+#define WAVE_VEL_B vec2(-0.30, 0.55)
+#define WAVE_VEL_VA vec2(0.50, 0.30)
+#define WAVE_VEL_VB vec2(-0.40, 0.28)
 // Fix 84: the waves of the Snell window / the mirror seen from under water are looked up at a FIXED depth below the camera's ray, not where the ray
 // crosses the real (or nominal) surface. That crossing point moves with the player's height (dist = (surface - camY) / ray.y), so the pattern slid
 // when the player went up or down. Now the lookup is xz = ray.xz * (UW_SNELL_FIXED_DEPTH / ray.y) + world xz: it only depends on the view direction
@@ -35,40 +46,34 @@
 #define WAVE_FADE_END 220.0       // blocks: flat water (no mip maps in the atlas, so far waves would sparkle)
 
 
-// one 256 px normal tile of the atlas (wrapped inside its own tile)
-vec2 waveTile(vec2 uv, int sub) {
-    int tile = textureSize(s_CausticsTexture, 0).x / 2;
-    return atlasBilinear(uv, WAVE_LAYER, ivec2(sub & 1, sub >> 1) * tile, tile).rg * 2.0 - 1.0;
+vec2 waveGerstner(vec2 uv) {
+    int tile = textureSize(s_CausticsTexture, 0).x;
+    return atlasBilinear(uv, WAVE_GERSTNER_LAYER, ivec2(0), tile).rg * 2.0 - 1.0;
 }
 
-vec2 waveLayer(vec2 p, int sub, float size, float ang, float spd, float t) {
-    float a = WAVE_WIND + ang;
-    float c = cos(a);
-    float sn = sin(a);
-    mat2 M = mat2(c, -sn, sn, c);
-    vec2 q = M * p / size - vec2(spd * WAVE_SPEED * t / size, 0.0);
-    return waveTile(q, sub) * M;
+vec2 waveVoronoiseGrad(vec2 uv) {
+    int tile = textureSize(s_CausticsTexture, 0).x;
+    return (atlasBilinear(uv, WAVE_VORONOISE_LAYER, ivec2(0), tile).rg * 2.0 - 1.0) * WAVE_VN_GRAD_MAX;
 }
 
-// p = absolute world xz in blocks. Returns the perturbed normal of an upward facing surface.
-vec3 waveNormal(vec2 p, float t) {
-    vec2 g = waveLayer(p, 0, 17.0, 0.0, 1.5, t) * 0.9
-           + waveLayer(p, 1, 11.0, 0.45, 1.1, t) * 0.7
-           + waveLayer(p, 2, 6.5, -0.6, 0.85, t) * 0.5
-           + waveLayer(p, 3, 3.7, 1.1, 0.6, t) * 0.35;
-    g *= WAVE_HEIGHT * WAVE_SLOPE;
-    return normalize(vec3(-g.x, 1.0, -g.y));
-}
-
-// Smooth version for refraction: the two big wave layers always, the two small fast ones scaled by (1 - soft).
-// Small, fast ripples make the bent bed jitter; big slow ones make it sway.
+// p = absolute world xz in blocks. soft 0 = both Gerstner taps + both Voronoise gradients (the surface), soft 1 = only the big tap (refraction / mirror).
+// Returns the perturbed normal of an upward facing surface.
 vec3 waveNormalSoft(vec2 p, float t, float soft) {
-    vec2 g = waveLayer(p, 0, 17.0, 0.0, 1.5, t) * 0.9
-           + waveLayer(p, 1, 11.0, 0.45, 1.1, t) * 0.7
-           + (waveLayer(p, 2, 6.5, -0.6, 0.85, t) * 0.5
-           +  waveLayer(p, 3, 3.7, 1.1, 0.6, t) * 0.35) * (1.0 - soft);
-    g *= WAVE_HEIGHT * WAVE_SLOPE;
+    float ts = t * WAVE_SPEED;
+    float k = 1.0 - soft;
+    vec2 gA = waveGerstner((p - WAVE_VEL_A * ts) * WAVE_SCALE_A);
+    vec2 gB = waveGerstner((p - WAVE_VEL_B * ts) * WAVE_SCALE_B + vec2(0.3, 0.7));
+    vec2 g = (gA + k * gB) / (1.0 + k) * WAVE_GAIN_G;
+    if (k > 0.001) {
+        vec2 vA = waveVoronoiseGrad((p - WAVE_VEL_VA * ts) * WAVE_SCALE_VA);
+        vec2 vB = waveVoronoiseGrad((p - WAVE_VEL_VB * ts) * WAVE_SCALE_VB + 0.4);
+        g += (vA + 0.6 * vB) * (WAVE_VN_SLOPE * WAVE_GAIN_V * k);
+    }
     return normalize(vec3(-g.x, 1.0, -g.y));
+}
+
+vec3 waveNormal(vec2 p, float t) {
+    return waveNormalSoft(p, t, 0.0);
 }
 
 #endif

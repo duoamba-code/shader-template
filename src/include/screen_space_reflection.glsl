@@ -99,12 +99,14 @@ vec4 getReflectedColor(vec4 hit) {
     return vec4(texture(s_RasterColor, prevUV).rgb, hit.w);
 }
 
-// Quality floors: the engine values (SSRRayMarchingParams) are tuned for a cheap vanilla pass; below these the picture gets noisy / full of holes.
-#define SSR_TEMPORAL_NEW 0.75   // minimum weight of the current frame in the resolve (0.1 = engine like, 1 = no temporal)
-#define SSR_TEMPORAL_SIGMA 1.0  // the history is clamped to mean +- this many sigma (smaller = less ghosting)
-#define SSR_STEPS_MIN 40         // at least this many coarse steps
-#define SSR_REFINE_MIN 5         // at least this many binary search steps (the hit is exact to a fraction of a stride: no staircase noise)
-#define SSR_STEP_GROWTH 0.025    // step i is (1 + growth * i) strides long: fine near the surface (contact, thin objects), coarse far away
+// Fix 88: NO noise in this pass. No temporal accumulation (no history, no neighbourhood statistics, no clamp: that was the grain and the shimmer), no jitter,
+// no random offset. The result of a pixel is a pure function of this frame's depth / normal: the same picture every frame = stable.
+// Anti banding: the linear search is fine and dense (small stride, many steps), then the hit is refined with a long binary search, so the hit position
+// is exact to a small fraction of a pixel instead of snapping to the stride (that snapping was the bands / stair steps in the reflection).
+#define SSR_STEPS_MIN 64         // at least this many coarse steps
+#define SSR_STRIDE_MAX 1.5       // pixels per step, at most (the engine value is larger)
+#define SSR_REFINE_MIN 10        // binary search steps
+#define SSR_STEP_GROWTH 0.02     // step i is (1 + growth * i) strides long: fine near the surface (contact, thin objects), coarse far away
 
 float ssrT(float i) {
     return i * (1.0 + SSR_STEP_GROWTH * i);   // distance (in strides) of step i
@@ -151,7 +153,7 @@ void main() {
     if (majorPx < EPS_4) return;
 
     // one step = SSRRayMarchingParams.y pixels along the major axis
-    vec3 rayStepSS = raySpanSS / majorPx * SSRRayMarchingParams.y;
+    vec3 rayStepSS = raySpanSS / majorPx * min(SSRRayMarchingParams.y, SSR_STRIDE_MAX);
 
     // steps until the ray leaves the screen (x, y, z), at most SSRRayMarchingParams.x
     vec3 tNeg = rayStartSS / rayStepSS;
@@ -247,7 +249,6 @@ void main() {
 #if SSR_GET_REFLECTED_COLOR_PASS
     vec4 hitData = texture(s_InputTexture, v_texcoord0);
     vec4 reflColor = getReflectedColor(hitData);
-    vec4 history = reflColor;
 
     // a pixel without a hit has no reflection: nothing to resolve (the old resolve blended it with its neighbours, ghosts and speckles)
     if (hitData.w < 0.0) {
@@ -255,34 +256,8 @@ void main() {
         return;
     }
 
-    if (SSRTemporalAccumulationParams.x > 0.0) {
-        // statistics of the reflected colour around this pixel (Welford). ONLY neighbours that have a hit count: the old version counted
-        // the others as black, which made sigma huge at every edge of a reflection and the clamp of the history useless (= noise).
-        int radius = int(SSRTemporalAccumulationParams.z);
-        vec4 mean = vec4(0.0);
-        vec4 m2 = vec4(0.0);
-        float count = 0.0;
-        for (int x = -radius; x <= radius; ++x) {
-            for (int y = -radius; y <= radius; ++y) {
-                vec4 nHit = texture(s_InputTexture, v_texcoord0 + vec2(float(x), float(y)) * ScreenSize.zw);
-                if (nHit.w < 0.0) continue;
-                vec4 nColor = getReflectedColor(nHit);
-                count += 1.0;
-                vec4 delta = nColor - mean;
-                mean += delta / count;
-                m2 += delta * (nColor - mean);
-            }
-        }
-        vec4 sigma = sqrt(max(vec4(0.0), m2 / vec4(max(count - 1.0, 1.0))));
-
-        vec2 prevUV = getPreviousUV(vec3(v_texcoord0 * 2.0 - 1.0, hitData.z * 2.0 - 1.0));
-        vec4 prev = texture(s_PreviousReflectionBuffer, prevUV * ViewportScale.zw);
-        // too few neighbours to know the spread: no clamp, only the new frame (no ghost)
-        history = count >= 3.0 ? clamp(prev, mean - sigma * min(SSRTemporalAccumulationParams.y, SSR_TEMPORAL_SIGMA),
-            mean + sigma * min(SSRTemporalAccumulationParams.y, SSR_TEMPORAL_SIGMA)) : reflColor;
-    }
-    // SSR_TEMPORAL_NEW: share of the NEW frame is never below this (the engine value is small = a lot of history = soft, smeared, ghosting reflections)
-    fragData0 = mix(history, reflColor, max(SSRTemporalAccumulationParams.w, SSR_TEMPORAL_NEW));
+    // current frame only (fix 88): the colour of the previous frame at the reprojected hit, nothing blended with older reflection frames
+    fragData0 = reflColor;
 #endif
 }
 #endif

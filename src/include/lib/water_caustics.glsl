@@ -2,29 +2,26 @@
 #define WATER_CAUSTICS_INCLUDED
 
 #include "water_common.glsl"
+#include "water_waves.glsl"   // waveGerstner() (layer 0 of the atlas)
 
-// Caustics from the atlas: two caustic layers at different scale / rotation / drift are combined with
-// min() (lines only where both have light), squared for contrast, with a small per channel offset
-// for colour dispersion. Normalised to a mean of 1, so it only redistributes the light.
+// Fix 88: caustics = "Caustic Photon - Gerstner-Voronoise (baked)", NO parallax (the pattern is a function of the absolute world xz only: not of the depth
+// below the surface, not of the sun direction, not of the camera). The three baked caustic tiles (samplers 3, 6, 8 = layers 2, 5, 7 of rand.png, see
+// tools/bake_water.py) are read with the caus() of the HTML: tile a at uv, b at uv * .62 + .31, c at uv * 1.7 - .17,
+//     val = a * b * 1.8 + (a + b + c) * .2,  caustic = val ^ 1.5,
+// three times with a small offset per colour channel (dispersion). The tiles drift (HTML scroll) and are warped by the Gerstner slope (layer 0).
 #define CAUSTIC_STRENGTH 1.0       // 0 = off
 #define CAUSTIC_DIRECT_SHARE 0.75  // share of the pixel light that comes from the sun (only that part is modulated)
-#define CAUSTIC_LAYER_A 2
-#define CAUSTIC_LAYER_B 5
-#define CAUSTIC_SCALE_A 8.0        // blocks per tile of layer A
-#define CAUSTIC_SCALE_B 6.0
-// drift in blocks/s, the same as the two largest wave layers in water_waves.glsl (times WAVE_SPEED)
-#define CAUSTIC_SPEED_A 1.5
-#define CAUSTIC_SPEED_B 1.1
+#define CAUSTIC_LAYER_A 2          // sampler 3
+#define CAUSTIC_LAYER_B 5          // sampler 6
+#define CAUSTIC_LAYER_C 7          // sampler 8
+#define CAUSTIC_TILE_SCALE 0.16    // HTML "Skala caustic": tile uv per block (the first tile repeats every 6.25 blocks)
+#define CAUSTIC_TILE_MEAN 0.9343   // mean of val^1.5 over the pattern (printed by tools/bake_water.py): it only redistributes the light
+#define CAUSTIC_DISP 0.005         // HTML "Dispersi warna" (uv)
+#define CAUSTIC_DRIFT 0.05         // HTML tile scroll, uv / s (times WAVE_SPEED)
+#define CAUSTIC_WARP 0.02          // uv shift of the tiles by the Gerstner slope (the pattern breathes); 0 = pure scroll
+#define CAUSTIC_SLOPE_BLOCKS 1.5   // bed displacement (blocks) of a full Gerstner slope, returned as `slope`
 #define CAUSTIC_MAX 6.0
-#define CAUSTIC_CONTRAST 1.8       // 1 = as the atlas, higher = brighter lines on darker gaps
-#define CAUSTIC_MEAN 0.10          // mean of min(a,b)^2 for layers 2 + 5 (measured on the atlas)
-
-// layer B moves like wave layer 1 (direction WAVE_WIND + 0.45), expressed in its own rotated uv space
-vec2 causticDriftB(float t) {
-    vec2 dir = vec2(cos(WAVE_WIND + 0.45), sin(WAVE_WIND + 0.45));
-    return mat2(0.8, 0.6, -0.6, 0.8) * dir * (CAUSTIC_SPEED_B * WAVE_SPEED * t / CAUSTIC_SCALE_B);
-}
-
+#define CAUSTIC_CONTRAST 1.8       // 1 = as the tiles, higher = brighter lines on darker gaps
 #define CAUSTIC_INTENSITY 0.6      // overall caustic strength: surfaces, bed and underwater rays
 
 // Direction the sun travels inside the water (lightDir points TOWARDS the light), kept away from horizontal.
@@ -34,52 +31,40 @@ vec3 sunRayInWater(vec3 lightDir) {
     return rs;
 }
 
-// ---- The ONE caustic function (surfaces, bed and the underwater shafts): GERSTNER caustics --------------------------------
-// No texture. The surface is a sum of travelling waves eta = sum a_i cos(k_i . x - w_i t + p_i) (deep water dispersion
-// w = sqrt(g k)). A sun ray that goes through the surface at x leaves it bent by the slope and lands at x + F grad(eta), so the
-// light that falls on the bed is focused / spread by the Jacobian of that map: intensity = 1 / |det(I + F H)|, H = Hessian of
-// eta. It is exact for the sum of waves (analytic derivatives, 5 sin / cos pairs) and becomes bright lines (det -> 0) where the
-// waves fold the light together. Every wave is described by q = F a k^2 (how strongly it focuses, dimensionless), so the pattern
-// does not depend on the water depth. The displacement F grad(eta) (in blocks) is returned as `slope`: it is what bends the
-// picture of the bed (caustic refraction), so lines and refraction come from the SAME waves.
-#define CAUSTIC_G_SPEED 0.35        // wave speed (1 = real deep water dispersion in blocks / s), times WAVE_SPEED
-#define CAUSTIC_G_MEAN 1.25         // mean of 1 / |det| over the pattern (so that the light is only redistributed)
-#define CAUSTIC_G_MIN_DET 0.14      // limits the brightness of the lines (1 / this = brightest line)
-#define CAUSTIC_PATTERN_SCALE 0.5   // size of the caustic pattern: 1 = as before (waves of 2.6 .. 9 blocks), 0.5 = half the size (finer lines)
-
-void causticWave(vec2 cu, float t, float L, float ang, float q, float ph, inout vec3 hess, inout vec2 disp) {
-    float k = 6.2831853 / (L * CAUSTIC_PATTERN_SCALE);
-    float a = WAVE_WIND + ang;
-    vec2 kd = vec2(cos(a), sin(a));
-    float om = sqrt(9.81 * k) * CAUSTIC_G_SPEED * WAVE_SPEED;
-    float phi = k * dot(kd, cu) - om * t + ph;
-    float c = cos(phi);
-    float sn = sin(phi);
-    hess -= q * c * vec3(kd.x * kd.x, kd.x * kd.y, kd.y * kd.y);   // F * Hessian (xx, xy, zz)
-    disp -= (q / k) * sn * kd;                                      // F * gradient = bed displacement in blocks
+float causticTile(vec2 uv, int layer) {
+    return atlasBilinear(uv, layer, ivec2(0), textureSize(s_CausticsTexture, 0).x).r;
 }
 
-// cu = position on the water surface the light passed through (absolute blocks), t = seconds,
-// fw = size of one pixel in blocks (distance fade), contrast: 1 = as is. slope = bed displacement (blocks, clamped to +-1).
-float waterCausticSlope(vec2 cu, float t, float fw, float contrast, out vec2 slope) {
-    vec3 h = vec3(0.0);
-    vec2 d = vec2(0.0);
-    causticWave(cu, t, 9.0, 0.00, 0.34, 0.0, h, d);
-    causticWave(cu, t, 6.4, 0.75, 0.30, 1.3, h, d);
-    causticWave(cu, t, 4.8, -0.9, 0.26, 2.9, h, d);
-    causticWave(cu, t, 3.5, 1.70, 0.20, 4.1, h, d);
-    causticWave(cu, t, 2.6, -2.0, 0.16, 5.5, h, d);
-    float det = (1.0 + h.x) * (1.0 + h.z) - h.y * h.y;
-    float r = (1.0 / max(abs(det), CAUSTIC_G_MIN_DET)) / CAUSTIC_G_MEAN;
-    r = max(1.0 + (r - 1.0) * contrast, 0.35);
-    float fade = 1.0 - smoothstep(0.3 * CAUSTIC_PATTERN_SCALE, 1.2 * CAUSTIC_PATTERN_SCALE, fw);   // far away the pattern is smaller than a pixel: fade it out (earlier when the pattern is finer)
-    slope = clamp(d, vec2(-1.0), vec2(1.0)) * fade;
-    return min(mix(1.0, r, fade * CAUSTIC_INTENSITY), CAUSTIC_MAX);
+// the caus() of the HTML for ONE channel: q = tile uv, sh = drift of the three tiles
+float causticVal(vec2 q, vec2 sh) {
+    float a = causticTile(q + sh * vec2(1.0, 0.6), CAUSTIC_LAYER_A);
+    float b = causticTile(q * 0.62 + 0.31 + sh * vec2(-0.8, 0.9), CAUSTIC_LAYER_B);
+    float c = causticTile(q * 1.7 - 0.17 + sh * vec2(0.5, -1.0), CAUSTIC_LAYER_C);
+    float val = a * b * 1.8 + (a + b + c) * 0.2;
+    return pow(max(val, 1e-4), 1.5);
 }
 
+// cu = ABSOLUTE world xz in blocks (no parallax), t = seconds, fw = size of one pixel in blocks (distance fade), contrast: 1 = as is.
+// Returns the light per colour channel (mean ~1). slope = bed displacement in blocks (the Gerstner slope, clamped to +-1): it bends the picture of the bed.
+vec3 waterCausticRGB(vec2 cu, float t, float fw, float contrast, out vec2 slope) {
+    vec2 q = cu * CAUSTIC_TILE_SCALE;
+    vec2 sh = vec2(CAUSTIC_DRIFT * WAVE_SPEED * t);
+    vec2 g = waveGerstner(q * 0.7 + vec2(0.021, 0.013) * (WAVE_SPEED * t));
+    q += g * CAUSTIC_WARP;
+    vec2 dd = vec2(1.0, 0.6) * CAUSTIC_DISP;
+    vec3 r = vec3(causticVal(q - dd, sh), causticVal(q, sh), causticVal(q + dd, sh)) / CAUSTIC_TILE_MEAN;
+    r = max(1.0 + (r - 1.0) * contrast, vec3(0.35));
+    float fade = 1.0 - smoothstep(0.25, 1.0, fw);   // far away the lines are thinner than a pixel: fade the pattern out
+    slope = clamp(g * CAUSTIC_SLOPE_BLOCKS, vec2(-1.0), vec2(1.0)) * fade;
+    return min(mix(vec3(1.0), r, fade * CAUSTIC_INTENSITY), vec3(CAUSTIC_MAX));
+}
+
+// one channel, no warp, no dispersion: 3 fetches. Used where it is evaluated many times (the underwater shafts).
 float waterCaustic(vec2 cu, float t, float fw, float contrast) {
-    vec2 slope;
-    return waterCausticSlope(cu, t, fw, contrast, slope);
+    float r = causticVal(cu * CAUSTIC_TILE_SCALE, vec2(CAUSTIC_DRIFT * WAVE_SPEED * t)) / CAUSTIC_TILE_MEAN;
+    r = max(1.0 + (r - 1.0) * contrast, 0.35);
+    float fade = 1.0 - smoothstep(0.25, 1.0, fw);
+    return min(mix(1.0, r, fade * CAUSTIC_INTENSITY), CAUSTIC_MAX);
 }
 
 #endif

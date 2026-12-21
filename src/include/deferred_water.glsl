@@ -106,8 +106,6 @@ uniform vec4 MoonDir;
 #define WATER_DEBUG 0                 // 3 = surface depth source: R WaterDepth ok, G sea plane fallback | 2 = fract(time * 0.5) as grey (flashes if the clock works) | 5 = reflected sky + clouds
                                       // 6 = blend test: red with alpha 0. Water turns red = WATER_PREMULTIPLY 1, no change = 0
 #define UW_DRY_DEPTH_W 10.0           // blocks (sky light): terrain above the camera with more sky light than this is above the water (the final pass uses the mask for the same decision, Mirai). Low sky light = a cave roof / hull under water: no surface over it
-#define UW_WAVE_PLANE_Y_W g_uwSurfY   // same as UW_WAVE_PLANE_Y of the final pass (adaptive, lib/water_surface_y.glsl)
-#define UW_SURFACE_DROP_W 1.0         // same as SNELL_SURFACE_DROP of the final pass
 #define UW_TERRAIN_MIRROR 0.85        // mirror share over terrain seen through the surface from below (0 = never mirror terrain)
 #define UW_RIPPLE 2.5                 // ripple contrast of the mirror seen from below (0 = off)
 #define CLOUD_HDR_MAX 24.0            // cap on the sky + cloud colour used by the water reflection / Snell window
@@ -136,20 +134,13 @@ void main() {
     }
     vec3 worldPos = projToWorld(vec3(v_projPos, wdOk ? wdepth : depth), u_invViewProj);
     bool seaFallback = false;
-    if (!wdOk && !isUnderwaterFog()) {
-        // fallback when the buffer is not valid: the water pass only runs on water, so the bed here is under water: the surface is the bed +
-        // the water depth from its sky light (at least 1 block). No sea level (Mirai has none).
-        float camAbsY0 = WAVE_WORLD_SIGN * WorldOrigin.y;
-        float dOne = length(worldPos);
-        vec3 vd = worldPos / max(dOne, EPS_4);
-        if (depth < 1.0 && abs(vd.y) > 1e-3) {
-            float ySurfRel = uwBedSurfaceY(worldPos.y + camAbsY0, uwSkyDepthAt(v_texcoord0), 1.0) - camAbsY0;   // camera relative
-            float tS = ySurfRel / vd.y;
-            // the plane must lie in front of the bed along the ray (geometry); no test on the height of the camera
-            if (worldPos.y < ySurfRel - 0.15 && tS > 0.0 && tS < dOne - 0.05) {
-                worldPos = vd * tS;
-                seaFallback = true;
-            }
+    if (!wdOk && !isUnderwaterFog() && depth < 1.0) {
+        // Fix 87: same function as the final pass (lib/water_surface_y.glsl): the plane over the bed pixel (bed y + water depth from its sky light), in front of the
+        // bed along the ray. No camera height. The final pass draws the mirror (SSR + sky + clouds) of these pixels, like those of a real WaterDepth texel.
+        vec3 Sfb;
+        if (outsideSurfaceOverBed(worldPos, uwSkyDepthAt(v_texcoord0), 1.0, Sfb)) {
+            worldPos = Sfb;
+            seaFallback = true;
         }
     }
     vec3 dbgCloud = vec3(0.0);
@@ -157,7 +148,6 @@ void main() {
     float dist = length(worldPos);
     vec3 viewDir = worldPos / max(dist, EPS_4);
     initAtmosphere();
-    if (isUnderwaterFog()) g_uwSurfY = uwEstimateSurfaceY(WAVE_WORLD_SIGN * WorldOrigin.y);
     g_uwEye = clamp(CameraLightIntensity.y, UW_EYE_MIN, 1.0);   // light at the camera under water (SEUS eye brightness)
 
     vec3 outColor = WATER_TINT * luminance(v_absorbColor * 0.2 + v_scatterColor);
@@ -221,7 +211,7 @@ void main() {
         // Fix 86: EXACTLY the pixels the final pass calls wdReal (valid WaterDepth in front of the bed): no height / ray direction test here. A pixel where the two passes
         // disagreed got both mirrors (the sky reflection of this pass over the SSR of the final pass) or neither.
         // Sea fallback pixels (no WaterDepth): the final pass only refracts / fogs them, this pass draws their mirror.
-        bool finalMirrors = wdOk;
+        bool finalMirrors = wdOk || seaFallback;   // fix 87: the final pass draws the mirror (SSR) for the plane of the fallback too: the SSR of the water over a bed without WaterDepth came back
         if (finalMirrors) {
             outColor = vec3(0.0);   // the final pass already mixed the mirror (SSR + sky + clouds) into the frame
             alpha = 0.0;
@@ -271,16 +261,17 @@ void main() {
         }
         // The G-buffer normal is only a surface normal where the surface itself was drawn (real WaterDepth) or on open sky;
         // anywhere else (terrain behind the surface, texel not written -> flat = a mirror that never moves) take the animated wave normal.
-        if (UW_SNELL_STATIC != 0 || dryAbove || (!wdOk && !(abs(normal.y) > 0.5 && depth >= 1.0))) {
-#if UW_SNELL_STATIC
-            float tWave = UW_SNELL_FIXED_DEPTH / max(abs(viewDir.y), 0.03);   // fix 84: no player height (same lookup as the final pass)
-#else
-            float camY = WAVE_WORLD_SIGN * WorldOrigin.y;
-            float tWave = max(UW_WAVE_PLANE_Y_W - UW_SURFACE_DROP_W - camY, 1.0) / max(abs(viewDir.y), 0.03);
+        {
+            // Fix 87: same lookup point as the final pass: the REAL surface (WaterDepth) where it is valid there (same conditions), else a point that only depends on
+            // the view direction. No estimated water height.
+            vec3 surfW;
+#if UW_SNELL_REAL_SURFACE
+            if (wdOk && worldPos.y > 0.0 && viewDir.y > 0.03) surfW = worldPos;
+            else
 #endif
-            vec3 surfW = viewDir * min(tWave, 400.0);
+            surfW = viewDir * min(UW_SNELL_FIXED_DEPTH / max(abs(viewDir.y), 0.03), 400.0);
             vec3 wn = waveNormal(surfW.xz + WAVE_WORLD_SIGN * WorldOrigin.xz, waterTime());   // same clock as the final pass (ViewPositionAndTime.w alone stands still here)
-            normal = normalize(mix(wn, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, tWave)));
+            normal = normalize(mix(wn, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, length(surfW))));
         }
         normal = normalize(vec3(normal.x * UW_WAVE_GAIN, normal.y, normal.z * UW_WAVE_GAIN));
         if (dot(normal, viewDir) > 0.0) normal = -normal;          // faces the camera (down)
@@ -317,7 +308,7 @@ void main() {
         if (depth < 1.0 && !wdOk && !dryAbove) alpha *= UW_TERRAIN_MIRROR * confidence;
 #if UW_MIRROR_FINAL
         // open sky window / total reflection zone: the final pass already mixed the mirror (SSR + medium, Fresnel from below) into the frame
-        if (depth >= 1.0 && viewDir.y > 0.03) {
+        if (depth >= 1.0 && viewDir.y > UW_WINDOW_MIN_Y) {
             outColor = vec3(0.0);
             alpha = 0.0;
         }

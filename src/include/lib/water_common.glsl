@@ -14,9 +14,9 @@
 #ifndef WATER_IOR
 #define WATER_IOR 1.33
 #endif
-// Water surface height (absolute y) while the camera is UNDER water: NOT a constant. Estimated per frame from the data (WaterDepth,
-// the sky light of what is under water): lib/water_surface_y.glsl, uwEstimateSurfaceY().
-float g_uwSurfY = 0.0;
+// Fix 87: there is no estimated water height any more (g_uwSurfY is gone). Under water the window uses the real WaterDepth point or a view-direction-only lookup.
+#define UW_WINDOW_MIN_Y 0.0         // under water: a ray of the open sky that points up more than this belongs to the window / total reflection zone (final pass AND water pass)
+#define UW_SNELL_REAL_SURFACE 1     // 1 = Snell waves are looked up where the ray meets the REAL surface (WaterDepth, fixed in the world) when it is valid; else the fixed-depth lookup
 // WaterDepth = depth of the water SURFACE seen at a pixel (engine buffer, the one WaterExtinction reads; added to the
 // DeferredWater and SurfaceRadiance materials on free slots). With it every water body is measured where it really is
 // (sea, cave pool, mountain lake, waterfall), no sea level needed. WATER_SURFACE_Y is only the fallback when the buffer is

@@ -19,3 +19,6 @@ Dipasang dari shader sebelumnya (w75 / fix82) ke struktur fix 89; Mirai tetap un
 - Refraksi + blur kembali (deferred_mixed_resolution.glsl, kode fix 82): dasar air dari luar, sinar dibelokkan di permukaan NYATA (WaterDepth) oleh kemiringan gelombang
   (`waveNormalSoft`, lambat `REFRACT_TIME`), warna dibaca di titik jatuhnya dengan aberasi kromatik SEUS (`REFRACT_ABERR`) dan blur yang tumbuh dengan jalur air (`REFRACT_BLUR`, `REFRACT_BLUR_DENSITY`).
   Hanya WaterDepth + SceneDepth, tanpa tinggi air / arah y. Pass air dan WaterExtinction tetap memakai jalur lurus.
+
+## Fix 92
+- Error kompilasi DeferredWater: `WATER_F0` sudah didefinisikan di lib/common.glsl (vec3(0.14)); makro Fresnel permukaan saya diganti nama `WATER_SURF_F0`.

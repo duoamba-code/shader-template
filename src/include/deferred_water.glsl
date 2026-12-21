@@ -67,7 +67,7 @@ out vec4 fragColor;
 #define WATER_SURFACE_ALPHA 0.5   // Mirai: opacity air dilihat dari luar
 #define WATER_ALPHA_MAX 0.65      // fix 89: alpha dari atas tidak pernah lebih dari ini. Refleksi air (SSR + probe, DeferredIndirectSpecular) sudah ada di scene
                                   // saat pass ini menimpa dengan (1 - alpha); alpha mendekati 1 di air dalam menghapusnya sepenuhnya. 1.0 = perilaku lama.
-#define WATER_F0 0.02             // Fresnel dasar air (dari atas)
+#define WATER_SURF_F0 0.02             // Fresnel dasar air (dari atas)
 #define WATER_REFL_STRENGTH 1.0   // kekuatan refleksi langit + awan (kode shader sebelumnya)
 #define WATER_DEBUG 0             // 1 = warnai semua piksel yang digambar pass ini (ungu)
 #define WATER_WAVE_DEBUG 0        // 1 = tampilkan normal gelombang (rgb = n * 0.5 + 0.5): gelombang terlihat tanpa refleksi
@@ -105,7 +105,7 @@ void main() {
         if (n.y < 0.0) n = -n;
         vec3 R = reflect(dir, n);
         float nDotV = clamp01(dot(n, -dir));
-        float F = WATER_F0 + (1.0 - WATER_F0) * pow(1.0 - nDotV, 5.0);
+        float F = WATER_SURF_F0 + (1.0 - WATER_SURF_F0) * pow(1.0 - nDotV, 5.0);
         float skyLm = float(texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(gl_FragCoord.xy), 0).a & 0xFFu) / 255.0;
         float reflVis = smoothstep(-0.02, 0.12, R.y) * smoothstep(0.5, 1.0, skyLm);
         if (reflVis > 0.0) {

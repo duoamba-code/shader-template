@@ -12,9 +12,6 @@
 #define INDIRECT_DEBUG 0        // 2 = shows the SSR image alone (ssr.rgb * ssr.a, no Fresnel): bright where the SSR pass found a hit.
                                 // 1 = shows R: SSRParameters.r > 0, G: IBLParameters.r > 0, B: confidence of SSRTexture (added to the scene: if nothing shows, the output of this pass is not used)
 #define INDIRECT_UW_START_MAX 0.05   // fog start (blocks) below which the camera is under water: the same value as UW_DETECT_START_MAX (lib/fog.glsl); Mirai's 1e-4 is too small here
-#define INDIRECT_UW_WATER 0           // 1 = also the SSR on the water surface seen from below (Mirai); 0 = nothing: the DeferredWater pass draws the mirror from below
-#define INDIRECT_WATER_SSR_BOOST 1.6   // multiplies the SSR weight on the water surface (the reflection was too thin)
-#define INDIRECT_SPEC_WATER 0   // 0 = the water surface is NOT reflected here: this path used the roughness of the surface (blurred sky probe, roughness fade of the SSR) and the half resolution temporal SSR buffer = the noisy, unclear water SSR. The mirror of the water is made once, clean, by the final pass (WATER_MIRROR_FINAL). 1 = Mirai: SSR + probe here too (The DeferredWater pass must not read SSRTexture then, WATER_PASS_SSR 0)
 
 ///////////////////////////////////////////////////////////
 // VERTEX SHADER
@@ -131,7 +128,7 @@ void main() {
 
         bool isWaterSurface = all(lessThan(data, vec4(EPS_4)));
 
-        vec3 f0 = isWaterSurface ? WATER_F0 : mix(DEFAULT_F0, albedo, metalness);
+        vec3 f0 = mix(DEFAULT_F0, albedo, metalness);
 
         vec3 normal = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
 
@@ -152,19 +149,8 @@ void main() {
             ssr.a *= (INDIRECT_SSR_WEIGHT == 1 && SSRParameters.y > 0.0) ? SSRParameters.y : 1.0;
         }
 
-        if (FogAndDistanceControl.r < INDIRECT_UW_START_MAX) {
-            // camera under water: Mirai mixes a scattering colour with the SSR on the water surface; this pack's water pass draws the
-            // medium, so only the SSR part of that branch is kept
-            if (isWaterSurface && INDIRECT_UW_WATER == 1) {
-                outColor = ssr.rgb * (ssr.a
-                    * smoothstep(0.8, 0.0, dot(normal, refract(worldDir, -normal, 1.333)))
-                    * exp(-length(worldPos) * 0.15));
-            }
-        } else if (isWaterSurface && INDIRECT_SPEC_WATER == 0) {
-            // the DeferredWater pass has its own mirror
-        } else {
+        if (!isWaterSurface && FogAndDistanceControl.r >= INDIRECT_UW_START_MAX) {
             float occluder = linearstep(0.85, 1.0, skyLightmap);
-            if (isWaterSurface) ssr.a = min(ssr.a * INDIRECT_WATER_SSR_BOOST, 1.0);
             outColor = indirectSpecular(
                 IBLParameters,
                 ssr,

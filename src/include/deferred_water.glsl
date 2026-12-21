@@ -47,72 +47,28 @@ void main() {
 #else
 uniform vec4 FogColor;
 uniform vec4 FogAndDistanceControl;
-uniform vec4 CameraLightIntensity;   // engine: light at the camera (same value as the final pass)
-uniform vec4 CameraIsUnderwater;   // already in the vanilla material (Mirai uses it the same way)
-#define UW_CAMERA_UNIFORM 1
 uniform vec4 RenderChunkFogAlpha;
+uniform vec4 CameraIsUnderwater;
+#define UW_CAMERA_UNIFORM 1
+#define WATER_EYE_UNIFORM 1
 uniform vec4 SunDir;
+uniform vec4 MoonDir;
 uniform vec4 SunColor;
+uniform vec4 FogSkyBlend;
+uniform vec4 DirectionalLightSourceWorldSpaceDirection;
 
 SAMPLER2D(s_SceneDepth);
 SAMPLER2D(s_WaterDepth);
 SAMPLER2D(s_PreviousFrameAverageLuminance);
-SAMPLER2D(s_ColorMetalnessSubsurface);
 SAMPLER2D(s_Normal);
-#define WATER_PASS_SSR 0   // 0 = Mirai: the SSR reflection of the water surface is added by DeferredIndirectSpecular, 1 = read s_SSRTexture here
-#if WATER_PASS_SSR
-SAMPLER2D(s_SSRTexture);
-#endif
-USAMPLER2D(s_EmissiveAmbientLinearRoughness);
-uniform vec4 FogSkyBlend;
-uniform vec4 AmbientLightParams;
-uniform vec4 DirectionalLightSourceWorldSpaceDirection;
-uniform vec4 MoonDir;
 
 #include "lib/common.glsl"
 #include "lib/space_transf.glsl"
+#include "lib/gbuffer_utils.glsl"
 #include "lib/fog.glsl"
-#include "lib/materials.glsl"
-#include "lib/ssr.glsl"
-#include "lib/ssr_sample.glsl"
-#include "lib/direct_light.glsl"
 #include "lib/clouds.glsl"
-#include "lib/water_caustics.glsl"
 #include "lib/volumetric_rays.glsl"
-#include "lib/water_waves.glsl"
-#include "lib/water_surface_y.glsl"
-
-// Flat water tint. Replace with your own water shading.
-#define WATER_TINT vec3(0.02, 0.07, 0.14)
-#define WATER_ALPHA 0.0       // warna badan air datang dari fog di pass akhir
-
-// ---- water BRDF (flat surface for now; roughness is what the waves will drive later) ----
-#define WATER_ROUGHNESS 0.09          // perceptual roughness of the surface (lobe width of reflection + glint)
-#define WATER_SUN_RADIUS 0.08         // angular radius of the sun / moon for the glint (round disc, not a needle)
-#define WATER_GLINT_STRETCH 4.0       // how much longer than wide the glint becomes when the sun is low (and the view is grazing)
-#define WATER_GLINT_STRETCH_ELEV 0.65 // sun height (sin of elevation) at and above which the glint is round
-#define WATER_GLINT_KEEP 0.6          // 0 = longer glint gets dimmer, 1 = keeps its peak brightness
-#define WATER_SPEC_MAX 14.0           // cap of the glint (HDR; the bloom takes the rest)
-#define WATER_SPEC_INTENSITY 1.0
-// Reflection strength of the surface seen from above: a stronger Fresnel than the physical F0 = 0.02.
-#define WATER_REFL_MAX 0.65           // ceiling of the reflection seen from above
-#define WATER_FRESNEL_F0 0.02         // base reflectance looking straight down (physical water: 0.02)
-#define WATER_FRESNEL_GAIN 1.0        // multiplier on the whole curve (1.0 = plain split-sum BRDF with the F0 above)
-#define WATER_SIDE_REFL 0.3           // share of the reflection kept on non-horizontal water faces (1 = off)
-
-// DeferredWater blend state is set by the engine. 1 = it adds the colour as is (premultiplied), so the
-// colour must be multiplied by alpha here; 0 = it multiplies by alpha itself. Test with WATER_DEBUG 6.
-#define WATER_PREMULTIPLY 1
-#define WATER_DEBUG 0                 // 3 = surface depth source: R WaterDepth ok, G sea plane fallback | 2 = fract(time * 0.5) as grey (flashes if the clock works) | 5 = reflected sky + clouds
-                                      // 6 = blend test: red with alpha 0. Water turns red = WATER_PREMULTIPLY 1, no change = 0
-#define SNELL_EDGE_START_W 0.78       // sin^2 of the refracted angle where the Snell window starts to close (1 = critical angle, hard edge)
-#define UW_DRY_DEPTH_W 10.0           // blocks (sky light): terrain above the camera with more sky light than this is above the water (the final pass uses the mask for the same decision, Mirai). Low sky light = a cave roof / hull under water: no surface over it
-#define UW_WAVE_PLANE_Y_W g_uwSurfY   // same as UW_WAVE_PLANE_Y of the final pass (adaptive, lib/water_surface_y.glsl)
-#define UW_SURFACE_DROP_W 1.0         // same as SNELL_SURFACE_DROP of the final pass
-#define UW_TERRAIN_MIRROR 0.85        // mirror share over terrain seen through the surface from below (0 = never mirror terrain)
-#define UW_RIPPLE 2.5                 // ripple contrast of the mirror seen from below (0 = off)
-#define CLOUD_HDR_MAX 24.0            // cap on the sky + cloud colour used by the water reflection / Snell window
-// absorption / scattering / in-scatter light: lib/water_medium.glsl (shared with the under-water fog, so both sides match)
+#include "lib/water_light.glsl"
 
 layout(location = 0) flat in vec3 v_scatterColor;
 layout(location = 1) flat in vec3 v_absorbColor;
@@ -121,162 +77,29 @@ layout(location = 3) in vec2 v_projPos;
 
 out vec4 fragColor;
 
+// Dari luar: semua sudah digambar pass akhir. Dari dalam: lembaran permukaan dengan jendela Snell.
 void main() {
-    float exposure = texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r;
+    fragColor = vec4(0.0);
+    if (!isUnderwaterFog()) return;
 
-    // SceneDepth is the bed under the water. The surface has its own depth in WaterDepth: the position of this pixel is
-    // the surface itself, wherever it is (sea, cave pool, mountain lake, waterfall).
     float depth = sampleDepth(s_SceneDepth, v_texcoord0);
     float wdepth = sampleDepth(s_WaterDepth, v_texcoord0);
-    bool wdOk = WATER_DEPTH_ENABLED != 0 && waterDepthValid(wdepth, depth);
-    vec3 worldPos = projToWorld(vec3(v_projPos, wdOk ? wdepth : depth), u_invViewProj);
-    bool seaFallback = false;   // kept for WATER_DEBUG 3: there is no sea plane / height based fallback any more
-    vec3 dbgCloud = vec3(0.0);
+    bool wdOk = waterDepthValid(wdepth, depth);
+    if (!wdOk && wdepth > 0.01 && wdepth < 0.9999) return;   // permukaan di belakang geometri
 
-    float dist = length(worldPos);
-    vec3 viewDir = worldPos / max(dist, EPS_4);
+    vec3 pos = projToWorld(vec3(v_projPos, wdOk ? wdepth : depth), u_invViewProj);
+    float dist = length(pos);
+    vec3 dir = pos / max(dist, EPS_4);
     initAtmosphere();
-    g_uwEye = clamp(CameraLightIntensity.y, UW_EYE_MIN, 1.0);   // light at the camera under water (SEUS eye brightness)
 
-    vec3 outColor = WATER_TINT * luminance(v_absorbColor * 0.2 + v_scatterColor);
-    float alpha = WATER_ALPHA;
+    vec3 n = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
+    float alpha = clamp01(waterSurfaceAlpha(n, dir, dist));
 
-    vec3 sunSpec = vec3(0.0);
-
-    if (!isUnderwaterFog()) {
-        vec3 normal = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
-        if (dot(normal, viewDir) > 0.0) normal = -normal;
-        vec3 R = reflect(viewDir, normal);
-        float nDotV = max(dot(normal, -viewDir), 1e-3);
-
-        // Reflection weight: split-sum environment BRDF (Fresnel x roughness x geometry) instead of
-        // plain Schlick, so the reflection of the sky / scene follows the same BRDF as the sun glint.
-        float fresnel = clamp01(san(envBRDFApprox(vec3(WATER_FRESNEL_F0), WATER_ROUGHNESS, nDotV).g * WATER_FRESNEL_GAIN));
-        fresnel = min(fresnel, WATER_REFL_MAX);
-        // Faces of the water that are not horizontal (waterfalls, the side of a pool next to a bank): seen at a grazing angle
-        // their Fresnel is huge and they became pale glass sheets with straight edges laid over the scene. They keep only a
-        // share of the reflection; the scene behind them already carries the water (fog + refraction, final pass).
-        fresnel *= mix(WATER_SIDE_REFL, 1.0, smoothstep(0.25, 0.75, abs(normal.y)));
-
-        // sky for rays that hit nothing, only where the water itself is open to the sky
-        uvec4 water16 = texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(
-            v_texcoord0 * vec2(textureSize(s_EmissiveAmbientLinearRoughness, 0))), 0) & 0xFFFFu;
-        float skyLight = float(water16.a & 0xFFu) / 255.0;
-        float skyVisible = isOverworld(FogSkyBlend.g) ? smoothstep(0.5, 1.0, skyLight) : 0.0;
-        // Open water with nothing under it (depth = far plane): the G-buffer holds no sky light there (it belongs to a bed that does not exist),
-        // so the sky + cloud reflection was switched off exactly where there is no terrain. Open to the sky by definition.
-        bool openWater = depth >= 1.0;
-        if (openWater) skyVisible = isOverworld(FogSkyBlend.g) ? 1.0 : 0.0;
-        vec3 skyRefl = skyVisible > 0.0 ? calcAerialColor(R) : vec3(0.0);
-
-        // Reflected scene: traced once by the ScreenSpaceReflections material from this same surface (WaterDepth + wave normal).
-        #if WATER_PASS_SSR
-        vec4 ssr = sampleSSR(s_SSRTexture, v_texcoord0, exposure);
-#else
-        vec4 ssr = vec4(0.0);
-#endif
-        float confidence = ssr.a;
-#if CLOUD_ENABLED
-        // clouds only where the ray did not hit the scene (a mountain in the reflection hides them)
-        if (skyVisible > 0.0 && confidence < 0.999) {
-            skyRefl = applyClouds(skyRefl, worldPos, R, 1e6, gl_FragCoord.xy, vec2(0.0),
-                CLOUD_REFL_STEPS, CLOUD_REFL_LSTEPS);
-            skyRefl = clamp(skyRefl, vec3(0.0), vec3(CLOUD_HDR_MAX));
-        }
-#endif
-        skyRefl = san(skyRefl);
-        dbgCloud = skyRefl;
-        vec3 reflection = mix(outColor, skyRefl, skyVisible);
-
-        if (confidence > 0.0) {
-            reflection = mix(reflection, san(ssr.rgb), confidence);   // previous frame colour: already lit and fogged
-        }
-
-        outColor = reflection;      // alpha = fresnel, so dst * (1 - F) + reflection * F; the whole water surface is done here
-        alpha = fresnel;
-
-        // Direct sun / moon: Cook-Torrance with a stretched GGX lobe + the real shadow map.
-        vec3 lightDir = DirectionalLightSourceWorldSpaceDirection.xyz;
-        float lightLen = length(lightDir);
-        if (lightLen > 0.5) {
-            lightDir /= lightLen;
-            float lightUp = smoothstep(0.0, 0.06, lightDir.y);
-            if (lightUp > 0.0 && skyLight > 0.0) {
-                float shadow = calcDirectionalShadow(worldPos, normal, lightDir, skyLight);
-                // low sun -> long glint (not a small one): the stretch grows as the sun goes down
-                float lowSun = pow(1.0 - clamp01(lightDir.y / WATER_GLINT_STRETCH_ELEV), 1.5);
-                // only where the view is grazing: looking steeply down at the water the glint stays round, so the
-                // streak does not run all the way to your feet
-                float graze = 1.0 - smoothstep(0.2, 0.7, nDotV);
-                float stretch = 1.0 + (WATER_GLINT_STRETCH - 1.0) * lowSun * graze;
-                sunSpec = v_absorbColor * shadow * lightUp * WATER_SPEC_INTENSITY
-                    * specularGGXStretched(normal, -viewDir, lightDir, WATER_ROUGHNESS, WATER_F0,
-                        stretch, WATER_SUN_RADIUS, WATER_GLINT_KEEP, WATER_SPEC_MAX);
-                sunSpec = clamp(san(sunSpec), vec3(0.0), vec3(WATER_SPEC_MAX));
-            }
-        }
-    }
-
-    if (isUnderwaterFog()) {
-        // ---- the water surface seen from BELOW (camera inside the water) ----
-        // The surface is a SOLID sheet (alpha 1): a mirror of the underwater world / the medium. The Snell window is a hole punched in
-        // that sheet at THIS surface pixel, from the pixel's own wave normal and view direction, so it is part of the surface: it sticks to it
-        // and moves with the waves. What shows through the hole is the scene as the final pass drew it for air pixels (real sky + clouds,
-        // terrain above the water, air fog): nothing procedural, no refraction, no height, no distance.
-        vec3 normal = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
-        if (abs(normal.y) < 0.5)   // the texel holds no surface normal: the animated wave of this place
-            normal = waveNormal(worldPos.xz + WAVE_WORLD_SIGN * WorldOrigin.xz, waterTime());
-        normal = normalize(vec3(normal.x * UW_WAVE_GAIN, normal.y, normal.z * UW_WAVE_GAIN));
-        if (dot(normal, viewDir) > 0.0) normal = -normal;          // faces the camera (down)
-        vec3 R = reflect(viewDir, normal);
-        float nDotV = max(dot(normal, -viewDir), 1e-3);
-        float fresnelUw = waterFresnelFromBelow(nDotV, WATER_IOR);
-
-        vec3 reflection = waterFogColor(R);                        // the medium (SSR of the bed: later)
-        float ripple = nDotV - clamp01(viewDir.y);
-        reflection *= clamp(1.0 + ripple * UW_RIPPLE, 0.6, 1.8);
-        outColor = reflection;
-
-        // the hole: sin^2 of the angle of the ray after it leaves the water. < SNELL_EDGE_START: clear window, 1 = critical angle: closed
-        float sin2t = WATER_IOR * WATER_IOR * (1.0 - nDotV * nDotV);
-        float hole = 1.0 - smoothstep(SNELL_EDGE_START_W, 1.0, sin2t);
-        alpha = mix(1.0, fresnelUw, hole);
-    }
-
-    // The glint is added on top of the alpha blended water: raise the alpha where it is bright and
-    // divide, so the blend does not dim it by the water transparency.
-    float specAlpha = clamp01(luminance(sunSpec) * 0.5);
-    float alphaFinal = mix(alpha, 1.0, specAlpha);
-    outColor = (outColor * alpha + sunSpec) / max(alphaFinal, EPS_4);
-    alpha = alphaFinal;
-
-    outColor = applyAerialFog(outColor, worldPos);
-
-#if VOL_ENABLED
-    // The water surface is blended over the finished scene and would hide its shafts: march them again up to the
-    // surface, so open water gets the same rays as the terrain next to it. From below only where the mirror shows
-    // (alpha ~ 0 = the Snell window: the final pass already marched that part).
-    if (!(isUnderwaterFog() && alpha < 0.03))
-        outColor += volSceneRays(viewDir, dist, dist, v_absorbColor, 1.0, gl_FragCoord.xy, vec4(0.0));
-#endif
-
-    outColor = preExposeLighting(outColor,
-        texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
-
-    outColor = san(outColor);          // NaN / Inf guard, per channel
-    alpha = clamp01(san(alpha));       // a NaN alpha poisons the blend (it was not guarded before)
-#if WATER_PREMULTIPLY
-    outColor *= alpha;
-#endif
-    fragColor = vec4(outColor, alpha);
-#if WATER_DEBUG == 6
-    fragColor = vec4(1.0, 0.0, 0.0, 0.0);
-#elif WATER_DEBUG == 3
-    // R = WaterDepth valid (real surface) | G = sea plane fallback used | B = the scene behind has geometry
-    fragColor = vec4(wdOk ? 1.0 : 0.0, seaFallback ? 1.0 : 0.0, depth < 1.0 ? 1.0 : 0.0, 1.0);
-#elif WATER_DEBUG == 2
-    fragColor = vec4(vec3(fract(ViewPositionAndTime.w * 0.5)), 1.0);
-#endif
+    // blend engine = premultiplied; shafts ditambahkan penuh (juga di dalam jendela)
+    vec3 color = waterFogColor() * alpha
+        + waterRays(vec3(0.0), dir, dist, gl_FragCoord.xy, vec4(0.0));
+    color = preExposeLighting(color, texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
+    fragColor = vec4(san(color), alpha);
 }
 #endif
 #endif //SHADER_STAGE__FRAGMENT

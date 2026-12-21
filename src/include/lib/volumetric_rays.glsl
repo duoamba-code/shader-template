@@ -4,7 +4,6 @@
 #include "common.glsl"
 #include "shadow.glsl"
 #include "atmosphere.glsl"
-#include "water_caustics.glsl"
 #include "clouds.glsl"
 
 // Volumetric light shafts: a short ray march from the camera to every pixel through the AIR, asking
@@ -37,25 +36,6 @@
 #define VOL_CORE_WEIGHT 0.0      // 0.25 = as in phaseSunZenith (very bright, narrow centre)
 #define VOL_STRENGTH 0.11        // overall brightness of the shafts
 #define VOL_TEMPORAL 1           // 1 = per frame jitter (needs TAA to be smooth)
-
-// ---- underwater rays: the same shadow map march, but through water ----
-#define VOL_UW_ENABLED 1
-#define VOL_UW_MAX_DIST 36.0     // blocks: how far the water is marched (sky / open water pixels march this far)
-#define VOL_UW_DENSITY 0.045     // scattering per block (much denser than air)
-#define VOL_UW_DEPTH_K 0.06      // light dies with depth: brighter towards the surface (1/block, camera relative)
-#define VOL_UW_G 0.50            // wider than in air: shafts are visible from the side too
-#define VOL_UW_STRENGTH 0.08     // overall brightness of the underwater shafts
-#define VOL_UW_COLOR vec3(0.30, 0.78, 1.00)   // water absorbs red first: the shafts are blue-green
-#define VOL_UW_IOR 1.333
-#define VOL_UW_LOCAL_SHADOW 0    // 1 = also test the shadow at the point itself (kelp, boats under water): a second shadow lookup per step
-#define VOL_UW_BEND 0.0          // 0 = shafts + phase use the REAL sun direction (one light centre), 1 = Snell bent direction (a second, more vertical centre appears)
-#define VOL_UW_BEAMS 0.0         // radial beams around the apparent sun (0 = off). They depend only on the view angle, so they were glued
-                                 // to the camera (the rays "followed the player"); the world anchored caustic strands replace them
-#define VOL_UW_CORE 0.6          // soft bright centre where the beams meet (0 = off)
-#define VOL_UW_PATTERN 0.55      // size of the caustic strands in the shafts (lower = wider beams)
-#define VOL_UW_CAUSTIC 1         // 1 = the shafts follow the caustic pattern (the light is focused into bright strands)
-#define VOL_UW_CAUSTIC_AMOUNT 1.0  // 0 = plain shafts, 1 = full caustic modulation
-#define VOL_UW_CAUSTIC_BLUR 0.05 // blocks of blur per block of depth below the surface: deep water = softer strands
 
 // sky tint of the air shafts by day, so they are not just the colour of the sun (grey against the blue sky)
 #define VOL_SKY_TINT vec3(0.65, 1.00, 1.60)   // zenith blue, about neutral in brightness
@@ -149,48 +129,14 @@ float volMiePhase(float c) {
         + VOL_CORE_WEIGHT * atmPhaseMie(VOL_CORE_G - wet, c, c2);
 }
 
-// ONE march for air and water. Only the medium differs (uw): density, phase, light colour, and under water
-// the bent light path + the caustic strands + the radial beams.
-// rayDir   : normalised direction camera -> pixel (world axes)
-// rayLen   : distance to the surface / to the end of the haze
-// lightDir : normalised direction TOWARDS the light (the light the shadow map belongs to)
-// lightCol : colour of that light (sun colour by day, orange at dusk, dim blue moon at night)
-// amount   : 0..1 (sun height, rain)
-vec3 calcVolRays(
-    bool uw,
-    vec3 rayDir,
-    float rayLen,
-    vec3 lightDir,
-    vec3 lightCol,
-    float amount,
-    vec2 fragCoord,
-    vec4 subPixelOffset,
-    float time
-) {
-    rayLen = min(rayLen, uw ? VOL_UW_MAX_DIST : VOL_MAX_DIST);
+// shafts di udara saja; di air: lib/water_light.glsl
+vec3 calcVolRays(vec3 rayDir, float rayLen, vec3 lightDir, vec3 lightCol, float amount,
+    vec2 fragCoord, vec4 subPixelOffset) {
+    rayLen = min(rayLen, VOL_MAX_DIST);
     if (amount <= 0.0 || rayLen < 0.5) return vec3(0.0);
-
-    // --- medium setup (once per pixel) ---
-    vec3 travel = -lightDir;       // direction the light travels
-    vec3 phaseDir = lightDir;
-    float phase;
-    vec3 originAbs = vec3(0.0);
-    if (uw) {
-        // the sun bends towards the vertical when it enters the water (Snell): phase, caustics and shadow lookups
-        // all follow the bent ray, so shafts, caustics and the sun in the Snell window share ONE centre
-        vec3 bent = refract(-lightDir, vec3(0.0, 1.0, 0.0), 1.0 / VOL_UW_IOR);
-        travel = dot(bent, bent) > 0.5 ? normalize(mix(-lightDir, bent, VOL_UW_BEND)) : -lightDir;
-        travel.y = min(travel.y, -0.15);
-        phaseDir = -travel;
-        phase = volPhase(dot(rayDir, phaseDir), VOL_UW_G);
-        originAbs = WAVE_WORLD_SIGN * WorldOrigin.xyz;       // camera in absolute blocks
-    } else {
-        phase = volMiePhase(dot(rayDir, lightDir));
-    }
-
+    float phase = volMiePhase(dot(rayDir, lightDir));
     float jitter = volJitter(fragCoord, subPixelOffset);
     float shadowRange = ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.y;
-    // short rays need fewer samples for the same spacing (2 .. 5 blocks per step)
     int nSteps = min(VOL_STEPS, 4 + int(rayLen * 0.2));
     float dt = rayLen / float(nSteps);
     float transmittance = 1.0;
@@ -199,48 +145,13 @@ vec3 calcVolRays(
         if (i >= nSteps) break;
         float t = (float(i) + jitter) * dt;
         vec3 p = rayDir * t;
-        // beyond the shadow map nothing is known: fade the haze out instead of lighting it fully
         float known = 1.0 - smoothstep(shadowRange * 0.7, shadowRange, t);
-        float dens;
-        float w;
-        if (uw) {
-            dens = VOL_UW_DENSITY;
-            // The shadow map compares the depth of p along the sun direction with everything between p and the sun, so
-            // a lookup at p itself already includes what is above the water. No water level is needed.
-            w = volShadow(p);
-#if VOL_UW_CAUSTIC
-            // caustic coordinate: the point itself seen along the vertical (no water height is assumed; the sun decides which points are lit
-            // through volShadow above). The old version shifted the pattern along the sun ray to a water level.
-            vec2 cu = p.xz + originAbs.xz;
-            w *= mix(1.0, waterCaustic(cu * VOL_UW_PATTERN, time, 0.0, 1.0), VOL_UW_CAUSTIC_AMOUNT);
-#endif
-        } else {
-            dens = VOL_DENSITY * exp(-max(p.y, 0.0) * VOL_HEIGHT_FALLOFF);
-            w = volShadow(p);
-        }
-        lit += w * known * dens * dt * transmittance;
+        float dens = VOL_DENSITY * exp(-max(p.y, 0.0) * VOL_HEIGHT_FALLOFF);
+        lit += volShadow(p) * known * dens * dt * transmittance;
         transmittance *= exp(-dens * dt);
     }
-
-    if (!uw) {
-        float night = mix(1.0, VOL_NIGHT_STRENGTH, nightFromSunHeight(gLig.y));
-        return volLightColor(lightCol, rayDir, lightDir) * (lit * phase * VOL_STRENGTH * amount * night);
-    }
-
-    // radial beams: a 1D pattern of the angle around the apparent sun. Faded out at the very centre
-    // (no pinwheel) and far from it.
-    float cs = dot(rayDir, phaseDir);
-    vec3 bx = normalize(cross(phaseDir, abs(phaseDir.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0)));
-    vec3 by = cross(phaseDir, bx);
-    float ang = atan(dot(rayDir, by), dot(rayDir, bx) + 1e-6) * 0.15915494;   // one turn = 1
-    int tile = textureSize(s_CausticsTexture, 0).x;
-    float n1 = atlasBilinear(vec2(ang * 2.0, 0.21 + time * 0.012), CAUSTIC_LAYER_A, ivec2(0), tile).r;
-    float n2 = atlasBilinear(vec2(ang * 3.0, 0.67 - time * 0.017), CAUSTIC_LAYER_B, ivec2(0), tile).r;
-    float beam = smoothstep(0.12, 0.65, 0.5 * (n1 + n2));
-    float beamAmt = VOL_UW_BEAMS * smoothstep(0.02, 0.16, 1.0 - cs) * smoothstep(-0.1, 0.7, cs);
-    float shaft = phase * mix(1.0, 0.35 + 1.5 * beam, beamAmt);
-    float core = VOL_UW_CORE * pow(max(cs, 0.0), 40.0);
-    return lightCol * VOL_UW_COLOR * (lit * (shaft + core * 4.0) * VOL_UW_STRENGTH * amount);
+    float night = mix(1.0, VOL_NIGHT_STRENGTH, nightFromSunHeight(gLig.y));
+    return volLightColor(lightCol, rayDir, lightDir) * (lit * phase * VOL_STRENGTH * amount * night);
 }
 
 // Everything a pass needs for its shafts, in one call (the final pass and the water pass used to repeat this):
@@ -255,19 +166,14 @@ vec3 volSceneRays(vec3 viewDir, float rayLen, float shaftDist, vec3 baseLight, f
     ld /= len;
     float up = smoothstep(0.0, 0.07, ld.y) * volCelestialFade(ld);
     if (up <= 0.0) return vec3(0.0);
-    bool uw = isUnderwaterFog();
     vec3 res = vec3(0.0);
 #if CLOUD_ENABLED
-    if (!uw) {
-        res = volLightColor(baseLight, viewDir, ld) * (up * (1.0 - gWet) * cloudVis)
-            * cloudShafts(viewDir, ld, fragCoord, subPixelOffset.xy, shaftDist);
-    }
-    // clouds block the shafts. Sampled at the camera only: one value for the whole screen,
-    // so the cloud pattern cannot draw arcs / steps into the haze
+    res = volLightColor(baseLight, viewDir, ld) * (up * (1.0 - gWet) * cloudVis)
+        * cloudShafts(viewDir, ld, fragCoord, subPixelOffset.xy, shaftDist);
     baseLight *= cloudSunTransmittance(vec3(0.0), ld);
 #endif
-    float amount = uw ? up : up * (1.0 - 0.7 * gWet) * cloudVis;
-    return res + calcVolRays(uw, viewDir, rayLen, ld, baseLight, amount, fragCoord, subPixelOffset, waterTime());
+    float amount = up * (1.0 - 0.7 * gWet) * cloudVis;
+    return res + calcVolRays(viewDir, rayLen, ld, baseLight, amount, fragCoord, subPixelOffset);
 }
 
 #endif

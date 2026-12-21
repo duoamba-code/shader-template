@@ -3,7 +3,7 @@
 
 #include "common.glsl"
 #include "atmosphere.glsl"
-#include "water_medium.glsl"
+#include "water.glsl"
 
 // Aerial perspective fog.
 //
@@ -50,19 +50,13 @@ bool isUnderwaterFog() {
 
 // Must run once before calcSkyColor() / applyAerialFog().
 void initAtmosphere() {
-    g_uwCam = isUnderwaterFog();   // lib/water_medium.glsl: SEUS look of the fog while the camera is under water
-    setupAtmosphere(SunDir.xyz, 1.0 - clamp01(SunColor.r), isUnderwaterFog() ? 1.0 : 0.0);
+    setupAtmosphere(SunDir.xyz, 1.0 - clamp01(SunColor.r), 0.0);   // langit selalu langit udara; air ditangani water.glsl
 }
 
 // 0 = no fog, 1 = fully fogged.
 float calcFogAmount(float worldDist, vec3 viewDir) {
-    // under water: how much of the colour is lost to the medium (physically based, lib/water_medium.glsl)
     if (isUnderwaterFog()) {
-#if UW_SEUS
-        return 1.0 - exp(-max(worldDist, 0.0) * UW_FOG_DENSITY);
-#else
-        return 1.0 - waterAvg(waterTransmittance(worldDist));
-#endif
+        return 1.0 - luminance(waterTransmittance(worldDist));
     }
     // thicker haze along the ground than when looking up through the atmosphere
     float density = mix(AERIAL_FOG_DENSITY, AERIAL_FOG_DENSITY_RAIN, gWet)
@@ -74,7 +68,7 @@ float calcFogAmount(float worldDist, vec3 viewDir) {
 // Colour of the haze: the sky seen along the (horizon clamped) view direction.
 vec3 calcAerialColor(vec3 viewDir) {
     if (isUnderwaterFog()) {
-        return waterFogColor(viewDir);
+        return waterFogColor();
     }
     vec3 d = viewDir;
     d.y = max(d.y, 0.0);
@@ -84,7 +78,7 @@ vec3 calcAerialColor(vec3 viewDir) {
 // Aerial perspective on a surface at distance dist, seen in direction viewDir.
 vec3 applyAerial(vec3 color, vec3 viewDir, float dist) {
     if (isUnderwaterFog() && !g_airOnly) {
-        return applyWaterFog(color, dist, viewDir);      // same function the water pass uses from outside
+        return waterFog(color, dist);
     }
     vec3 w = atmAerialWeight(viewDir, AERIAL_DEPTH, calcFogAmount(dist, viewDir));
     vec3 haze = toLinear(w);
@@ -112,7 +106,7 @@ vec3 calcOpenSkyColor(vec3 viewDir) {
 // Sky for pixels with no geometry.
 vec3 calcSkyOrFogColor(vec3 viewDir) {
     if (isUnderwaterFog()) {
-        return waterFogColor(viewDir);
+        return waterFogColor();
     }
     return calcOpenSkyColor(viewDir);
 }

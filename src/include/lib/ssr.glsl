@@ -215,11 +215,5 @@ float traceSSR(sampler2D depthTex, sampler2D normalTex, vec3 origin, vec3 dir,
     return ssrMarch(depthTex, normalTex, origin, dir, vec2(textureSize(depthTex, 0)), SSR_MAX_DIST, SSR_REFINE_STEPS, 0.5, hitUv, hitDist);
 }
 
-// Mirror of the water surface: thin objects only (see SSR_WATER_THICK_*).
-float traceSSRWater(sampler2D depthTex, sampler2D normalTex, vec3 origin, vec3 dir,
-    out vec2 hitUv, out float hitDist) {
-    return ssrMarchT(depthTex, normalTex, origin, dir, vec2(textureSize(depthTex, 0)), SSR_MAX_DIST, SSR_REFINE_STEPS, 0.5,
-        SSR_WATER_THICK_ABS, SSR_WATER_THICK_REL, hitUv, hitDist);
-}
 
 #endif

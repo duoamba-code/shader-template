@@ -69,7 +69,7 @@
 #define CL_W 16384.0
 #define CL_S 3600.0
 
-#include "water_common.glsl"   // declares s_CausticsTexture + WorldOrigin
+#include "caustics_atlas.glsl"   // s_CausticsTexture + WorldOrigin
 
 vec3 clSlice(float k, vec2 uv) {
     vec2 px = vec2(mod(k, 8.0), floor(k / 8.0)) * 64.0 + 1.0 + uv * 62.0;

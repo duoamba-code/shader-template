@@ -87,24 +87,12 @@ layout(location = 0) out uvec4 fragData0;
 layout(location = 1) out vec4 fragData1;
 layout(location = 2) out vec4 fragData2;
 
-#include "lib/water_common.glsl"
-#include "lib/water_waves.glsl"
 
 void main() {
     vec3 fNormal = gl_FrontFacing ? -v_normal : v_normal;
     fNormal = normalize(fNormal);
 
-    // Flat water normal, perturbed by the wave normal maps on upward facing surfaces.
-    vec3 waterNormal = fNormal;
-#if WAVE_ENABLED
-    if (abs(fNormal.y) > 0.9) {
-        vec2 wp = v_worldPos.xz + WAVE_WORLD_SIGN * WorldOrigin.xz;
-        vec3 wn = waveNormal(wp, ViewPositionAndTime.w);
-        float fade = smoothstep(WAVE_FADE_START, WAVE_FADE_END, length(v_worldPos));
-        wn = normalize(mix(wn, vec3(0.0, 1.0, 0.0), fade));
-        waterNormal = normalize(vec3(wn.x, wn.y * sign(fNormal.y), wn.z));
-    }
-#endif
+    vec3 waterNormal = fNormal;   // tanpa gelombang
 
     uvec2 packedLight = packLight(swLightColor(v_lightColor, v_lightmapUV.r));
 

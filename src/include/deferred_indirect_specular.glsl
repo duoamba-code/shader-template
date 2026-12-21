@@ -165,11 +165,9 @@ void main() {
                 float a = min(clamp(waterSurfaceAlpha(normal, worldDir, length(worldPos)), 0.0, 1.0), UW_ALPHA_CAP);
                 // a hit REPLACES the fog colour (no adding, no fog on top); a miss is exactly the fog colour
                 vec3 fogC = waterFogColor(worldDir);
-                // fix 99: limit the hit (hue kept), otherwise SSR re-reads its own boosted result every frame and blows up
-                vec3 hitC = ssr.rgb * min(1.0, UW_SSR_MAX * luminance(fogC) / max(luminance(ssr.rgb), 1e-5));
-                vec3 mirror = mix(fogC, hitC, smoothstep(0.0, 0.6, ssr.a));
-                // the water pass multiplies this by (1 - a)
-                outColor = mirror * (a / (1.0 - a));
+                vec3 mirror = mix(fogC, ssr.rgb, smoothstep(0.0, 0.6, ssr.a));
+                // fix 101: this pass is added AFTER the water pass (Mirai relies on that), so nothing dims it: no a/(1-a) gain
+                outColor = mirror * a;
             }
 #else
             if (isWaterSurface) {

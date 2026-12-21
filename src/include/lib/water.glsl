@@ -7,6 +7,7 @@
 // Perlu uniform SunDir, SunColor.
 
 #include "common.glsl"
+#include "atmosphere.glsl"
 #include "lighting.glsl"
 
 #define WATER_EXT vec3(0.85, 0.28, 0.20)                    // Mirai
@@ -28,21 +29,44 @@ float waterEye() {
 #endif
 }
 
-// Tidak tergantung arah: itu yang membuat sambungannya tidak terlihat.
-vec3 waterFogColor() {
+// Warna fog = SEUS (kode shader sebelumnya, uwSeusFogColor): hue (0.05, 0.8, 1.0), lebih gelap kalau melihat ke bawah, redup oleh cahaya di mata,
+// biru gelap makin dalam, kilau menuju matahari. dir = arah sinar (kamera -> piksel).
+#define UW_FOG_HUE vec3(0.05, 0.80, 1.00)
+#define UW_FOG_BRIGHT 0.22        // kecerahan warna fog x cahaya medium (siang / malam / hujan ikut)
+#define UW_FOG_DOWN_MIN 0.45      // lantai faktor gelap-ke-bawah (dir.y * 0.5 + 0.5)
+#define UW_EYE_MIN 0.30           // lantai cahaya mata
+#define UW_DEPTH_TINT vec3(0.396, 0.7128, 0.99)
+#define UW_SUN_SCATTER 4.0        // kilau fog menuju matahari
+#define UW_SCATTER_MAX 8.0
+#define UW_SUN_IOR 1.33
+vec3 waterFogColor(vec3 dir) {
     vec3 sun, sky;
     calcBaseLighting(SunDir.xyz, -SunDir.xyz, SunColor.r, sun, sky);
-    return WATER_SCATTER * (luminance(sun) + luminance(sky)) * WATER_FOG_BRIGHT * waterEye();
+    float lum = luminance(sun) + luminance(sky);
+    float eye = max(waterEye(), UW_EYE_MIN);
+    float upK = max(dir.y * 0.5 + 0.5, UW_FOG_DOWN_MIN);
+    vec3 col = UW_FOG_HUE * (lum * UW_FOG_BRIGHT * upK);
+    // kilau menuju matahari: sinar matahari di dalam air melawan arah pandang
+    vec3 sunW = refract(-gLig, vec3(0.0, 1.0, 0.0), 1.0 / UW_SUN_IOR);
+    float scat = 1.0 / (clamp(dot(sunW, dir) * 0.5 + 0.5, 0.0, 1.0) * 20.0 + 0.1);
+    float sunK = smoothstep(0.0, 0.25, gLig.y) * (1.0 - 0.95 * gWet);
+    col *= 1.0 + min(scat * UW_SUN_SCATTER, UW_SCATTER_MAX) * sunK;
+    col *= eye;
+    col *= pow(UW_DEPTH_TINT, vec3(0.2 + (1.0 - eye)));
+    return col;
 }
+// tanpa arah (mendatar)
+vec3 waterFogColor() { return waterFogColor(vec3(0.0, 0.0, 1.0)); }
 
 vec3 waterTransmittance(float d) {
     return exp(-WATER_EXT * max(d, 0.0));
 }
 
-vec3 waterFog(vec3 color, float d) {
+vec3 waterFog(vec3 color, float d, vec3 dir) {
     vec3 t = waterTransmittance(d);
-    return color * t + waterFogColor() * (1.0 - t);
+    return color * t + waterFogColor(dir) * (1.0 - t);
 }
+vec3 waterFog(vec3 color, float d) { return waterFog(color, d, vec3(0.0, 0.0, 1.0)); }
 
 // Snell (rumus Mirai): opacity permukaan dilihat dari bawah. 0 = jendela, 1 = warna fog.
 float waterSurfaceAlpha(vec3 n, vec3 dir, float dist) {

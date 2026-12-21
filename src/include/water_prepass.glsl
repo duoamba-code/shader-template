@@ -106,8 +106,10 @@ void main() {
 
     // gelombang Mirai: tinggi di posisi absolut dunia, beda hingga mengecil dengan jarak (jauh = halus)
     vec2 position = v_worldPos.xz - WorldOrigin.xz;
-    float d = exp(-length(v_worldPos) * 0.025) * 0.05;
-    vec3 waterNormal = tbn * calcWaterNormal(position, Time.x, d);
+    // gelombang shader sebelumnya (4 normal map atlas), datar di kejauhan; ruang tangent: x = dunia x, y = dunia z, z = atas
+    vec3 wn = waveNormal(position, Time.x);
+    wn = normalize(mix(wn, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, length(v_worldPos))));
+    vec3 waterNormal = tbn * vec3(wn.x, wn.z, wn.y);
 
     uvec2 packedLight = packLight(swLightColor(v_lightColor, v_lightmapUV.r));
 

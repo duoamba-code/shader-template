@@ -68,7 +68,7 @@ float calcFogAmount(float worldDist, vec3 viewDir) {
 // Colour of the haze: the sky seen along the (horizon clamped) view direction.
 vec3 calcAerialColor(vec3 viewDir) {
     if (isUnderwaterFog()) {
-        return waterFogColor();
+        return waterFogColor(viewDir);
     }
     vec3 d = viewDir;
     d.y = max(d.y, 0.0);
@@ -78,7 +78,7 @@ vec3 calcAerialColor(vec3 viewDir) {
 // Aerial perspective on a surface at distance dist, seen in direction viewDir.
 vec3 applyAerial(vec3 color, vec3 viewDir, float dist) {
     if (isUnderwaterFog() && !g_airOnly) {
-        return waterFog(color, dist);
+        return waterFog(color, dist, viewDir);
     }
     vec3 w = atmAerialWeight(viewDir, AERIAL_DEPTH, calcFogAmount(dist, viewDir));
     vec3 haze = toLinear(w);
@@ -106,7 +106,7 @@ vec3 calcOpenSkyColor(vec3 viewDir) {
 // Sky for pixels with no geometry.
 vec3 calcSkyOrFogColor(vec3 viewDir) {
     if (isUnderwaterFog()) {
-        return waterFogColor();
+        return waterFogColor(viewDir);
     }
     return calcOpenSkyColor(viewDir);
 }

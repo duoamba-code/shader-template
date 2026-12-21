@@ -158,7 +158,8 @@ void main() {
             // caustic (Mirai): di dalam badan air, cahaya langsung dikalikan pola caustic. Kamera di dalam air: hanya caustic
             // (+ 0.1) yang lolos; dilihat dari luar (dasar air): 1 + caustic.
             if (waterBodyMask < 1.0) {
-                float caustic = calcCaustic(worldPos - WorldOrigin.xyz, lightDir, Time.x) * PI;
+                // caustic Gerstner (kode shader sebelumnya): rata-rata 1, pola di piksel itu sendiri, memudar dengan jarak
+                float caustic = waterCaustic((worldPos - WorldOrigin.xyz).xz, Time.x, length(worldPos) * 0.0015, CAUSTIC_CONTRAST);
                 direct *= (FogAndDistanceControl.r < EPS_4) ? caustic + 0.1 : caustic + 1.0;
 #if CAUSTIC_DEBUG
                 direct = vec3(caustic) * 0.3;   // pola caustic saja (badan air)
@@ -277,6 +278,7 @@ uniform vec4 SubPixelOffset;
 SAMPLER2D(s_SceneDepth);
 SAMPLER2D(s_DiffuseLighting);
 SAMPLER2D(s_SpecularLighting);
+SAMPLER2D(s_WaterDepth);
 SAMPLER2D(s_PreviousFrameAverageLuminance);
 SAMPLER2D(s_ColorMetalnessSubsurface);
 SAMPLER2D(s_Normal);
@@ -302,6 +304,49 @@ bool waterBodyAt(vec2 uv) {
     return texture(s_SpecularLighting, uv).r < 1.0;
 }
 
+// ---- Refraction + blur of the bed seen through the water (the earlier shader, fix 82) -------------------------------------------------
+#define REFRACT_AMOUNT 1.0         // 1 = physical bend (IOR 1.33), 0 = off
+#define REFRACT_TIME 0.45          // wave speed used for the refraction (1 = same as the surface); small = slow sway
+#define REFRACT_STRENGTH 0.2275    // SEUS: refractAmount 0.125 x refractionAmount 1.82. Screen slide (uv) per unit of wave tilt, divided by the depth of the surface
+#define REFRACT_DEPTH 1.0          // water depth (blocks) that gives the full slide; shallower water slides less
+#define REFRACT_NEAR 1.0           // blocks: the depth divisor never goes below this
+#define REFRACT_ABERR 1            // 1 = SEUS chromatic aberration: R / G / B slide by 1.82 / 2.02 / 2.22 (3 fetches per tap)
+#define REFRACT_ABERR_G 1.1099
+#define REFRACT_ABERR_B 1.2198
+#define REFRACT_BLUR 3.0           // pixels of blur at full depth (0 = off)
+#define REFRACT_BLUR_DENSITY 0.4   // blur = REFRACT_BLUR * (1 - exp(-water path * this))
+#define REFRACT_BELOW 0.4          // blocks below the surface over which the slide is let in (no cut at the waterline of a shore)
+#define REFRACT_EDGE 0.18          // screen border (uv) over which the bend fades to nothing
+#define REFRACT_SOFT 0.6           // 0 = all wave layers, 1 = only the big waves (smoother)
+
+vec3 refractTap(vec2 uvR, vec2 uvG, vec2 uvB, vec2 o) {
+    vec2 lo = vec2(0.002);
+    vec2 hi = vec2(0.998);
+#if REFRACT_ABERR
+    return vec3(textureLod(s_DiffuseLighting, clamp(uvR + o, lo, hi), 0.0).r,
+                textureLod(s_DiffuseLighting, clamp(uvG + o, lo, hi), 0.0).g,
+                textureLod(s_DiffuseLighting, clamp(uvB + o, lo, hi), 0.0).b);
+#else
+    return textureLod(s_DiffuseLighting, clamp(uvR + o, lo, hi), 0.0).rgb;
+#endif
+}
+
+vec3 refractFetch(vec2 uvc, vec2 slide, float blurPx) {
+    bool bend = dot(slide, slide) > 1e-12;
+    if (blurPx < 0.01 && !bend) return textureLod(s_DiffuseLighting, uvc, 0.0).rgb;
+    vec2 uvG = uvc + slide * (REFRACT_ABERR_G - 1.0);
+    vec2 uvB = uvc + slide * (REFRACT_ABERR_B - 1.0);
+    if (blurPx < 0.01) return refractTap(uvc, uvG, uvB, vec2(0.0));
+    vec2 res = vec2(textureSize(s_DiffuseLighting, 0));
+    vec2 b = vec2(blurPx * 0.70710678) / res;
+    vec3 acc = refractTap(uvc, uvG, uvB, vec2(0.0)) * 2.0;
+    acc += refractTap(uvc, uvG, uvB, vec2( b.x,  b.y));
+    acc += refractTap(uvc, uvG, uvB, vec2(-b.x,  b.y));
+    acc += refractTap(uvc, uvG, uvB, vec2( b.x, -b.y));
+    acc += refractTap(uvc, uvG, uvB, vec2(-b.x, -b.y));
+    return acc / 6.0;
+}
+
 // deteksi sama dengan Mirai: hanya mask badan air (juga untuk piksel langit)
 void main() {
     bool uwCam = isUnderwaterFog();
@@ -319,13 +364,53 @@ void main() {
     g_airOnly = !uwWater;
     initAtmosphere();
 
+    // Bed seen through the water from outside: the ray is bent at the REAL surface (WaterDepth) by the wave tilt, the colour is read where it lands,
+    // blurred by the depth of the water (the earlier shader's code). Nothing here uses a height: only WaterDepth and SceneDepth.
+    vec2 colUv = uv;
+    vec2 refrSlide = vec2(0.0);
+    float refrBlur = 0.0;
+    float wdepthR = sampleDepth(s_WaterDepth, uv);
+    if (!uwCam && wetGeo && waterDepthValid(wdepthR, depth)) {
+        vec3 S = projToWorld(vec3(v_projPos, wdepthR), u_invViewProj);
+        float surfDistOut = length(S);
+        if (surfDistOut <= dist + 0.01) {
+            vec2 uv0 = uv;
+            float straightPath = max(dist - surfDistOut, 0.0);
+            vec3 wn = waveNormalSoft(S.xz + WAVE_WORLD_SIGN * WorldOrigin.xz, waterTime() * REFRACT_TIME, REFRACT_SOFT);
+            wn = normalize(mix(wn, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, surfDistOut)));
+            vec2 tilt = (u_view * vec4(0.0, 1.0, 0.0, 0.0)).xy - (u_view * vec4(wn, 0.0)).xy;
+            float surfLin = abs((u_view * vec4(S, 0.0)).z);
+            float k = clamp01(straightPath * REFRACT_DEPTH) * REFRACT_STRENGTH / max(surfLin, REFRACT_NEAR);
+            float bendEdge = smoothstep(0.0, REFRACT_EDGE, min(min(uv0.x, 1.0 - uv0.x), min(uv0.y, 1.0 - uv0.y)));
+            vec2 slide = ssrNdcToUv(tilt * (2.0 * k * bendEdge * REFRACT_AMOUNT)) - ssrNdcToUv(vec2(0.0));
+            vec2 uvR = clamp(uv0 + slide, vec2(0.002), vec2(0.998));
+            float sdR = sampleDepth(s_SceneDepth, uvR);
+            float wR = 0.0;
+            if (sdR < 1.0) {
+                vec3 pR = projToWorld(vec3(ssrUvToNdc(uvR), sdR), u_invViewProj);
+                // allowed where the new pixel is below the surface and behind it (not a block that stands in the water or in front of it)
+                wR = smoothstep(0.0, REFRACT_BELOW, S.y - pR.y) * smoothstep(surfDistOut, surfDistOut + 0.6, length(pR));
+            }
+            vec2 uvF = mix(uv0, uvR, wR);
+            float sdF = sampleDepth(s_SceneDepth, uvF);
+            if (wR > 0.001 && sdF < 1.0) {
+                colUv = uvF;
+                refrSlide = uvF - uv0;
+                float pathF = max(length(projToWorld(vec3(ssrUvToNdc(uvF), sdF), u_invViewProj) - S), 0.0);
+                refrBlur = REFRACT_BLUR * (1.0 - exp(-pathF * REFRACT_BLUR_DENSITY));
+            } else {
+                refrBlur = REFRACT_BLUR * (1.0 - exp(-straightPath * REFRACT_BLUR_DENSITY));
+            }
+        }
+    }
+
     vec3 outColor = vec3(0.0);
     if (hasGeo) {
-        outColor = max(san(textureLod(s_DiffuseLighting, uv, 0.0).rgb), vec3(0.0));
+        outColor = max(san(refractFetch(colUv, refrSlide, refrBlur)), vec3(0.0));
     }
 
     if (uwWater) {
-        outColor = hasGeo ? waterFog(outColor, dist) : waterFogColor();
+        outColor = hasGeo ? waterFog(outColor, dist, viewDir) : waterFogColor(viewDir);
     } else if (!hasGeo) {
         outColor = calcSkyOrFogColor(viewDir);
     } else if (!waterBody) {

@@ -49,6 +49,7 @@ SAMPLER2D(s_SceneDepth);
 SAMPLER2D(s_WaterDepth);
 SAMPLER2D(s_PreviousFrameAverageLuminance);
 SAMPLER2D(s_Normal);
+USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 
 #include "lib/common.glsl"
 #include "lib/space_transf.glsl"
@@ -66,6 +67,8 @@ out vec4 fragColor;
 #define WATER_SURFACE_ALPHA 0.5   // Mirai: opacity air dilihat dari luar
 #define WATER_ALPHA_MAX 0.65      // fix 89: alpha dari atas tidak pernah lebih dari ini. Refleksi air (SSR + probe, DeferredIndirectSpecular) sudah ada di scene
                                   // saat pass ini menimpa dengan (1 - alpha); alpha mendekati 1 di air dalam menghapusnya sepenuhnya. 1.0 = perilaku lama.
+#define WATER_F0 0.02             // Fresnel dasar air (dari atas)
+#define WATER_REFL_STRENGTH 1.0   // kekuatan refleksi langit + awan (kode shader sebelumnya)
 #define WATER_DEBUG 0             // 1 = warnai semua piksel yang digambar pass ini (ungu)
 #define WATER_WAVE_DEBUG 0        // 1 = tampilkan normal gelombang (rgb = n * 0.5 + 0.5): gelombang terlihat tanpa refleksi
 
@@ -80,7 +83,7 @@ void main() {
     initAtmosphere();
 
     float alpha;
-    vec3 color = waterFogColor();
+    vec3 color = waterFogColor(isUnderwaterFog() ? dir : vec3(0.0, 0.0, 1.0));
     float rayLen = dist;
 
     if (isUnderwaterFog()) {
@@ -95,6 +98,27 @@ void main() {
             alpha = min(mix(WATER_SURFACE_ALPHA, 1.0, 1.0 - luminance(waterTransmittance(rayLen))), WATER_ALPHA_MAX);
         }
         color = applyAerial(color, dir, dist) * alpha;
+
+        // Refleksi langit + awan permukaan air (kode shader sebelumnya): langit atmosfer + awan asli di arah pantulan dari normal gelombang
+        // (water_prepass.glsl), Fresnel Schlick, hanya kalau terbuka ke langit (sky light) dan sinar pantul ke atas.
+        vec3 n = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
+        if (n.y < 0.0) n = -n;
+        vec3 R = reflect(dir, n);
+        float nDotV = clamp01(dot(n, -dir));
+        float F = WATER_F0 + (1.0 - WATER_F0) * pow(1.0 - nDotV, 5.0);
+        float skyLm = float(texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(gl_FragCoord.xy), 0).a & 0xFFu) / 255.0;
+        float reflVis = smoothstep(-0.02, 0.12, R.y) * smoothstep(0.5, 1.0, skyLm);
+        if (reflVis > 0.0) {
+            // Sky + SSR of the surface come from DeferredIndirectSpecular (probe + SSR, Mirai) and are already in the scene. The probe has no clouds:
+            // only the cloud layer of the earlier shader is added here (positive part = what the clouds add over the sky).
+            vec3 sky = calcAerialColor(R);
+            vec3 refl = sky;
+#if CLOUD_ENABLED
+            if (isOverworld(FogSkyBlend.g))
+                refl = applyClouds(sky, pos, R, 1e6, gl_FragCoord.xy, vec2(0.0), CLOUD_REFL_STEPS, CLOUD_REFL_LSTEPS);
+#endif
+            color += max(refl - sky, vec3(0.0)) * (F * reflVis * WATER_REFL_STRENGTH);
+        }
     }
 
     color += waterRays(isUnderwaterFog() ? vec3(0.0) : pos, dir, rayLen, gl_FragCoord.xy, vec4(0.0));

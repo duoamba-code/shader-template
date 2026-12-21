@@ -82,4 +82,6 @@ float calcCaustic(vec3 position, vec3 lightDir, float time) {
     return calcCausticN(position, lightDir, time, WAVE_OCTAVES);
 }
 
+#include "water_classic.glsl"
+
 #endif

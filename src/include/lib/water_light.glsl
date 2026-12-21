@@ -30,7 +30,7 @@ vec3 waterRays(vec3 origin, vec3 dir, float len, vec2 fragCoord, vec4 subPixel) 
         float t = (float(i) + jitter) * dt;
         vec3 p = origin + dir * t;
         // pola caustic yang sama dengan permukaan, 3 oktaf (12 langkah x 10 oktaf terlalu mahal)
-        float strand = calcCausticN(p + WAVE_WORLD_SIGN * WorldOrigin.xyz, l, waterTime(), 3);
+        float strand = (waterCaustic((p + WAVE_WORLD_SIGN * WorldOrigin.xyz).xz, waterTime(), 0.0, CAUSTIC_CONTRAST) - 0.35) * 0.3;   // kaustik shader sebelumnya (Gerstner), disetarakan ke 0..~1
         lit += volShadow(p) * (0.25 + 2.0 * strand) * exp(-WATER_RAY_EXT * t) * dt;
     }
     return sun * WATER_SCATTER * (lit * volPhase(dot(dir, l), 0.5) * up * WATER_RAY_STRENGTH * waterEye());

@@ -22,6 +22,8 @@ layout(location = 0) out vec3 v_normal;
 layout(location = 1) out vec3 v_worldPos;
 #if DEPTH_AND_NORMAL_PASS
 #else
+layout(location = 2) out vec3 v_tangent;
+layout(location = 3) out vec3 v_bitangent;
 layout(location = 4) out vec3 v_lightColor;
 layout(location = 5) out vec2 v_lightmapUV;
 #endif
@@ -43,6 +45,8 @@ void main() {
     Texcoord1Data data = unpackTexcoord1(a_texcoord1);
     v_lightColor = data.lightData * (a_normal.w * 0.5 + 0.5);
     v_lightmapUV = data.lightmapUV;
+    v_tangent = (u_model[0] * vec4(a_tangent.xyz, 0.0)).xyz;
+    v_bitangent = (u_model[0] * vec4(cross(a_normal.xyz, a_tangent.xyz) * a_tangent.w, 0.0)).xyz;
 #endif
 #endif
 
@@ -73,13 +77,19 @@ void main() {
 #endif //DEPTH_AND_NORMAL_PASS
 
 #if DO_WATER_SURFACE_BUFFER_PASS
+uniform vec4 WorldOrigin;
+uniform vec4 Time;
+
 #include "lib/common.glsl"
 #include "lib/taau_utils.glsl"
 #include "lib/gbuffer_utils.glsl"
 #include "lib/materials.glsl"
+#include "lib/water_wave.glsl"
 
 layout(location = 0) in vec3 v_normal;
 layout(location = 1) in vec3 v_worldPos;
+layout(location = 2) in vec3 v_tangent;
+layout(location = 3) in vec3 v_bitangent;
 layout(location = 4) in vec3 v_lightColor;
 layout(location = 5) in vec2 v_lightmapUV;
 
@@ -92,7 +102,12 @@ void main() {
     vec3 fNormal = gl_FrontFacing ? -v_normal : v_normal;
     fNormal = normalize(fNormal);
 
-    vec3 waterNormal = fNormal;   // tanpa gelombang
+    mat3 tbn = mat3(normalize(v_tangent), normalize(v_bitangent), fNormal);
+
+    // gelombang Mirai: tinggi di posisi absolut dunia, beda hingga mengecil dengan jarak (jauh = halus)
+    vec2 position = v_worldPos.xz - WorldOrigin.xz;
+    float d = exp(-length(v_worldPos) * 0.025) * 0.05;
+    vec3 waterNormal = tbn * calcWaterNormal(position, Time.x, d);
 
     uvec2 packedLight = packLight(swLightColor(v_lightColor, v_lightmapUV.r));
 

@@ -1,23 +1,23 @@
-# Fix 87 (di atas fix 86): tanpa tebakan tinggi permukaan, Snell window menempel ke permukaan, SSR kembali
+# Fix 87 — langkah 1: gelombang + caustic dari Mirai (belum dikompilasi)
 
-Belum dikompilasi (tidak ada Lazurite / Albite di sandbox).
+Berdasarkan shader-water-fix86 (__1_). Langkah berikutnya (belum dikerjakan): 2) fog air / underwater, 3) refleksi air (SSR cara Mirai + alpha Mirai).
 
-## 1. Tebakan tinggi permukaan dibuang (`lib/water_surface_y.glsl`)
-`uwEstimateSurfaceY()` / `g_uwSurfY` (6 tap layar -> satu "tinggi air") dihapus. Itu penyebab garis yang mengikuti player: bidang jendela Snell, titik asal cermin, dan batas langit bawah air
-ikut bergeser saat tap berganti. `UW_WAVE_PLANE_Y*`, `UW_SURFACE_DROP_W`, `UW_WATERLINE_SEARCH` (tebakan garis air dari sky light) ikut mati.
-Di bawah air tidak ada lagi yang butuh tinggi: fog dan langit hanya fungsi jarak + arah pandang.
+## File baru
+- `lib/water_wave.glsl`: rumus Mirai (https://www.shadertoy.com/view/MdXyzX): `waves1` (normal), `waves2` + `calcCaustic` (caustic), `calcWaterNormal`.
+  Tambahan satu-satunya: parameter oktaf (`calcCausticN`) agar ray march sinar air bisa memakai 3 oktaf; 10 = Mirai.
+- `materials/DeferredMixedResolutionLightingPrepass/uniforms/Time.json`: pass lighting butuh `Time` (seperti Mirai); json vanilla pass itu tidak punya.
 
-## 2. Snell window menempel ke permukaan (`UW_SNELL_REAL_SURFACE 1`)
-Gelombang jendela dicari di titik permukaan ASLI (WaterDepth, tetap di dunia, tidak ikut naik/turun player) bila valid; kalau tidak ada, titik yang hanya bergantung arah pandang
-(`UW_SNELL_FIXED_DEPTH`). Pass akhir dan pass air memakai kondisi yang sama.
+## Gelombang (water_prepass.glsl)
+- Vertex mengeluarkan `v_tangent` / `v_bitangent` (location 2, 3), fragment membangun TBN.
+- `waterNormal = tbn * calcWaterNormal(posisiAbsolut, Time.x, d)`, `d = exp(-jarak * 0.025) * 0.05` (jauh = lebih halus). Posisi absolut = `worldPos.xz - WorldOrigin.xz`.
+- Tidak ada riak hujan (Mirai punya; belum diminta).
 
-## 3. Langit bawah air menyatu dengan fog
-- Jendela dimulai di `viewDir.y > UW_WINDOW_MIN_Y (0.0)`, bukan 0.03.
-- Cermin dari bawah: warna "meleset" = `waterFogColor(viewDir)` (fog arah yang sama dengan langit dan terrain jauh di sampingnya), bukan fog arah pantulan (lebih gelap).
-- Bobot cermin dan riak dikali `horizonK = smoothstep(0, 0.08, viewDir.y)`: di horizon cermin = fog, tidak ada garis.
-- Kedalaman hit cermin dari sky light pixel hit, bukan dari tinggi permukaan tebakan. Blur bawah air hanya untuk piksel air.
+## Caustic (deferred_mixed_resolution.glsl, lighting prepass)
+- Di dalam badan air (`waterBodyMask < 1`) cahaya LANGSUNG dikalikan `calcCaustic(...) * PI`: kamera di dalam air (`FogAndDistanceControl.r < EPS_4`) `+ 0.1`, dari luar `+ 1.0`. Persis Mirai.
+- Pass akhir tidak lagi mengalikan warna terang dengan caustic (`waterApplyCaustic` dihapus); ambient tidak ikut kena caustic.
+- Sinar air (`waterRays`) memakai pola caustic yang sama (3 oktaf) dan jam `Time.x`.
 
-## 4. SSR air kembali
-Penyebab: fix 86 menyerahkan piksel tanpa texel WaterDepth (fallback) ke pass air, yang hanya punya cermin langit tanpa SSR. Sekarang `outsideSurfaceOverBed()` (satu fungsi, dipakai kedua pass)
-memberi bidang di atas pixel dasar (dasar + kedalaman sky light, harus di depan dasar sepanjang ray, tanpa tinggi kamera) dan PASS AKHIR menggambar cermin SSR + langit + awan untuk semuanya.
-Pass air: `finalMirrors = wdOk || seaFallback`, jadi tetap satu cermin per piksel.
+## Catatan
+- Satu jam untuk semuanya: `Time.x` (bukan `waterTime()`), supaya gelombang dan caustic berjalan bersamaan.
+- Biaya: normal gelombang = 3 x 10 oktaf per piksel air; caustic = 10 oktaf per piksel di badan air.
+- Orientasi normal gelombang bergantung pada tangent mesh air (sama seperti Mirai). Kalau gelombang tampak miring ke arah salah, cek `v_tangent`.

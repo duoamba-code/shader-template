@@ -79,6 +79,9 @@ void main() {
 uniform vec4 DirectionalLightSourceWorldSpaceDirection;
 uniform vec4 FogSkyBlend;
 uniform vec4 AmbientLightParams;
+uniform vec4 FogAndDistanceControl;
+uniform vec4 WorldOrigin;
+uniform vec4 Time;                // uniform tambahan: materials/DeferredMixedResolutionLightingPrepass/uniforms/Time.json (seperti Mirai)
 
 SAMPLER2D(s_ColorMetalnessSubsurface);
 SAMPLER2D(s_Normal);
@@ -90,6 +93,7 @@ USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 #include "lib/space_transf.glsl"
 #include "lib/direct_light.glsl"
 #include "lib/ambient.glsl"
+#include "lib/water_wave.glsl"
 
 layout(location = 1) flat in vec3 v_scatterColor;
 layout(location = 2) flat in vec3 v_absorbColor;
@@ -122,7 +126,8 @@ void main() {
 
     fragData0 = vec4(0.0);
     // water body mask (0 = inside water, 1 = not), the same trick Mirai uses; read by the final pass as s_SpecularLighting.r
-    fragData1 = vec4(texture(s_CausticsMultiplier, v_texcoord0).r, 0.0, 0.0, 1.0);
+    float waterBodyMask = texture(s_CausticsMultiplier, v_texcoord0).r;
+    fragData1 = vec4(waterBodyMask, 0.0, 0.0, 1.0);
 
     if (depth < 1.0) {
         fragData0 = vec4(alwaysLit, 1.0);
@@ -134,7 +139,7 @@ void main() {
             vec3 lightDir = DirectionalLightSourceWorldSpaceDirection.xyz;
 
             float shadow, lambert;
-            fragData0.rgb += calcDirectionalLightPBR(
+            vec3 direct = calcDirectionalLightPBR(
                 diffuseColor,
                 f0,
                 roughness,
@@ -148,6 +153,14 @@ void main() {
                 shadow,
                 lambert
             );
+
+            // caustic (Mirai): di dalam badan air, cahaya langsung dikalikan pola caustic. Kamera di dalam air: hanya caustic
+            // (+ 0.1) yang lolos; dilihat dari luar (dasar air): 1 + caustic.
+            if (waterBodyMask < 1.0) {
+                float caustic = calcCaustic(worldPos - WorldOrigin.xyz, lightDir, Time.x) * PI;
+                direct *= (FogAndDistanceControl.r < EPS_4) ? caustic + 0.1 : caustic + 1.0;
+            }
+            fragData0.rgb += direct;
 
             // shadow x Lambert on the sky ambient: the ambient pass adds the full sky ambient,
             // this removes the part that a surface turned away from the light does not get.
@@ -305,9 +318,6 @@ void main() {
     vec3 outColor = vec3(0.0);
     if (hasGeo) {
         outColor = max(san(textureLod(s_DiffuseLighting, uv, 0.0).rgb), vec3(0.0));
-        if (waterBody) {
-            outColor = waterApplyCaustic(outColor, worldPos, octToNdirSnorm(texture(s_Normal, uv).rg));
-        }
     }
 
     if (uwWater) {

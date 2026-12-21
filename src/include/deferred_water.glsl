@@ -64,6 +64,8 @@ layout(location = 1) in vec2 v_projPos;
 out vec4 fragColor;
 
 #define WATER_SURFACE_ALPHA 0.5   // Mirai: opacity air dilihat dari luar
+#define WATER_ALPHA_MAX 0.65      // fix 89: alpha dari atas tidak pernah lebih dari ini. Refleksi air (SSR + probe, DeferredIndirectSpecular) sudah ada di scene
+                                  // saat pass ini menimpa dengan (1 - alpha); alpha mendekati 1 di air dalam menghapusnya sepenuhnya. 1.0 = perilaku lama.
 #define WATER_DEBUG 0             // 1 = warnai semua piksel yang digambar pass ini (ungu)
 #define WATER_WAVE_DEBUG 0        // 1 = tampilkan normal gelombang (rgb = n * 0.5 + 0.5): gelombang terlihat tanpa refleksi
 
@@ -90,7 +92,7 @@ void main() {
         rayLen = 4.0;
         if (hasBed) {
             rayLen = distance(projToWorld(vec3(v_projPos, depth), u_invViewProj), pos);
-            alpha = mix(WATER_SURFACE_ALPHA, 1.0, 1.0 - luminance(waterTransmittance(rayLen)));
+            alpha = min(mix(WATER_SURFACE_ALPHA, 1.0, 1.0 - luminance(waterTransmittance(rayLen))), WATER_ALPHA_MAX);
         }
         color = applyAerial(color, dir, dist) * alpha;
     }

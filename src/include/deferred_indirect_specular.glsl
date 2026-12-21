@@ -149,7 +149,17 @@ void main() {
             ssr.a *= (INDIRECT_SSR_WEIGHT == 1 && SSRParameters.y > 0.0) ? SSRParameters.y : 1.0;
         }
 
-        if (!isWaterSurface && FogAndDistanceControl.r >= INDIRECT_UW_START_MAX) {
+        if (FogAndDistanceControl.r < INDIRECT_UW_START_MAX) {
+            // Mirai, under water: only the water surface seen from below reflects (total internal reflection), SSR only, strongest beyond the
+            // critical angle and close to the camera. (Mirai adds a tiny scatter colour here; the water pass already draws the medium colour.)
+            if (isWaterSurface) {
+                outColor = ssr.rgb * (ssr.a
+                    * smoothstep(0.8, 0.0, dot(normal, refract(worldDir, -normal, 1.333)))
+                    * exp(-length(worldPos) * 0.15));
+            }
+        } else {
+            // Mirai, above water: EVERY surface, the water surface included (its G-buffer data: albedo 0, roughness 0, the wave normal):
+            // sky probe + SSR, weighted by the BRDF LUT Fresnel inside indirectSpecular(). The waves of water_prepass.glsl show up here.
             float occluder = linearstep(0.85, 1.0, skyLightmap);
             outColor = indirectSpecular(
                 IBLParameters,

@@ -89,13 +89,17 @@ void main() {
 
     if (isUnderwaterFog()) {
         vec3 n = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
-        alpha = clamp01(waterSurfaceAlpha(n, dir, dist));
+        alpha = clamp01(waterWindowAlpha(n, dir));   // fix 102: no Fresnel floor on geometry that is not the water surface (the final pass already fogged it)
         color *= alpha;
 #if UW_MIRROR_IN_SPECULAR
         // water surface pixel (same test as DeferredIndirectSpecular): only dim what is behind it, the colour is already in the frame
         if (all(lessThan(texture(s_ColorMetalnessSubsurface, v_texcoord0), vec4(EPS_4)))) {
-            alpha = min(alpha, UW_ALPHA_CAP);
-            color = vec3(0.0);
+            // fix 102: the mirror part (alpha a) is added by DeferredIndirectSpecular. The window part (1 - a) is the sky seen through the water:
+            // haze it with the water between the camera and the surface, so the window melts into the water colour instead of being a cut-out.
+            float a = min(clamp01(waterSurfaceAlpha(n, dir, dist)), UW_ALPHA_CAP);   // identical to DeferredIndirectSpecular: the two passes must agree
+            float k = waterWindowHaze(dist);
+            alpha = a + (1.0 - a) * k;
+            color = waterFogColor(dir) * ((1.0 - a) * k);
         }
 #endif
     } else {

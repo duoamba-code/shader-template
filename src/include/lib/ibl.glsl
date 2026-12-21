@@ -42,13 +42,15 @@ vec3 indirectSpecular(
     float convType,
     float lastSpecIdx,
     float roughness,
-    float occluder
+    float occluder,
+    vec3 analyticSky,       // fix 102: sky computed from the pack's own atmosphere in the reflected direction
+    bool useAnalyticSky     // true = use it instead of the engine's probe (the probe of this pack is ONE flat colour)
 ) {
     vec3 ilight = vec3(0.0);
 
-    if (iblParams.r > 0.0) {
+    if (iblParams.r > 0.0 || useAnalyticSky) {
         vec3 reflectedDir = reflect(worldDir, normal);
-        vec3 skyProbe = calcProbeLighting(
+        vec3 skyProbe = useAnalyticSky ? analyticSky : calcProbeLighting(
             iblParams,
             reflectedDir,
             roughness,

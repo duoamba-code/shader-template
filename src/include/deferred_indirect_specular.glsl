@@ -10,6 +10,8 @@
 #define INDIRECT_SSR_GATE 1     // 1 = Mirai: SSR only when SSRParameters.r > 0 (engine flag). 0 = always read SSRTexture (this pack's SSR pass runs regardless)
 #define INDIRECT_SSR_WEIGHT 1   // 1 = like the original: SSR weight = confidence * SSRParameters.y
 #define INDIRECT_WATER_ABOVE 1  // 1 = Mirai (probe + SSR on the water surface seen from above, as in fix 89); 0 = not reflected here
+#define INDIRECT_ANALYTIC_SKY 1 // fix 102: 1 = the sky of every reflection (water, PBR blocks) is the pack's own atmosphere in the reflected direction, in the overworld.
+                                // The sky probe of this pack (sky_probe_deferred_shading.glsl) is a single flat colour, so the default reflection had no gradient, no horizon, no sun glow. 0 = old probe
 #define INDIRECT_DEBUG 0        // 2 = shows the SSR image alone (ssr.rgb * ssr.a, no Fresnel): bright where the SSR pass found a hit.
                                 // 1 = shows R: SSRParameters.r > 0, G: IBLParameters.r > 0, B: confidence of SSRTexture (added to the scene: if nothing shows, the output of this pass is not used)
 #define INDIRECT_UW_START_MAX 0.05   // fog start (blocks) below which the camera is under water: the same value as UW_DETECT_START_MAX (lib/fog.glsl); Mirai's 1e-4 is too small here
@@ -114,6 +116,15 @@ vec4 fetchSSRUpsampled(vec2 uv, float depthC, float slope) {
     return vec4(acc.rgb / acc.a, acc.a / wAll);
 }
 
+// fix 102: sky radiance for a reflection ray. Rough surfaces look at a direction pulled towards the normal (a cheap blur of a smooth sky).
+// Below the horizon the sky is the horizon colour, fading darker (a reflected ground).
+vec3 analyticReflSky(vec3 R, vec3 normal, float roughness) {
+    vec3 d = normalize(mix(R, normal, roughness * roughness));
+    float below = smoothstep(0.05, -0.30, d.y);
+    d.y = max(d.y, 0.0);
+    return hdrLimit(calcSkyColor(d), HDR_REFL_MAX) * mix(1.0, 0.35, below);
+}
+
 void main() {
     float depth = sampleDepth(s_SceneDepth, v_texcoord0);
     float depthSlope = abs(dFdx(depth)) + abs(dFdy(depth));   // uniform control flow (derivatives): how much the depth changes from pixel to pixel here
@@ -138,6 +149,7 @@ void main() {
         vec3 f0 = mix(DEFAULT_F0, albedo, metalness);
 
         vec3 normal = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
+        setupAtmosphere(SunDir.xyz, 1.0 - clamp(SunColor.r, 0.0, 1.0), 0.0);
 
         float exposure = texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r;
         float preExpMul = 1.0;
@@ -161,10 +173,10 @@ void main() {
             // critical angle and close to the camera. (Mirai adds a tiny scatter colour here; the water pass already draws the medium colour.)
 #if UW_MIRROR_IN_SPECULAR
             if (isWaterSurface) {
-                setupAtmosphere(SunDir.xyz, 1.0 - clamp(SunColor.r, 0.0, 1.0), 0.0);
                 float a = min(clamp(waterSurfaceAlpha(normal, worldDir, length(worldPos)), 0.0, 1.0), UW_ALPHA_CAP);
-                // a hit REPLACES the fog colour (no adding, no fog on top); a miss is exactly the fog colour
-                vec3 fogC = waterFogColor(worldDir);
+                // fix 102: a miss is the water colour in the MIRRORED direction (down), i.e. the same colour the water body has below the horizon.
+                // It was the colour of the upward direction (brighter, upK), which made a hard light/dark seam exactly at the horizon.
+                vec3 fogC = waterFogColor(reflect(worldDir, normal));
                 vec3 mirror = mix(fogC, ssr.rgb, smoothstep(0.0, 0.6, ssr.a));
                 // fix 101: this pass is added AFTER the water pass (Mirai relies on that), so nothing dims it: no a/(1-a) gain
                 outColor = mirror * a;
@@ -182,6 +194,8 @@ void main() {
             float occluder = linearstep(0.85, 1.0, skyLightmap);
             // the water surface seen from above: its sky + cloud reflection is drawn by DeferredWater (the earlier shader's code), not here
             if (!(isWaterSurface && INDIRECT_WATER_ABOVE == 0))
+            bool analyticSky = INDIRECT_ANALYTIC_SKY == 1 && isOverworld(FogSkyBlend.g);
+            vec3 reflSky = analyticSky ? analyticReflSky(reflect(worldDir, normal), normal, roughness) : vec3(0.0);
             outColor = indirectSpecular(
                 IBLParameters,
                 ssr,
@@ -191,7 +205,9 @@ void main() {
                 ConvolutionType.r,
                 LastSpecularIBLIdx.r,
                 roughness,
-                occluder
+                occluder,
+                reflSky,
+                analyticSky
             );
             // DeferredWater then draws over the frame with alpha 0.5 .. 0.65: dst * (1 - alpha). The reflection written here (probe + SSR) is part of dst
             // and came out at 35 .. 50 %, "covered" by the water colour. Put back what the water pass takes away.

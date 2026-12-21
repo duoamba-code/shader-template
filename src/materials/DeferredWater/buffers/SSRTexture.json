@@ -3,7 +3,7 @@
     "register_slot": 9,
     "binding_slot": 9,
     "type": "texture2D",
-    "precision": "highp",
+    "precision": "lowp",
     "access": "readonly",
     "texture_format": "float",
     "default_texture": "",

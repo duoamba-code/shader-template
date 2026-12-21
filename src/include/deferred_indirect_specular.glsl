@@ -8,7 +8,9 @@
 //   * no atmosphere scatter colour for the water surface seen from below (this pack's DeferredWater pass draws the medium).
 
 #define INDIRECT_SSR_GATE 1     // 1 = Mirai: SSR only when SSRParameters.r > 0 (engine flag). 0 = always read SSRTexture (this pack's SSR pass runs regardless)
-#define INDIRECT_SSR_WEIGHT 1   // 1 = like the original: SSR weight = confidence * SSRParameters.y
+#define INDIRECT_SSR_WEIGHT 0   // 1 = like the original: SSR weight = confidence * SSRParameters.y. fix 94: 0 = confidence only, a hit is shown at full strength
+                                // (SSRParameters.y < 1 made every reflection half transparent)
+#define INDIRECT_UW_MIRROR_IN_WATER_PASS 1   // fix 94: 1 = the water surface seen from below is drawn by DeferredWater (exact Fresnel x clear SSR mirror); this pass adds nothing there
 #define INDIRECT_WATER_ABOVE 1  // 1 = Mirai (probe + SSR on the water surface seen from above, as in fix 89); 0 = not reflected here
 #define INDIRECT_DEBUG 0        // 2 = shows the SSR image alone (ssr.rgb * ssr.a, no Fresnel): bright where the SSR pass found a hit.
                                 // 1 = shows R: SSRParameters.r > 0, G: IBLParameters.r > 0, B: confidence of SSRTexture (added to the scene: if nothing shows, the output of this pass is not used)
@@ -154,11 +156,13 @@ void main() {
         if (FogAndDistanceControl.r < INDIRECT_UW_START_MAX) {
             // Mirai, under water: only the water surface seen from below reflects (total internal reflection), SSR only, strongest beyond the
             // critical angle and close to the camera. (Mirai adds a tiny scatter colour here; the water pass already draws the medium colour.)
+#if !INDIRECT_UW_MIRROR_IN_WATER_PASS
             if (isWaterSurface) {
                 outColor = ssr.rgb * (ssr.a
                     * smoothstep(0.8, 0.0, dot(normal, refract(worldDir, -normal, 1.333)))
                     * exp(-length(worldPos) * 0.15));
             }
+#endif
         } else {
             // Mirai, above water: EVERY surface, the water surface included (its G-buffer data: albedo 0, roughness 0, the wave normal):
             // sky probe + SSR, weighted by the BRDF LUT Fresnel inside indirectSpecular(). The waves of water_prepass.glsl show up here.

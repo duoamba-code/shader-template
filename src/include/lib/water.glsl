@@ -18,7 +18,8 @@
 // Fix 97: under water the surface colour (water fog where SSR misses, SSR where it hits) is composed in ONE place, DeferredIndirectSpecular,
 // so the water pass can no longer cover the reflection with fog. 0 = fix 93 behaviour (both passes).
 #define UW_MIRROR_IN_SPECULAR 1
-#define UW_ALPHA_CAP 0.96         // highest opacity of the surface from below (must be < 1: the specular pass divides by 1 - alpha)
+#define UW_ALPHA_CAP 0.75         // fix 99: was 0.96 (the specular pass multiplied the mirror by a/(1-a), up to x24). Now at most x3
+#define UW_SSR_MAX 1.2            // fix 99: a reflection hit is at most this x the luminance of the water fog (stops the SSR feedback to white)
 #define WATER_SNELL_TOP_ONLY 0    // 0 = Mirai (semua sisi air), 1 = hanya permukaan datar
 
 #ifdef WATER_EYE_UNIFORM

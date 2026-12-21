@@ -148,7 +148,9 @@ void main() {
 #if INDIRECT_SSR_UPSAMPLE
             ssr = fetchSSRUpsampled(v_texcoord0, depth, depthSlope);
 #else
-            ssr = texture(s_SSRTexture, v_texcoord0);   // Mirai: no ViewportScale
+            // like the original DoIndirectSpecularShading: texture(s_SSRTexture, uv * ViewportScale.xy). Without ViewportScale.xy the buffer is read at
+            // the wrong place whenever the viewport is scaled: the SSR then shows on some parts of the screen only (fix 93)
+            ssr = texture(s_SSRTexture, v_texcoord0 * ViewportScale.xy);
 #endif
             // the SSR pass writes a plain colour; never let a bad texel (NaN, negative) reach the lighting
             ssr = vec4(max(san(ssr.rgb), vec3(0.0)), clamp(san(ssr.a), 0.0, 1.0));
@@ -156,19 +158,26 @@ void main() {
             ssr.a *= (INDIRECT_SSR_WEIGHT == 1 && SSRParameters.y > 0.0) ? SSRParameters.y : 1.0;
         }
 
-        if (FogAndDistanceControl.r < INDIRECT_UW_START_MAX) {
-            // camera under water: Mirai mixes a scattering colour with the SSR on the water surface; this pack's water pass draws the
-            // medium, so only the SSR part of that branch is kept
-            if (isWaterSurface && INDIRECT_UW_WATER == 1) {
+        // The original has no water / under water special case: every G-buffer pixel gets SSR + probe (the engine switches SSRParameters /
+        // IBLParameters itself). The only water specific part left is the alpha of the water pass that is blended OVER this result.
+        bool uwCam = FogAndDistanceControl.r < INDIRECT_UW_START_MAX;
+        float waterAlpha = 0.0;
+        if (isWaterSurface) {
+            waterAlpha = WATER_ABOVE_ALPHA;
+            if (uwCam)
+                waterAlpha = min(smoothstep(1.0, 0.0, dot(normal, refract(worldDir, -normal, 1.333))
+                    * exp(-length(worldPos) * 0.15)), WATER_UW_ALPHA_MAX);   // = the alpha of DeferredWater from below
+        }
+
+        if (uwCam) {
+            // camera under water: only the SSR (no sky probe: the sky is not what the surface reflects from below)
+            if (isWaterSurface) {
                 outColor = ssr.rgb * (ssr.a
                     * smoothstep(0.8, 0.0, dot(normal, refract(worldDir, -normal, 1.333)))
                     * exp(-length(worldPos) * 0.15));
             }
-        } else if (isWaterSurface && INDIRECT_SPEC_WATER == 0) {
-            // the DeferredWater pass has its own mirror
         } else {
             float occluder = linearstep(0.85, 1.0, skyLightmap);
-            if (isWaterSurface) ssr.a = min(ssr.a * INDIRECT_WATER_SSR_BOOST, 1.0);
             outColor = indirectSpecular(
                 IBLParameters,
                 ssr,
@@ -181,6 +190,10 @@ void main() {
                 occluder
             );
         }
+#if WATER_ALPHA_COMP
+        // the water pass blends over the lit scene (which includes this specular) with waterAlpha: give it back what the overlay takes
+        outColor /= max(1.0 - waterAlpha, 1.0 - WATER_UW_ALPHA_MAX);
+#endif
 
 #if INDIRECT_DEBUG == 1
         outColor = vec3(SSRParameters.r > 0.0 ? 1.0 : 0.0, IBLParameters.r > 0.0 ? 1.0 : 0.0, ssr.a);

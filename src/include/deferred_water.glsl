@@ -18,18 +18,16 @@ uniform vec4 SunColor;
 in vec3 a_position;
 in vec2 a_texcoord0;
 
-layout(location = 0) flat out vec3 v_scatterColor;
-layout(location = 1) flat out vec3 v_absorbColor;
-layout(location = 2) out vec2 v_texcoord0;
-layout(location = 3) out vec2 v_projPos;
+layout(location = 0) flat out vec3 v_absorbColor;
+layout(location = 1) out vec2 v_texcoord0;
+layout(location = 2) out vec2 v_projPos;
 
 void main() {
     v_texcoord0 = a_texcoord0;
     v_projPos = a_position.xy * 2.0 - 1.0;
     vec3 absorbColor, scatterColor;
     calcBaseLighting(SunDir.xyz, MoonDir.xyz, SunColor.r, absorbColor, scatterColor);
-    v_absorbColor = absorbColor;
-    v_scatterColor = scatterColor;
+    v_absorbColor = absorbColor;   // fix 93: the scatter colour is not an output any more (nothing in the fragment shader depends on it, the link failed)
     gl_Position = vec4(a_position.xy * 2.0 - 1.0, a_position.z, 1.0);
 }
 #endif
@@ -111,10 +109,9 @@ uniform vec4 MoonDir;
 #define CLOUD_HDR_MAX 24.0            // cap on the sky + cloud colour used by the water reflection / Snell window
 // absorption / scattering / in-scatter light: lib/water_medium.glsl (shared with the under-water fog, so both sides match)
 
-layout(location = 0) flat in vec3 v_scatterColor;
-layout(location = 1) flat in vec3 v_absorbColor;
-layout(location = 2) in vec2 v_texcoord0;
-layout(location = 3) in vec2 v_projPos;
+layout(location = 0) flat in vec3 v_absorbColor;
+layout(location = 1) in vec2 v_texcoord0;
+layout(location = 2) in vec2 v_projPos;
 
 out vec4 fragColor;
 
@@ -148,9 +145,12 @@ void main() {
             }
         }
 
-        float alphaW = 0.5;
+        float alphaW = WATER_ABOVE_ALPHA;
         if (CameraIsUnderwater.r > 0.0) {
             alphaW = smoothstep(1.0, 0.0, dot(normalW, refract(dirW, -normalW, 1.333)) * exp(-distW * 0.15));
+#if WATER_ALPHA_COMP
+            alphaW = min(alphaW, WATER_UW_ALPHA_MAX);   // the indirect specular pass divides by (1 - this alpha) on the same pixels: the SSR survives the overlay
+#endif
         } else {
             g_airOnly = true;
             outW = applyAerial(outW, dirW, distW);
@@ -191,7 +191,7 @@ void main() {
     initAtmosphere();
     g_uwEye = clamp(CameraLightIntensity.y, UW_EYE_MIN, 1.0);   // light at the camera under water (SEUS eye brightness)
 
-    vec3 outColor = WATER_TINT * luminance(v_absorbColor * 0.2 + v_scatterColor);
+    vec3 outColor = WATER_TINT * luminance(v_absorbColor * 0.2);
     float alpha = WATER_ALPHA;
 
     vec3 sunSpec = vec3(0.0);

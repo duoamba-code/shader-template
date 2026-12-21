@@ -80,19 +80,6 @@ float waterSurfaceAlpha(vec3 n, vec3 dir, float dist) {
     return 1.0 - smoothstep(0.0, 1.0, x);
 }
 
-// Fresnel of the water surface seen from BELOW (water -> air, unpolarised): the share of the light that is reflected back into the water.
-// ~2 % in the middle of the Snell window, rising to 1 at the critical angle (48.6 degrees) and 1 beyond it (total internal reflection:
-// a perfect mirror, nothing of what is above the surface gets through). n faces the camera, dir = camera -> surface point.
-float waterFresnelBelow(vec3 n, vec3 dir) {
-    float cosI = clamp(dot(-dir, n), 0.0, 1.0);
-    float sinT2 = WATER_IOR * WATER_IOR * (1.0 - cosI * cosI);
-    if (sinT2 >= 1.0) return 1.0;
-    float cosT = sqrt(1.0 - sinT2);
-    float rs = (WATER_IOR * cosI - cosT) / (WATER_IOR * cosI + cosT);
-    float rp = (cosI - WATER_IOR * cosT) / (cosI + WATER_IOR * cosT);
-    return clamp(0.5 * (rs * rs + rp * rp), 0.0, 1.0);
-}
-
 // WaterDepth = depth permukaan air; valid kalau ada di depan geometri di belakangnya.
 bool waterDepthValid(float wd, float sceneDepth) {
     return wd > 0.01 && wd < 0.9999 && wd <= sceneDepth + 3e-5;

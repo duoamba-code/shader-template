@@ -65,14 +65,8 @@ layout(location = 1) in vec2 v_projPos;
 out vec4 fragColor;
 
 #define WATER_SURFACE_ALPHA 0.5   // Mirai: opacity air dilihat dari luar
-#define WATER_ALPHA_MAX 0.5       // fix 94: = WATER_SURFACE_ALPHA. The reflection (SSR + probe, DeferredIndirectSpecular) is in the scene when this pass draws over it with
-                                  // (1 - alpha); DeferredIndirectSpecular puts back exactly 1 / (1 - 0.5) (INDIRECT_WATER_BOOST 2.0), so the reflection is the SAME at every depth,
-                                  // fully clear. With a higher max the deep water kept only 35 % of it (the half-hearted intensity). The darkening of the bed with depth is
-                                  // WaterExtinction's job.
-#define UW_CLEAR_MIRROR 1         // fix 95: surface seen from below = exact Fresnel water -> air. The SSR mirror is added by DeferredIndirectSpecular
-                                  // (s_SSRTexture is not available in this pass: reading it gave magenta).
-#define UW_MIRROR_ALPHA 0.8       // alpha at total reflection; < 1 so the SSR already in the frame survives. MUST match DeferredIndirectSpecular.
-#define UW_WINDOW_FADE 0.0        // > 0: the surface seen from below turns into mirror with distance (1 - exp(-d * this)); 0 = physical, the window stays a window
+#define WATER_ALPHA_MAX 0.65      // fix 89: alpha dari atas tidak pernah lebih dari ini. Refleksi air (SSR + probe, DeferredIndirectSpecular) sudah ada di scene
+                                  // saat pass ini menimpa dengan (1 - alpha); alpha mendekati 1 di air dalam menghapusnya sepenuhnya. 1.0 = perilaku lama.
 #define WATER_SURF_F0 0.02             // Fresnel dasar air (dari atas)
 #define WATER_REFL_STRENGTH 1.0   // kekuatan refleksi langit + awan (kode shader sebelumnya)
 #define WATER_DEBUG 0             // 1 = warnai semua piksel yang digambar pass ini (ungu)
@@ -94,16 +88,8 @@ void main() {
 
     if (isUnderwaterFog()) {
         vec3 n = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
-#if UW_CLEAR_MIRROR
-        if (dot(n, dir) > 0.0) n = -n;                               // faces the camera
-        float F = waterFresnelBelow(n, dir);
-        F = mix(F, 1.0, 1.0 - exp(-dist * UW_WINDOW_FADE));
-        alpha = F * UW_MIRROR_ALPHA;
-        color = waterFogColor(reflect(dir, n)) * alpha;
-#else
         alpha = clamp01(waterSurfaceAlpha(n, dir, dist));
         color *= alpha;
-#endif
     } else {
         alpha = WATER_SURFACE_ALPHA;
         rayLen = 4.0;

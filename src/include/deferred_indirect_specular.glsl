@@ -8,9 +8,7 @@
 //   * no atmosphere scatter colour for the water surface seen from below (this pack's DeferredWater pass draws the medium).
 
 #define INDIRECT_SSR_GATE 1     // 1 = Mirai: SSR only when SSRParameters.r > 0 (engine flag). 0 = always read SSRTexture (this pack's SSR pass runs regardless)
-#define INDIRECT_SSR_WEIGHT 0   // 1 = like the original: SSR weight = confidence * SSRParameters.y. fix 94: 0 = confidence only, a hit is shown at full strength
-                                // (SSRParameters.y < 1 made every reflection half transparent)
-#define UW_MIRROR_ALPHA 0.8     // MUST match deferred_water.glsl: the water pass keeps (1 - F * this) of what is written here
+#define INDIRECT_SSR_WEIGHT 1   // 1 = like the original: SSR weight = confidence * SSRParameters.y
 #define INDIRECT_WATER_ABOVE 1  // 1 = Mirai (probe + SSR on the water surface seen from above, as in fix 89); 0 = not reflected here
 #define INDIRECT_DEBUG 0        // 2 = shows the SSR image alone (ssr.rgb * ssr.a, no Fresnel): bright where the SSR pass found a hit.
                                 // 1 = shows R: SSRParameters.r > 0, G: IBLParameters.r > 0, B: confidence of SSRTexture (added to the scene: if nothing shows, the output of this pass is not used)
@@ -111,17 +109,6 @@ vec4 fetchSSRUpsampled(vec2 uv, float depthC, float slope) {
     return vec4(acc.rgb / acc.a, acc.a / wAll);
 }
 
-// exact Fresnel water -> air (same as waterFresnelBelow in lib/water.glsl)
-float fresnelBelow(vec3 n, vec3 dir) {
-    float cosI = clamp(dot(-dir, n), 0.0, 1.0);
-    float sinT2 = 1.333 * 1.333 * (1.0 - cosI * cosI);
-    if (sinT2 >= 1.0) return 1.0;
-    float cosT = sqrt(1.0 - sinT2);
-    float rs = (1.333 * cosI - cosT) / (1.333 * cosI + cosT);
-    float rp = (cosI - 1.333 * cosT) / (cosI + 1.333 * cosT);
-    return clamp(0.5 * (rs * rs + rp * rp), 0.0, 1.0);
-}
-
 void main() {
     float depth = sampleDepth(s_SceneDepth, v_texcoord0);
     float depthSlope = abs(dFdx(depth)) + abs(dFdy(depth));   // uniform control flow (derivatives): how much the depth changes from pixel to pixel here
@@ -168,10 +155,9 @@ void main() {
             // Mirai, under water: only the water surface seen from below reflects (total internal reflection), SSR only, strongest beyond the
             // critical angle and close to the camera. (Mirai adds a tiny scatter colour here; the water pass already draws the medium colour.)
             if (isWaterSurface) {
-                vec3 n = dot(normal, worldDir) > 0.0 ? -normal : normal;
-                float F = fresnelBelow(n, worldDir);
-                // divide by what the water pass keeps, so that F * confidence * hit is what ends up on screen
-                outColor = ssr.rgb * (ssr.a * F / max(1.0 - F * UW_MIRROR_ALPHA, 1e-3));
+                outColor = ssr.rgb * (ssr.a
+                    * smoothstep(0.8, 0.0, dot(normal, refract(worldDir, -normal, 1.333)))
+                    * exp(-length(worldPos) * 0.15));
             }
         } else {
             // Mirai, above water: EVERY surface, the water surface included (its G-buffer data: albedo 0, roughness 0, the wave normal):

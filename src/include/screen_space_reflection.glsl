@@ -100,15 +100,12 @@ vec4 getReflectedColor(vec4 hit) {
 }
 
 // Quality floors: the engine values (SSRRayMarchingParams) are tuned for a cheap vanilla pass; below these the picture gets noisy / full of holes.
-#define SSR_TEMPORAL_NEW 0.35   // minimum weight of the current frame in the resolve (0.1 = engine like, 1 = no temporal)
+#define SSR_TEMPORAL_NEW 0.75   // minimum weight of the current frame in the resolve (0.1 = engine like, 1 = no temporal)
 #define SSR_TEMPORAL_SIGMA 1.0  // the history is clamped to mean +- this many sigma (smaller = less ghosting)
-#define SSR_STEPS_MIN 96         // coarse steps; they are spread so that the ray ALWAYS reaches its end (no cut-off bands)
+#define SSR_STEPS_MIN 96         // coarse steps; spread so that the ray always reaches its end (no cut-off bands)
 #define SSR_REFINE_MIN 6         // binary search steps
 #define SSR_STRIDE_MAX_PX 2.0    // stride near the surface, in pixels
-#define SSR_THICKNESS_MIN 0.03   // floor of the thickness (share of the depth): a thinner engine value leaves holes
-#define SSR_WATER_WAVE 0.35      // share of the wave slope the SSR ray sees (1 = full = broken, dotted reflection)
-#define SSR_SPATIAL 0.6          // blend of a hit colour toward the mean of the neighbouring hits
-#define SSR_FILL_RADIUS 4        // largest gap (pixels, each side) that is filled
+#define SSR_THICKNESS_MIN 0.03   // floor of the thickness (share of the depth)
 
 #if !SSR_RAY_MARCH_HZB_PASS
 layout(location = 0) in vec2 v_texcoord0;
@@ -135,11 +132,7 @@ void main() {
     float depth = sampleDepth(s_GbufferDepth, uv);
     vec3 viewPos = projToView(vec3(v_projPos, depth), u_invProj);
     vec3 normal = octToNdirSnorm(texture(s_GbufferNormal, uv).rg);
-    // water (roughness 0, roughly horizontal): calm the waves for the ray, otherwise neighbouring pixels hit unrelated things
-    if (data16.r >> 8 == 0u && abs(normal.y) > 0.8)
-        normal = normalize(vec3(normal.x * SSR_WATER_WAVE, normal.y, normal.z * SSR_WATER_WAVE));
     vec3 viewNormal = normalize((u_view * vec4(normal, 0.0)).xyz);
-    if (dot(viewNormal, viewPos) > 0.0) viewNormal = -viewNormal;    // under water: the ray must start on the camera side
 
     vec3 reflectedView = normalize(reflect(normalize(viewPos), viewNormal));
     vec3 rayStartView = viewPos + viewNormal * SSRRayMarchingParams.z;
@@ -229,30 +222,18 @@ void main() {
     fragData0 = vec4(0.0);
 #endif
 
-// fill a pixel without hit: nearest hit on both sides, vertically and horizontally
+// fill a pixel without hit from the hits above and below it
 #if SSR_FILL_GAPS_PASS
+    vec2 px = ScreenSize.zw;
     vec4 center = texture(s_InputTexture, v_texcoord0);
     if (!(center.w >= 0.0)) {
-        vec4 acc = vec4(0.0);
-        float wSum = 0.0;
-        for (int axis = 0; axis < 2; axis++) {
-            vec2 dir = (axis == 0 ? vec2(0.0, 1.0) : vec2(1.0, 0.0)) * ScreenSize.zw;
-            vec4 a = vec4(-1.0);
-            vec4 b = vec4(-1.0);
-            float da = 0.0;
-            float db = 0.0;
-            for (int i = 1; i <= SSR_FILL_RADIUS; i++) {
-                if (!(a.w >= 0.0)) { a = texture(s_InputTexture, v_texcoord0 + dir * float(i)); da = float(i); }
-                if (!(b.w >= 0.0)) { b = texture(s_InputTexture, v_texcoord0 - dir * float(i)); db = float(i); }
-            }
-            // only holes (hits on BOTH sides) are filled, edges of a reflection do not grow
-            if (a.w >= 0.0 && b.w >= 0.0) {
-                float w = 1.0 / (da + db);
-                acc += mix(a, b, da / (da + db)) * w;
-                wSum += w;
-            }
-        }
-        if (wSum > 0.0) center = acc / wSum;
+        vec4 up = texture(s_InputTexture, v_texcoord0 + vec2(0.0, px.y));
+        vec4 down = texture(s_InputTexture, v_texcoord0 + vec2(0.0, -px.y));
+#if EXTENDED_GAP_FILL__ON
+        if (!(up.w >= 0.0)) up = texture(s_InputTexture, v_texcoord0 + vec2(0.0, px.y * 2.0));
+        if (!(down.w >= 0.0)) down = texture(s_InputTexture, v_texcoord0 + vec2(0.0, -px.y * 2.0));
+#endif
+        if (up.w >= 0.0 && down.w >= 0.0) center = (up + down) * 0.5;
     }
     fragData0 = center;
 #endif
@@ -268,10 +249,10 @@ void main() {
         return;
     }
 
-    {
+    if (SSRTemporalAccumulationParams.x > 0.0) {
         // statistics of the reflected colour around this pixel (Welford). ONLY neighbours that have a hit count: the old version counted
         // the others as black, which made sigma huge at every edge of a reflection and the clamp of the history useless (= noise).
-        int radius = clamp(int(SSRTemporalAccumulationParams.z), 1, 2);
+        int radius = int(SSRTemporalAccumulationParams.z);
         vec4 mean = vec4(0.0);
         vec4 m2 = vec4(0.0);
         float count = 0.0;
@@ -286,14 +267,12 @@ void main() {
                 m2 += delta * (nColor - mean);
             }
         }
-        if (count >= 1.0) reflColor.rgb = mix(reflColor.rgb, mean.rgb, SSR_SPATIAL);
-        history = reflColor;
         vec4 sigma = sqrt(max(vec4(0.0), m2 / vec4(max(count - 1.0, 1.0))));
 
         vec2 prevUV = getPreviousUV(vec3(v_texcoord0 * 2.0 - 1.0, hitData.z * 2.0 - 1.0));
         vec4 prev = texture(s_PreviousReflectionBuffer, prevUV * ViewportScale.zw);
         // too few neighbours to know the spread: no clamp, only the new frame (no ghost)
-        if (SSRTemporalAccumulationParams.x > 0.0) history = count >= 3.0 ? clamp(prev, mean - sigma * min(SSRTemporalAccumulationParams.y, SSR_TEMPORAL_SIGMA),
+        history = count >= 3.0 ? clamp(prev, mean - sigma * min(SSRTemporalAccumulationParams.y, SSR_TEMPORAL_SIGMA),
             mean + sigma * min(SSRTemporalAccumulationParams.y, SSR_TEMPORAL_SIGMA)) : reflColor;
     }
     // SSR_TEMPORAL_NEW: share of the NEW frame is never below this (the engine value is small = a lot of history = soft, smeared, ghosting reflections)

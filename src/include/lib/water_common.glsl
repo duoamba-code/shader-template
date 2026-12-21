@@ -14,34 +14,17 @@
 #ifndef WATER_IOR
 #define WATER_IOR 1.33
 #endif
-// Fix 87: there is no estimated water height any more (g_uwSurfY is gone). Under water the window uses the real WaterDepth point or a view-direction-only lookup.
-#define UW_WINDOW_MIN_Y 0.0         // under water: a ray of the open sky that points up more than this belongs to the window / total reflection zone (final pass AND water pass)
-// Fix 91: no height anywhere under water. The Snell window uses the normal of the water surface pass (G-buffer, like Mirai).
-#define UW_SURF_NORMAL_MIN 0.5      // |normal.y| above this = a water surface normal was written at the texel (a cleared texel has none)
-#define UW_MIRROR_ORIGIN_DIST 4.0   // blocks: where the mirror trace under water starts when no WaterDepth point exists (origin of the ray only, nothing is detected)
-#define UW_SNELL_DEBUG 0            // 1 = green: window waves from the REAL surface, red: no surface texel from below (view direction lookup)
-
+// Water surface height (absolute y) while the camera is UNDER water: NOT a constant. Estimated per frame from the data (WaterDepth,
+// the sky light of what is under water): lib/water_surface_y.glsl, uwEstimateSurfaceY().
+float g_uwSurfY = 0.0;
 // WaterDepth = depth of the water SURFACE seen at a pixel (engine buffer, the one WaterExtinction reads; added to the
 // DeferredWater and SurfaceRadiance materials on free slots). With it every water body is measured where it really is
 // (sea, cave pool, mountain lake, waterfall), no sea level needed. WATER_SURFACE_Y is only the fallback when the buffer is
 // not valid at a pixel. WATER_DEBUG 3 in the water pass shows which one is used.
 #define WATER_DEPTH_ENABLED 1
-// 1 = Mirai: WHICH pixels are water comes from the water body mask (SpecularLighting.r < 1, the caustics pass writes it for exactly the pixels of the
-// water mesh) and not from a comparison of two depth buffers. WaterDepth only gives the POSITION of the surface of a pixel the mask already
-// calls water. The depth comparison flipped along every waterline / shore with the TAA jitter (the water edge changed shape while moving).
-#define WATER_DETECT_MIRAI 0   // fix 83: 0 again. With 1 the water was lost wherever the mask is not set (the sea beyond the caustics range): no surface = the mirror was
-                               // traced from the BED (kelp, sand reflected instead of the sky / the far shore). WaterDepth decides, the mask only adds (fallback).
-// The surface texel may be this much behind the bed point (jitter) and still count as in front of it: blocks + a share of the distance.
-// waterDepthValid() is only a coarse pre-filter in depth units; far away 1.2e-3 is tens of blocks, so every user must also make this world space test.
-#define WATER_SURF_TOL_ABS 0.05
-#define WATER_SURF_TOL_REL 0.004
-#define WATER_DEPTH_TOL 1.2e-3
 bool waterDepthValid(float wd, float sceneDepth) {
     // a cleared texel reads 1 (or 0): neither is a surface. A real surface is in front of (or at) what the scene depth holds.
-    // 3e-5 in depth units is only ~0.01 block at 5 blocks from the camera (depth is non linear): the TAA jitter flipped the test along every
-    // waterline / shore, near the player, and the water edge changed shape from frame to frame. The exact test is made in world units by the caller.
-    // 0.99999, not 0.9999: depth is non linear, 0.9999 is only a few hundred blocks away, so the far sea (the end of the world) had no surface at all
-    return wd > 0.01 && wd < 0.99999 && wd <= sceneDepth + WATER_DEPTH_TOL;
+    return wd > 0.01 && wd < 0.9999 && wd <= sceneDepth + 3e-5;
 }
 // Snell window: wave slope multiplier seen from below (shared by the water pass and the final pass).
 // 1 = same waves as above; higher = more broken window edge.

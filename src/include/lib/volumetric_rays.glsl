@@ -40,19 +40,11 @@
 
 // ---- underwater rays: the same shadow map march, but through water ----
 #define VOL_UW_ENABLED 1
-#define VOL_UW_MAX_DIST 28.0     // blocks: how far the water is marched (sky / open water pixels march this far)
+#define VOL_UW_MAX_DIST 36.0     // blocks: how far the water is marched (sky / open water pixels march this far)
 #define VOL_UW_DENSITY 0.045     // scattering per block (much denser than air)
 #define VOL_UW_DEPTH_K 0.06      // light dies with depth: brighter towards the surface (1/block, camera relative)
-#define VOL_UW_G 0.50            // (unused since fix 88, see the two lobes below)
-// Fix 88: underwater Mie phase = two Henyey-Greenstein lobes, so the shafts read as GODRAYS: a wide lobe keeps them visible from the side, a tight
-// forward lobe makes them blaze when you look towards the sun (peak ~80x the side value) and almost vanish when you look away.
-#define VOL_UW_G_WIDE 0.55
-#define VOL_UW_G_CORE 0.85
-#define VOL_UW_CORE_WEIGHT 0.35  // share of the tight lobe
-#define VOL_UW_PHASE_MAX 40.0    // cap of the phase (the very centre of the sun would burn a hole)
-#define VOL_UW_STEPS 16          // shadow lookups per pixel under water (more steps = clean, sharp shafts; the air keeps VOL_STEPS)
-#define VOL_UW_STRAND_CONTRAST 1.0  // 1 = the caustic tiles exactly as they are
-#define VOL_UW_STRENGTH 0.09     // overall brightness of the underwater shafts
+#define VOL_UW_G 0.50            // wider than in air: shafts are visible from the side too
+#define VOL_UW_STRENGTH 0.08     // overall brightness of the underwater shafts
 #define VOL_UW_COLOR vec3(0.30, 0.78, 1.00)   // water absorbs red first: the shafts are blue-green
 #define VOL_UW_IOR 1.333
 #define VOL_UW_LOCAL_SHADOW 0    // 1 = also test the shadow at the point itself (kelp, boats under water): a second shadow lookup per step
@@ -60,7 +52,7 @@
 #define VOL_UW_BEAMS 0.0         // radial beams around the apparent sun (0 = off). They depend only on the view angle, so they were glued
                                  // to the camera (the rays "followed the player"); the world anchored caustic strands replace them
 #define VOL_UW_CORE 0.6          // soft bright centre where the beams meet (0 = off)
-#define VOL_UW_PATTERN 1.0      // size of the caustic strands in the shafts (lower = wider beams)
+#define VOL_UW_PATTERN 0.55      // size of the caustic strands in the shafts (lower = wider beams)
 #define VOL_UW_CAUSTIC 1         // 1 = the shafts follow the caustic pattern (the light is focused into bright strands)
 #define VOL_UW_CAUSTIC_AMOUNT 1.0  // 0 = plain shafts, 1 = full caustic modulation
 #define VOL_UW_CAUSTIC_BLUR 0.05 // blocks of blur per block of depth below the surface: deep water = softer strands
@@ -149,11 +141,6 @@ float volJitter(vec2 fragCoord, vec4 subPixelOffset) {
     return fract(52.9829189 * fract(dot(p2, vec2(0.06711056, 0.00583715))));
 }
 
-float volUwPhase(float c) {
-    float p = (1.0 - VOL_UW_CORE_WEIGHT) * volPhase(c, VOL_UW_G_WIDE) + VOL_UW_CORE_WEIGHT * volPhase(c, VOL_UW_G_CORE);
-    return min(p, VOL_UW_PHASE_MAX);
-}
-
 float volMiePhase(float c) {
     float wet = gWet * 0.5;
     float c2 = c * c;
@@ -195,7 +182,7 @@ vec3 calcVolRays(
         travel = dot(bent, bent) > 0.5 ? normalize(mix(-lightDir, bent, VOL_UW_BEND)) : -lightDir;
         travel.y = min(travel.y, -0.15);
         phaseDir = -travel;
-        phase = volUwPhase(dot(rayDir, phaseDir));
+        phase = volPhase(dot(rayDir, phaseDir), VOL_UW_G);
         originAbs = WAVE_WORLD_SIGN * WorldOrigin.xyz;       // camera in absolute blocks
     } else {
         phase = volMiePhase(dot(rayDir, lightDir));
@@ -204,11 +191,11 @@ vec3 calcVolRays(
     float jitter = volJitter(fragCoord, subPixelOffset);
     float shadowRange = ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.y;
     // short rays need fewer samples for the same spacing (2 .. 5 blocks per step)
-    int nSteps = uw ? VOL_UW_STEPS : min(VOL_STEPS, 4 + int(rayLen * 0.2));
+    int nSteps = min(VOL_STEPS, 4 + int(rayLen * 0.2));
     float dt = rayLen / float(nSteps);
     float transmittance = 1.0;
     float lit = 0.0;
-    for (int i = 0; i < VOL_UW_STEPS; i++) {   // VOL_UW_STEPS >= VOL_STEPS
+    for (int i = 0; i < VOL_STEPS; i++) {
         if (i >= nSteps) break;
         float t = (float(i) + jitter) * dt;
         vec3 p = rayDir * t;
@@ -222,9 +209,10 @@ vec3 calcVolRays(
             // a lookup at p itself already includes what is above the water. No water level is needed.
             w = volShadow(p);
 #if VOL_UW_CAUSTIC
-            // caustic coordinate: the absolute xz of the point (no parallax, no water height): a vertical strand per caustic line, like real godrays
+            // caustic coordinate: the point itself seen along the vertical (no water height is assumed; the sun decides which points are lit
+            // through volShadow above). The old version shifted the pattern along the sun ray to a water level.
             vec2 cu = p.xz + originAbs.xz;
-            w *= mix(1.0, waterCaustic(cu * VOL_UW_PATTERN, time, 0.0, VOL_UW_STRAND_CONTRAST), VOL_UW_CAUSTIC_AMOUNT);
+            w *= mix(1.0, waterCaustic(cu * VOL_UW_PATTERN, time, 0.0, 1.0), VOL_UW_CAUSTIC_AMOUNT);
 #endif
         } else {
             dens = VOL_DENSITY * exp(-max(p.y, 0.0) * VOL_HEIGHT_FALLOFF);

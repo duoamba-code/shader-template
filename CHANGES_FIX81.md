@@ -1,30 +1,15 @@
-# Fix 81
+# Fix 81 — penyederhanaan: air = pass air penuh, bawah air = permukaan solid dengan lubang Snell
 
-Belum dikompilasi. Dikerjakan di atas fix 80.
+Belum dikompilasi.
 
-## 1. Langit di Snell window berwarna fog bawah air (penyebab nyata)
-`calcSkyOrFogColor()` mengembalikan WARNA FOG AIR kapan pun kamera di bawah air. Cabang window memanggilnya dan mengklaim "langit asli": hasilnya langit window = warna fog biru,
-lalu awan ditempel di atasnya. Sekarang `calcOpenSkyColor()` (atmosfer + matahari / bulan seperti dilihat dari atas air; `gUw` dipaksa 0 di dalamnya).
+## Di atas air / di dalam air (kamera di luar)
+- Tidak ada deteksi y: `wdOk` = WaterDepth valid dan permukaan di depan apa yang ada di belakangnya (tanpa syarat arah / tinggi). `WATER_SEA_FALLBACK 0` (bidang laut / tinggi dasar + kedalaman dihapus).
+- Pass air menggambar SELURUH permukaan sendiri: `WATER_MIRROR_FINAL 0` (pantulan di pass akhir mati), air terbuka tanpa dasar: terbuka ke langit by definition. SSR mati (`WATER_PASS_SSR 0`).
 
-## 2. Piksel udara (di luar mask) masih memakai cabang bawah air
-`fog.glsl`: `calcFogAmount`, `calcAerialColor`, `calcSkyOrFogColor` hanya mengecek `isUnderwaterFog()`, jadi `g_airOnly` (piksel di luar badan air) hanya mengubah satu cabang di `applyAerial`,
-sedangkan jumlah fog di dalamnya tetap fog AIR. Semua tiga fungsi sekarang `isUnderwaterFog() && !g_airOnly`. Scene di luar mask = scene biasa, di dalam mask = bawah air penuh.
-
-## 3. Garis putus-putus gelap di horizon bawah air
-Dari bawah, udara hanya terlihat di dalam kerucut Snell (sudut kritis 48.6 derajat dari vertikal, cos = 0.66). Sinar yang lebih datar dari itu pasti air (total internal reflection).
-`UW_DRY_MIN_Y` 0.08 -> 0.50 (kerucut + margin gelombang). Mask yang bising di dasar laut jauh / horizon tidak bisa lagi mengubah potongan air menjadi "udara".
-Sinar yang tidak kena apa-apa di bawah kerucut = warna fog yang sama dengan geometri jauh (tidak diubah).
-
-## 4. Vol rays tembus langit di bawah air
-Shafts di piksel window dibatasi sampai permukaan (`leg` = jarak kamera -> permukaan dari WaterDepth, kalau tidak ada dari tinggi adaptif), bukan 24 blok tetap ke langit.
-
-## 5. Gelombang Snell mengikuti ketinggian pemain
-Bidang lookup gelombang = tinggi permukaan adaptif; prior-nya `kamera + 3 blok` dengan bobot 0.6, jadi tanpa bukti yang cukup bidangnya naik-turun bersama pemain.
-`UW_PRIOR_WEIGHT` 0.6 -> 0.03: bidang ditentukan oleh bukti dunia (WaterDepth / dasar air + sky light), tetap di tempatnya saat pemain bergerak.
-
-## 6. Tepi air (garis air) berubah-ubah saat bergerak
-`waterDepthValid` membandingkan `wd <= sceneDepth + 3e-5` dalam satuan depth buffer (tidak linier): dekat kamera itu hanya ~0.01 blok, sehingga jitter TAA membalik tes di sepanjang garis air / tepi tebing (potongan "coak").
-Toleransi depth `WATER_DEPTH_TOL` 1.2e-3 (hanya penyaring kasar), dan tes yang tepat di satuan dunia: `WATER_SURF_TOL_ABS` 0.05 blok + `WATER_SURF_TOL_REL` 0.4% jarak (dulu 0.01 tetap).
-
-## Tidak dikerjakan di versi ini
-Baked caustic dan baked atmosphere (LUT) dari permintaan sebelumnya belum ada di fix 80 maupun di sini.
+## Bawah air (kamera di dalam)
+- Snell window prosedural di pass akhir DIHAPUS (tSurf, waterline search, haveSurf, tinggi air, estimator, wave plane, window, refraksi).
+- Pass akhir: medium per piksel = aturan Mirai. Di badan air (mask, piksel + 4 tetangga) = air (fog air jarak penuh). Bukan badan air = UDARA: scene apa adanya, langit + awan asli, fog udara
+  (`g_airOnly` di lib/fog.glsl: `isUnderwaterFog()` false untuk piksel itu). Piksel tanpa geometri: sinar ke atas = langit = udara, sinar ke bawah / datar = air terbuka jauh = medium air.
+- Pass air dari bawah: permukaan SOLID (alpha 1, warna = medium / cermin), Snell window = LUBANG di lembaran itu pada piksel permukaan yang sama: `sin2t = IOR^2 (1 - nDotV^2)`, `hole = 1 - smoothstep(0.78, 1, sin2t)`,
+  `alpha = mix(1, fresnel, hole)`. Dari normal gelombang piksel itu sendiri, jadi menempel ke permukaan dan ikut gelombang; tanpa tinggi, jarak, atau refraksi.
+- Cahaya mata dari `CameraLightIntensity.y` (engine). Shafts: hanya piksel air (Mirai). Kaustik tanpa bidang air saat kamera di bawah air.

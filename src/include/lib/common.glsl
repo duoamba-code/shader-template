@@ -99,21 +99,6 @@ float linearstep(float edge0, float edge1, float x) {
 #define DEFAULT_F0 vec3(0.04)
 #define GLASS_F0 vec3(0.07)
 #define WATER_F0 vec3(0.14)
-// Fix 92: 1 = the WATER pipeline (which pixel is water, the medium under water, the water surface pass, the water reflection) is Mirai, exactly:
-//   final pass : isWaterbody = SpecularLighting.r < 1 (caustics pass mask); under water + waterbody = exp(-extinction * dist) + scattering; outside the mask = air fog
-//   water pass : specular glint + air fog + clouds, alpha 0.5 (from below: smoothstep of the refracted normal)
-//   indirect   : water surface = SSR + sky probe (above), SSR only (below), straight from the SSR texture
-// No WaterDepth, no refraction, no Snell window, no surface height estimate, no mirror made by the final pass. 0 = the fix 91 pipeline (all of it is still in the files).
-#define WATER_MIRAI_EXACT 1
-// Fix 93: the indirect specular (SSR + probe) is ADDED to the lit scene in the final pass, BEFORE the water pass blends over it with alpha
-// (0.5 from above, up to 1 from below at the Snell window / total reflection). That overlay multiplied the SSR on the water by (1 - alpha), the
-// two alphas fought. DeferredIndirectSpecular now writes the water reflection divided by (1 - alpha), with exactly the alpha of the water pass
-// (same formula, same pixels), so after the overlay the reflection is whole. The alpha from below is capped (WATER_UW_ALPHA_MAX) to keep the gain finite.
-#define WATER_ALPHA_COMP 1          // 0 = off (SSR on water dimmed by the overlay, as in fix 92)
-#define WATER_UW_ALPHA_MAX 0.9      // alpha from below never goes above this (gain 1 / (1 - 0.9) = 10 at most)
-#define WATER_ABOVE_ALPHA 0.5       // alpha of the water pass seen from above
-#define WATER_MIRAI_F0 vec3(0.02)
-#define WATER_MIRAI_SCATTERING vec3(0.000203, 0.060810, 0.135335)
 
 float luminance(vec3 color) {
     return dot(color, LUMA_REC709);

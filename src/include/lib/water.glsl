@@ -36,8 +36,8 @@ float waterEye() {
 #define UW_FOG_DOWN_MIN 0.45      // lantai faktor gelap-ke-bawah (dir.y * 0.5 + 0.5)
 #define UW_EYE_MIN 0.30           // lantai cahaya mata
 #define UW_DEPTH_TINT vec3(0.396, 0.7128, 0.99)
-#define UW_SUN_SCATTER 4.0        // kilau fog menuju matahari
-#define UW_SCATTER_MAX 8.0
+#define UW_SUN_SCATTER 1.5        // kilau fog menuju matahari: kenaikan di tengah lobus (1 + ini); lobus halus, tanpa piringan rata
+#define UW_SUN_LOBE 5.0           // makin besar = lobus makin sempit
 #define UW_SUN_IOR 1.33
 vec3 waterFogColor(vec3 dir) {
     vec3 sun, sky;
@@ -48,9 +48,11 @@ vec3 waterFogColor(vec3 dir) {
     vec3 col = UW_FOG_HUE * (lum * UW_FOG_BRIGHT * upK);
     // kilau menuju matahari: sinar matahari di dalam air melawan arah pandang
     vec3 sunW = refract(-gLig, vec3(0.0, 1.0, 0.0), 1.0 / UW_SUN_IOR);
-    float scat = 1.0 / (clamp(dot(sunW, dir) * 0.5 + 0.5, 0.0, 1.0) * 20.0 + 0.1);
+    // lobus cos^n menuju matahari. Dulu 1 / (x * 20 + 0.1) dibatasi 8: di seluruh kerucut ~50 derajat nilainya TERPOTONG di batas itu = piringan
+    // terang yang rata dengan tepi lembut (bulatan seperti digambar), dan ia jadi dobel karena warna fog dipakai di pass akhir dan pass air.
+    float lobe = pow(clamp(0.5 - 0.5 * dot(sunW, dir), 0.0, 1.0), UW_SUN_LOBE);
     float sunK = smoothstep(0.0, 0.25, gLig.y) * (1.0 - 0.95 * gWet);
-    col *= 1.0 + min(scat * UW_SUN_SCATTER, UW_SCATTER_MAX) * sunK;
+    col *= 1.0 + UW_SUN_SCATTER * lobe * sunK;
     col *= eye;
     col *= pow(UW_DEPTH_TINT, vec3(0.2 + (1.0 - eye)));
     return col;

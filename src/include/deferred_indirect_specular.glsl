@@ -81,6 +81,7 @@ out vec4 fragColor;
 // the borders of objects). Each of the 4 texels is weighted by bilinear x similarity of its DEPTH to the depth of this pixel, and by its
 // confidence (a texel with no hit adds nothing instead of pulling the colour towards black).
 #define INDIRECT_SSR_UPSAMPLE 1
+#define INDIRECT_WATER_BOOST 2.0   // = 1 / (1 - WATER_SURFACE_ALPHA); the water pass alpha goes up to WATER_ALPHA_MAX (0.65), then 2.9 is exact
 vec4 fetchSSRUpsampled(vec2 uv, float depthC, float slope) {
     vec2 suv = uv * ViewportScale.xy;
     vec2 sz = vec2(textureSize(s_SSRTexture, 0));
@@ -175,6 +176,9 @@ void main() {
                 roughness,
                 occluder
             );
+            // DeferredWater then draws over the frame with alpha 0.5 .. 0.65: dst * (1 - alpha). The reflection written here (probe + SSR) is part of dst
+            // and came out at 35 .. 50 %, "covered" by the water colour. Put back what the water pass takes away.
+            if (isWaterSurface) outColor *= INDIRECT_WATER_BOOST;
         }
 
 #if INDIRECT_DEBUG == 1

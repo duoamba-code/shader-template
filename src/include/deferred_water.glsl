@@ -121,7 +121,8 @@ void main() {
         }
     }
 
-    color += waterRays(isUnderwaterFog() ? vec3(0.0) : pos, dir, rayLen, gl_FragCoord.xy, vec4(0.0));
+    // Under water the final pass already adds the shafts to EVERY pixel (water surface seen from below included): adding them here as well doubled them.
+    if (!isUnderwaterFog()) color += waterRays(pos, dir, rayLen, gl_FragCoord.xy, vec4(0.0));
     color = preExposeLighting(color, texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
     fragColor = vec4(san(color), alpha);
 #if WATER_WAVE_DEBUG

@@ -258,7 +258,6 @@ uniform vec4 DirectionalLightSourceWorldSpaceDirection;
 uniform vec4 SubPixelOffset;
 
 SAMPLER2D(s_SceneDepth);
-SAMPLER2D(s_WaterDepth);
 SAMPLER2D(s_DiffuseLighting);
 SAMPLER2D(s_SpecularLighting);
 SAMPLER2D(s_PreviousFrameAverageLuminance);
@@ -286,12 +285,7 @@ bool waterBodyAt(vec2 uv) {
     return texture(s_SpecularLighting, uv).r < 1.0;
 }
 
-bool waterBodyNear(vec2 uv) {
-    vec2 px = 1.5 / vec2(textureSize(s_SpecularLighting, 0));
-    return waterBodyAt(uv) || waterBodyAt(uv + vec2(px.x, 0.0)) || waterBodyAt(uv - vec2(px.x, 0.0))
-        || waterBodyAt(uv + vec2(0.0, px.y)) || waterBodyAt(uv - vec2(0.0, px.y));
-}
-
+// deteksi sama dengan Mirai: hanya mask badan air (juga untuk piksel langit)
 void main() {
     bool uwCam = isUnderwaterFog();
     vec2 uv = v_texcoord0;
@@ -301,14 +295,9 @@ void main() {
     vec3 viewDir = worldPos / max(dist, EPS_4);
     bool hasGeo = depth < 1.0;
 
-    // kamera di air: piksel di luar badan air = udara (terlihat lewat permukaan)
-    bool uwAir = uwCam && (hasGeo ? !waterBodyNear(uv) : worldPos.y > 0.0);
-    bool uwWater = uwCam && !uwAir;
-
-    // kamera di luar: piksel yang punya permukaan air di depannya
-    float wdepth = sampleDepth(s_WaterDepth, uv);
-    bool surf = !uwCam && waterDepthValid(wdepth, depth);
-    vec3 surfPos = surf ? projToWorld(vec3(v_projPos, wdepth), u_invViewProj) : vec3(0.0);
+    bool waterBody = waterBodyAt(uv);
+    bool uwWater = uwCam && waterBody;
+    bool wetGeo = waterBody && hasGeo;
 
     g_airOnly = !uwWater;
     initAtmosphere();
@@ -316,29 +305,23 @@ void main() {
     vec3 outColor = vec3(0.0);
     if (hasGeo) {
         outColor = max(san(textureLod(s_DiffuseLighting, uv, 0.0).rgb), vec3(0.0));
-        if (uwWater || (surf && waterBodyAt(uv))) {
-            vec3 n = octToNdirSnorm(texture(s_Normal, uv).rg);
-            if (surf) n = vec3(0.0, 1.0, 0.0);   // texel ini menyimpan normal permukaan air
-            outColor = waterApplyCaustic(outColor, worldPos, n);
+        if (waterBody) {
+            outColor = waterApplyCaustic(outColor, worldPos, octToNdirSnorm(texture(s_Normal, uv).rg));
         }
     }
 
-    float airDist = dist;
     if (uwWater) {
         outColor = hasGeo ? waterFog(outColor, dist) : waterFogColor();
-    } else if (surf) {
-        airDist = length(surfPos);
-        outColor = hasGeo ? waterFog(outColor, max(dist - airDist, 0.0)) : waterFogColor();
-        outColor = applyAerial(outColor, viewDir, airDist);
-    } else if (hasGeo) {
-        outColor = applyAerial(outColor, viewDir, dist);
-    } else {
+    } else if (!hasGeo) {
         outColor = calcSkyOrFogColor(viewDir);
+    } else if (!waterBody) {
+        outColor = applyAerial(outColor, viewDir, dist);
     }
+    // dasar air dilihat dari luar: extinction = pass WaterExtinction, fog = pass DeferredWater
 
 #if CLOUD_ENABLED
     // permukaan air menutup awan: hanya piksel udara
-    if (isOverworld(FogSkyBlend.g) && !uwWater && !surf) {
+    if (isOverworld(FogSkyBlend.g) && !uwWater && !(wetGeo && !uwCam)) {
         outColor = applyClouds(outColor, vec3(0.0), viewDir, hasGeo ? dist : 1e6,
             gl_FragCoord.xy, SubPixelOffset.xy, CLOUD_STEPS, CLOUD_LSTEPS);
     }
@@ -348,18 +331,15 @@ void main() {
         if (uwWater) {
             outColor += waterRays(vec3(0.0), viewDir, hasGeo ? dist : WATER_RAY_MAX,
                 gl_FragCoord.xy, SubPixelOffset);
-        } else if (surf) {
-            outColor += waterRays(surfPos, viewDir, hasGeo ? max(dist - airDist, 0.0) : WATER_RAY_MAX,
-                gl_FragCoord.xy, SubPixelOffset);
         }
 #if VOL_ENABLED
-        if (!uwCam) {
+        if (!uwCam && !wetGeo) {
             float cloudVis = 1.0;
 #if CLOUD_ENABLED
-            if (!surf) cloudVis = mix(VOL_CLOUD_VIEW_MIN, 1.0, gCloudViewT);
+            cloudVis = mix(VOL_CLOUD_VIEW_MIN, 1.0, gCloudViewT);
 #endif
-            float len = surf ? airDist : (hasGeo ? dist : VOL_MAX_DIST);
-            outColor += volSceneRays(viewDir, len, (surf || hasGeo) ? len : 1e6, v_absorbColor, cloudVis,
+            float len = hasGeo ? dist : VOL_MAX_DIST;
+            outColor += volSceneRays(viewDir, len, hasGeo ? dist : 1e6, v_absorbColor, cloudVis,
                 gl_FragCoord.xy, SubPixelOffset);
         }
 #endif

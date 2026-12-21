@@ -63,29 +63,43 @@ layout(location = 1) in vec2 v_projPos;
 
 out vec4 fragColor;
 
-// Dari luar: semua sudah digambar pass akhir. Dari dalam: lembaran permukaan dengan jendela Snell.
-void main() {
-    fragColor = vec4(0.0);
-    if (!isUnderwaterFog()) return;
+#define WATER_SURFACE_ALPHA 0.5   // Mirai: opacity air dilihat dari luar
+#define WATER_DEBUG 0             // 1 = warnai semua piksel yang digambar pass ini (ungu)
 
+void main() {
     float depth = sampleDepth(s_SceneDepth, v_texcoord0);
     float wdepth = sampleDepth(s_WaterDepth, v_texcoord0);
-    bool wdOk = waterDepthValid(wdepth, depth);
-    if (!wdOk && wdepth > 0.01 && wdepth < 0.9999) return;   // permukaan di belakang geometri
-
-    vec3 pos = projToWorld(vec3(v_projPos, wdOk ? wdepth : depth), u_invViewProj);
+    // permukaan = depth terdekat (SceneDepth di pass ini bisa permukaan atau dasar)
+    bool hasBed = wdepth > 0.01 && wdepth < depth;
+    vec3 pos = projToWorld(vec3(v_projPos, hasBed ? wdepth : depth), u_invViewProj);
     float dist = length(pos);
     vec3 dir = pos / max(dist, EPS_4);
     initAtmosphere();
 
-    vec3 n = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
-    float alpha = clamp01(waterSurfaceAlpha(n, dir, dist));
+    float alpha;
+    vec3 color = waterFogColor();
+    float rayLen = dist;
 
-    // blend engine = premultiplied; shafts ditambahkan penuh (juga di dalam jendela)
-    vec3 color = waterFogColor() * alpha
-        + waterRays(vec3(0.0), dir, dist, gl_FragCoord.xy, vec4(0.0));
+    if (isUnderwaterFog()) {
+        vec3 n = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
+        alpha = clamp01(waterSurfaceAlpha(n, dir, dist));
+        color *= alpha;
+    } else {
+        alpha = WATER_SURFACE_ALPHA;
+        rayLen = 4.0;
+        if (hasBed) {
+            rayLen = distance(projToWorld(vec3(v_projPos, depth), u_invViewProj), pos);
+            alpha = mix(WATER_SURFACE_ALPHA, 1.0, 1.0 - luminance(waterTransmittance(rayLen)));
+        }
+        color = applyAerial(color, dir, dist) * alpha;
+    }
+
+    color += waterRays(isUnderwaterFog() ? vec3(0.0) : pos, dir, rayLen, gl_FragCoord.xy, vec4(0.0));
     color = preExposeLighting(color, texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
     fragColor = vec4(san(color), alpha);
+#if WATER_DEBUG == 1
+    fragColor = vec4(0.5, 0.0, 0.5, 0.5);
+#endif
 }
 #endif
 #endif //SHADER_STAGE__FRAGMENT

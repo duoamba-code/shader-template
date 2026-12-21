@@ -193,7 +193,7 @@ void main() {
             // sky probe + SSR, weighted by the BRDF LUT Fresnel inside indirectSpecular(). The waves of water_prepass.glsl show up here.
             float occluder = linearstep(0.85, 1.0, skyLightmap);
             // the water surface seen from above: its sky + cloud reflection is drawn by DeferredWater (the earlier shader's code), not here
-            if (!(isWaterSurface && INDIRECT_WATER_ABOVE == 0))
+            if (!(isWaterSurface && INDIRECT_WATER_ABOVE == 0)) {
             bool analyticSky = INDIRECT_ANALYTIC_SKY == 1 && isOverworld(FogSkyBlend.g);
             vec3 reflSky = analyticSky ? analyticReflSky(reflect(worldDir, normal), normal, roughness) : vec3(0.0);
             outColor = indirectSpecular(
@@ -209,6 +209,7 @@ void main() {
                 reflSky,
                 analyticSky
             );
+            }
             // DeferredWater then draws over the frame with alpha 0.5 .. 0.65: dst * (1 - alpha). The reflection written here (probe + SSR) is part of dst
             // and came out at 35 .. 50 %, "covered" by the water colour. Put back what the water pass takes away.
             if (isWaterSurface) outColor *= INDIRECT_WATER_BOOST;

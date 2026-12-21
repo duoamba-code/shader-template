@@ -1,4 +1,4 @@
-# Fix 102 (belum dikompilasi): refleksi langit PBR, Snell lembut, pita gelap underwater
+# Fix 102 (build error diperbaiki: kurung if): refleksi langit PBR, Snell lembut, pita gelap underwater
 1. Sky reflection default (`sky_probe_deferred_shading.glsl` = SATU warna rata, jadi pantulan tanpa gradasi/horizon/glow matahari).
    `INDIRECT_ANALYTIC_SKY 1` (deferred_indirect_specular.glsl): di overworld, langit pantulan semua permukaan (air + blok PBR) dihitung dari atmosfer pack
    (`calcSkyColor` pada arah pantul, roughness menarik arah ke normal, di bawah horizon digelapkan). `indirectSpecular()` (lib/ibl.glsl) dapat 2 argumen baru.

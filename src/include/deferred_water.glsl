@@ -65,6 +65,7 @@ out vec4 fragColor;
 
 #define WATER_SURFACE_ALPHA 0.5   // Mirai: opacity air dilihat dari luar
 #define WATER_DEBUG 0             // 1 = warnai semua piksel yang digambar pass ini (ungu)
+#define WATER_WAVE_DEBUG 0        // 1 = tampilkan normal gelombang (rgb = n * 0.5 + 0.5): gelombang terlihat tanpa refleksi
 
 void main() {
     float depth = sampleDepth(s_SceneDepth, v_texcoord0);
@@ -97,6 +98,9 @@ void main() {
     color += waterRays(isUnderwaterFog() ? vec3(0.0) : pos, dir, rayLen, gl_FragCoord.xy, vec4(0.0));
     color = preExposeLighting(color, texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
     fragColor = vec4(san(color), alpha);
+#if WATER_WAVE_DEBUG
+    fragColor = vec4(octToNdirSnorm(texture(s_Normal, v_texcoord0).rg) * 0.5 + 0.5, 1.0);
+#endif
 #if WATER_DEBUG == 1
     fragColor = vec4(0.5, 0.0, 0.5, 0.5);
 #endif

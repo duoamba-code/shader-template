@@ -76,6 +76,7 @@ void main() {
 
 // Direct light (sun / moon + shadow map) and emissive.
 #if DIRECTIONAL_LIGHTING_PASS
+#define CAUSTIC_DEBUG 0   // 1 = cahaya langsung di badan air diganti pola caustic saja (cek bahwa caustic baru terpakai)
 uniform vec4 DirectionalLightSourceWorldSpaceDirection;
 uniform vec4 FogSkyBlend;
 uniform vec4 AmbientLightParams;
@@ -159,6 +160,9 @@ void main() {
             if (waterBodyMask < 1.0) {
                 float caustic = calcCaustic(worldPos - WorldOrigin.xyz, lightDir, Time.x) * PI;
                 direct *= (FogAndDistanceControl.r < EPS_4) ? caustic + 0.1 : caustic + 1.0;
+#if CAUSTIC_DEBUG
+                direct = vec3(caustic) * 0.3;   // pola caustic saja (badan air)
+#endif
             }
             fragData0.rgb += direct;
 

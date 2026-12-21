@@ -37,7 +37,6 @@ uniform vec4 FogColor;
 uniform vec4 FogAndDistanceControl;
 uniform vec4 RenderChunkFogAlpha;
 uniform vec4 CameraIsUnderwater;
-uniform vec4 ViewportScale;
 #define UW_CAMERA_UNIFORM 1
 #define WATER_EYE_UNIFORM 1
 uniform vec4 SunDir;
@@ -48,7 +47,6 @@ uniform vec4 DirectionalLightSourceWorldSpaceDirection;
 
 SAMPLER2D(s_SceneDepth);
 SAMPLER2D(s_WaterDepth);
-SAMPLER2D(s_SSRTexture);
 SAMPLER2D(s_PreviousFrameAverageLuminance);
 SAMPLER2D(s_Normal);
 USAMPLER2D(s_EmissiveAmbientLinearRoughness);
@@ -71,8 +69,9 @@ out vec4 fragColor;
                                   // (1 - alpha); DeferredIndirectSpecular puts back exactly 1 / (1 - 0.5) (INDIRECT_WATER_BOOST 2.0), so the reflection is the SAME at every depth,
                                   // fully clear. With a higher max the deep water kept only 35 % of it (the half-hearted intensity). The darkening of the bed with depth is
                                   // WaterExtinction's job.
-#define UW_CLEAR_MIRROR 1         // fix 94: the water surface seen from below = Fresnel of water -> air (exact, 1 beyond the critical angle) x a clear mirror of the SSR texture;
-                                  // where SSR has no hit, the colour of the water in the reflected direction. 0 = the old Snell alpha (fades with distance, fog only).
+#define UW_CLEAR_MIRROR 1         // fix 95: surface seen from below = exact Fresnel water -> air. The SSR mirror is added by DeferredIndirectSpecular
+                                  // (s_SSRTexture is not available in this pass: reading it gave magenta).
+#define UW_MIRROR_ALPHA 0.8       // alpha at total reflection; < 1 so the SSR already in the frame survives. MUST match DeferredIndirectSpecular.
 #define UW_WINDOW_FADE 0.0        // > 0: the surface seen from below turns into mirror with distance (1 - exp(-d * this)); 0 = physical, the window stays a window
 #define WATER_SURF_F0 0.02             // Fresnel dasar air (dari atas)
 #define WATER_REFL_STRENGTH 1.0   // kekuatan refleksi langit + awan (kode shader sebelumnya)
@@ -99,17 +98,8 @@ void main() {
         if (dot(n, dir) > 0.0) n = -n;                               // faces the camera
         float F = waterFresnelBelow(n, dir);
         F = mix(F, 1.0, 1.0 - exp(-dist * UW_WINDOW_FADE));
-        // the mirror: what the SSR pass found in the reflected direction (last frame's colour at the hit, already fogged by the water in front of it) ...
-        vec2 ssrScale = (ViewportScale.x > 0.0 && ViewportScale.y > 0.0) ? ViewportScale.xy : vec2(1.0);
-        vec4 ssr = texture(s_SSRTexture, v_texcoord0 * ssrScale);
-        float conf = clamp01(san(ssr.a));
-        // (bilinear mixes hits with misses: divide the weight of the hits out again so a half hit pixel keeps the colour of the hit)
-        vec3 hitCol = unExposeLighting(max(san(ssr.rgb), vec3(0.0)) / max(conf, 1e-3),
-            texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
-        // ... and where nothing was hit, the water itself in that direction (not a darker, fainter version of it)
-        vec3 mirror = mix(waterFogColor(reflect(dir, n)), hitCol, conf);
-        alpha = F;
-        color = mirror * F;
+        alpha = F * UW_MIRROR_ALPHA;
+        color = waterFogColor(reflect(dir, n)) * alpha;
 #else
         alpha = clamp01(waterSurfaceAlpha(n, dir, dist));
         color *= alpha;

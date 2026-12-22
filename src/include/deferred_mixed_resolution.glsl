@@ -363,6 +363,7 @@ void main() {
 
     g_airOnly = !uwWater;
     initAtmosphere();
+    gCamAlt = skyAltKm() * 1000.0;
 
     // Bed seen through the water from outside: the ray is bent at the REAL surface (WaterDepth) by the wave tilt, the colour is read where it lands,
     // blurred by the depth of the water (the earlier shader's code). Nothing here uses a height: only WaterDepth and SceneDepth.

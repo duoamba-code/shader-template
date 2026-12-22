@@ -3,6 +3,15 @@
     "name": "DeferredIndirectSpecular",
     "parent": "DeferredShadingBase",
     "buffers": [
-        "CausticsTexture"
+        "BrdfLUT",
+        "CausticsTexture",
+        "ColorMetalnessSubsurface",
+        "EmissiveAmbientLinearRoughness",
+        "Normal",
+        "PreviousFrameAverageLuminance",
+        "SSRTexture",
+        "SceneDepth",
+        "SpecularIBLRecords",
+        "SpecularLighting"
     ]
 }

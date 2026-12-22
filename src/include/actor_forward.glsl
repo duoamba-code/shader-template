@@ -176,6 +176,7 @@ SAMPLER2D(s_MatTexture1);
 SAMPLER2D(s_PreviousFrameAverageLuminance);
 
 #include "lib/materials.glsl"
+#include "lib/forward_caustic.glsl"
 #include "lib/forward_shading.glsl"
 
 #if defined(MATERIAL_ACTOR_MULTI_TEXTURE_FORWARD_PBR) \

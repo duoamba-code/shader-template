@@ -85,6 +85,7 @@ SAMPLER2D(s_NormalTexture);
 SAMPLER2D(s_PreviousFrameAverageLuminance);
 
 #include "lib/materials.glsl"
+#include "lib/forward_caustic.glsl"
 #include "lib/forward_shading.glsl"
 
 layout(location = 2) flat in vec3 v_absorbColor;

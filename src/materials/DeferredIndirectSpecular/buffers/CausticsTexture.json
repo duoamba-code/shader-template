@@ -1,7 +1,7 @@
 {
     "name": "CausticsTexture",
-    "register_slot": 9,
-    "binding_slot": 9,
+    "register_slot": 5,
+    "binding_slot": 5,
     "type": "texture2DArray",
     "precision": "lowp",
     "access": "readonly",

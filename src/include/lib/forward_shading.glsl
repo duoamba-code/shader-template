@@ -48,7 +48,7 @@ vec3 applyForwardShading(
         float shadowOut, lambertOut;
         outColor = calcAmbientLightOverworld(albedo, blockAmbient, scatterColor, lightmap.g,
             normal);
-        outColor += calcDirectionalLightPBR(
+        vec3 directLight = calcDirectionalLightPBR(
             albedo.rgb,
             specF0,
             roughness,
@@ -62,6 +62,10 @@ vec3 applyForwardShading(
             shadowOut,
             lambertOut
         );
+#if defined(FORWARD_CAUSTIC_INCLUDED) && FORWARD_CAUSTIC
+        if (isUnderwaterFog()) directLight *= forwardCaustic(worldPos);
+#endif
+        outColor += directLight;
         // shadow x Lambert on the sky ambient (keeps normal-map relief inside shadow)
         outColor += albedo.rgb * calcSkyAmbientOverworld(scatterColor, lightmap.g, normal)
             * (shadowLambertFactor(shadowOut, lambertOut, lightmap.g) - 1.0)

@@ -55,35 +55,119 @@ vec3 skyColor(vec3 rd, vec3 sunDir, float altM) {
     return r * pR + m * pM;
 }
 
+// ---- Ketinggian kamera sampai luar angkasa -----------------------------------------------------------------------------
+#define SKY_SPACE 1                  // 0 = langit selalu dari 50 m
+#define SPACE_START_Y 320.0          // di bawah Y ini langit = permukaan bumi
+#define SPACE_METERS_PER_BLOCK 100.0 // di atas itu 1 blok = 100 m: Y 420 = 10 km, Y 1320 = 100 km
+#define SPACE_MAX_KM 1000.0
+
+float skyAltKm() {
+    float h = SKY_ALTITUDE * 0.001;
+#if SKY_SPACE
+    h += max(-WorldOrigin.y - SPACE_START_Y, 0.0) * SPACE_METERS_PER_BLOCK * 0.001;
+#endif
+    return min(h, SPACE_MAX_KM);
+}
+// 0 = di dalam atmosfer bawah, 1 = di atasnya (bintang di siang hari, hujan tidak berlaku)
+float skySpaceness(float hKm) { return smoothstep(12.0, 80.0, hKm); }
+
+// Port sky_planet.glsl (bedrock_atmos_lut): hamburan tunggal di bola, satuan km.
+vec3 spaceTrans(float h, float mu) {
+    vec3 t = skyTexel(vec2(384.5 + clamp((mu + 0.4) / 1.4, 0.0, 1.0) * 127.0, sqrt(clamp(h / 100.0, 0.0, 1.0)) * 63.0 + 0.5));
+    return t * t * t;
+}
+vec2 camSphere(float h, float rdy, float H) {
+    float b = (6360.0 + h) * rdy, d = b * b - (h - H) * (12720.0 + h + H);
+    if (d < 0.0) return vec2(1e9, -1e9);
+    d = sqrt(d);
+    return vec2(-b - d, -b + d);
+}
+#define SPACE_STEPS 8
+vec3 planetScatter(float hKm, vec3 rd, vec3 sd) {
+    vec3 ro = vec3(0.0, 6360.0 + hKm, 0.0);
+    vec2 a = camSphere(hKm, rd.y, 100.0), g = camSphere(hKm, rd.y, 0.0);
+    float t0 = max(a.x, 0.0), t1 = a.y;
+    if (g.x > 0.0 && g.x < g.y) t1 = g.x;
+    if (t1 <= t0) return vec3(0.0);
+    float tc = clamp(-dot(ro, rd), t0, t1);
+    vec3 T = vec3(1.0), sR = vec3(0.0), sM = vec3(0.0);
+    for (int s = 0; s < 2; s++) {
+        float end = s == 0 ? t0 : t1, len = end - tc;
+        if (abs(len) < 1e-4) continue;
+        vec3 part = vec3(1.0), pr = vec3(0.0), pm = vec3(0.0);
+        for (int i = 0; i < SPACE_STEPS; i++) {
+            int k = s == 0 ? SPACE_STEPS - 1 - i : i;
+            float f0 = float(k) / float(SPACE_STEPS), f1 = float(k + 1) / float(SPACE_STEPS);
+            float ta = tc + len * 0.5 * (f0 * f0 + f1 * f1), dt = abs(len) * (f1 * f1 - f0 * f0);
+            vec3 p = ro + rd * ta;
+            float r = length(p), h = max(r - 6360.0, 0.0);
+            float dR = exp(-h / 8.0), dM = exp(-h / 1.836), dO = max(0.0, 1.0 - abs(h - 25.0) / 15.0);
+            vec3 e = (vec3(36.888, 85.86, 210.516) * dR + vec3(146.916 * dM) + vec3(4.134, 11.96316, 0.5406) * dO) / 6360.0;
+            vec3 st = exp(-e * dt), w = part * (1.0 - st) / max(e, vec3(1e-7)) * spaceTrans(h, dot(p, sd) / r);
+            pr += w * dR;
+            pm += w * dM;
+            part *= st;
+        }
+        if (s == 0) { sR += pr; sM += pm; T = part; }
+        else { sR += T * pr; sM += T * pm; T *= part; }
+    }
+    float mu = dot(rd, sd), g2 = 0.9076 * 0.9076;
+    float pR = 3.0 / (16.0 * PI) * (1.0 + mu * mu);
+    float pM = (1.0 - g2) / (4.0 * PI * pow(1.0 + g2 - 2.0 * 0.9076 * mu, 1.5));
+    return 10.0 * (sR * vec3(36.888, 85.86, 210.516) * pR + sM * 133.56 * pM) / 6360.0;
+}
+// atlas sampai 6 km, march bola di atas 10 km, dicampur di antaranya (low = arah yang dijepit di horizon, rd = arah asli)
+vec3 skyAt(vec3 low, vec3 rd, vec3 sd, float hKm) {
+    float w = smoothstep(6.0, 10.0, hKm);
+    vec3 c = vec3(0.0);
+    if (w < 1.0) c += (1.0 - w) * skyColor(low, sd, hKm * 1000.0);
+    if (w > 0.0) c += w * planetScatter(hKm, rd, sd);
+    return c;
+}
+
 float skyStars(vec3 rd) {
     float h = fract(sin(dot(floor(rd * 260.0), vec3(12.99, 78.23, 37.72))) * 43758.55);
-    return step(0.998, h) * smoothstep(0.0, 0.15, rd.y) * (h - 0.998) * 500.0;
+    return step(0.998, h) * (h - 0.998) * 500.0;
 }
 
 // Radiansi langit (scene linear) untuk satu arah: matahari + bulan + airglow + bintang.
 vec3 calcSkyColor(vec3 dir) {
-    vec3 rd = normalize(vec3(dir.x, max(dir.y, 0.002), dir.z));   // di bawah horizon = warna horizon
+    float h = skyAltKm(), space = skySpaceness(h);
+    vec3 n = normalize(dir);
+    // di bawah horizon = warna horizon; di ketinggian horizon turun (planet terlihat melengkung)
+    float dip = sqrt(h * (12720.0 + h)) / (6360.0 + h);
+    float lowY = 0.002 - dip * smoothstep(0.1, 1.0, h);
+    vec3 low = normalize(vec3(n.x, max(n.y, lowY), n.z));
     vec3 c = vec3(0.0);
     float day = sunFade(gLig);
-    if (day > 0.0) c += day * skyColor(rd, gLig, SKY_ALTITUDE);
+    // di luar atmosfer bayangan bumi dihitung oleh march, bukan oleh sunFade permukaan
+    day = mix(day, 1.0, space);
+    if (day > 0.0) c += day * skyAt(low, n, gLig, h);
     float m = moonWeight(gLig);
-    if (m > 0.0) c += m * skyColor(rd, -gLig, SKY_ALTITUDE) * ATM_MOON_TINT;
-    c += vec3(0.00025, 0.0004, 0.0007);
+    if (m > 0.0) c += m * skyAt(low, n, -gLig, h) * ATM_MOON_TINT;
+    c += vec3(0.00025, 0.0004, 0.0007) * exp(-h / 20.0);
 #if ATM_STARS
-    c += vec3(skyStars(rd) * 0.5 * clamp(-gLig.y * 10.0, 0.0, 1.0));
+    float aboveHorizon = smoothstep(0.0, 0.15, n.y + dip * smoothstep(0.1, 1.0, h));
+    float starVis = max(clamp(-gLig.y * 10.0, 0.0, 1.0), space);
+    c += vec3(skyStars(n) * 0.5 * aboveHorizon * starVis);
 #endif
-    c = mix(c, vec3(luminance(c)) * 0.5, gWet);
+    c = mix(c, vec3(luminance(c)) * 0.5, gWet * (1.0 - space));
     return c * SKY_BRIGHT;
 }
 
 // langit + cakram matahari / bulan (juga untuk jendela Snell dari bawah air)
 vec3 calcOpenSkyColor(vec3 viewDir) {
+    float h = skyAltKm(), space = skySpaceness(h);
     float c = dot(viewDir, gLig);
-    float above = smoothstep(-0.01, 0.01, viewDir.y);
-    vec3 disc = skySunTrans(gLig) * SUN_DISC_BRIGHT * smoothstep(0.99950, 0.99970, c)
-        + ATM_MOON_TINT * MOON_DISC_BRIGHT * smoothstep(0.99965, 0.99978, -c)
-            * clamp(-gLig.y * 10.0, 0.0, 1.0);
-    return calcSkyColor(viewDir) + disc * above * (1.0 - gWet);
+    float dip = sqrt(h * (12720.0 + h)) / (6360.0 + h) * smoothstep(0.1, 1.0, h);
+    float above = smoothstep(-0.01, 0.01, viewDir.y + dip);
+    float sunMask = smoothstep(0.99950, 0.99970, c);
+    vec3 sunT = skySunTrans(gLig);
+    if (space > 0.0 && sunMask > 0.0) sunT = mix(sunT, spaceTrans(h, viewDir.y), space);
+    float moonVis = max(clamp(-gLig.y * 10.0, 0.0, 1.0), space);
+    vec3 disc = sunT * SUN_DISC_BRIGHT * sunMask
+        + ATM_MOON_TINT * MOON_DISC_BRIGHT * smoothstep(0.99965, 0.99978, -c) * moonVis;
+    return calcSkyColor(viewDir) + disc * above * (1.0 - gWet * (1.0 - space));
 }
 
 vec3 calcSkyOrFogColor(vec3 viewDir) {

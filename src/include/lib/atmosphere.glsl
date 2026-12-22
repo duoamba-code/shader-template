@@ -17,6 +17,7 @@
 vec3 gLig;
 float gWet;
 float gUw;
+float gCamAlt = SKY_ALTITUDE;         // m; diisi pass yang tahu ketinggian kamera (kabut menipis di ketinggian)
 
 void setupAtmosphere(vec3 sunDir, float wet, float underwater) {
     gLig = normalize(sunDir);
@@ -59,11 +60,11 @@ vec3 aerialPerspective(vec3 rd, float dist, vec3 sunDir, float camAlt, out vec3 
 vec3 atmAerial(vec3 color, vec3 rd, float dist) {
     float d = dist * AERIAL_DIST_SCALE * mix(1.0, AERIAL_RAIN_SCALE, gWet);
     vec3 T;
-    vec3 S = sunFade(gLig) * aerialPerspective(rd, d, gLig, SKY_ALTITUDE, T);
+    vec3 S = sunFade(gLig) * aerialPerspective(rd, d, gLig, gCamAlt, T);
     float m = moonWeight(gLig);
     if (m > 0.0) {
         vec3 Tm;
-        S += m * aerialPerspective(rd, d, -gLig, SKY_ALTITUDE, Tm);
+        S += m * aerialPerspective(rd, d, -gLig, gCamAlt, Tm);
     }
     S = mix(S, vec3(luminance(S)) * 0.7, gWet);
     return color * T + S * SKY_BRIGHT;

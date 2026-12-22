@@ -16,7 +16,7 @@
 #define WATER_IOR 1.333
 #define WATER_WINDOW_EDGE 0.60    // fix 102: soft rim of the Snell window (cos of the refracted angle). 0.20 (fix 100) was ~1 degree wide = a hard edge; 0.60 = ~10 degrees
 #define WATER_WINDOW_FLAT 0.65    // fix 102: how much the wave normal is flattened for the window test (0 = raw wave normal, 1 = flat surface). Raw waves cut the edge into jagged blobs
-#define WATER_WINDOW_HAZE 0.75    // fix 102: sky seen through the window is hazed by the water between the camera and the surface (0 = off); blends window and water colour
+#define WATER_WINDOW_HAZE 0.40    // fix 102: sky seen through the window is hazed by the water between the camera and the surface (0 = off); blends window and water colour
 // Fix 97: under water the surface colour (water fog where SSR misses, SSR where it hits) is composed in ONE place, DeferredIndirectSpecular,
 // so the water pass can no longer cover the reflection with fog. 0 = fix 93 behaviour (both passes).
 #define UW_MIRROR_IN_SPECULAR 1
@@ -80,34 +80,30 @@ vec3 waterFog(vec3 color, float d) { return waterFog(color, d, vec3(0.0, 0.0, 1.
 // fix 102: smooth. (1) the wave normal is partly flattened, so the rim follows the big shape of the surface and not every ripple;
 // (2) the rim is wide (WATER_WINDOW_EDGE); (3) the real dielectric Fresnel (water -> air, unpolarised) is the floor, so the surface
 // already reflects a little inside the window and climbs smoothly to 1 at the critical angle.
-// Window part only (soft Snell rim, flattened normal). Used for every pixel the water pass touches under water.
-void waterWindowTerms(vec3 n, vec3 dir, out float win, out float cosi, out float cost) {
+// fix 105: Mirai's formula (deferred_water.glsl of Mirai), no hard edge anywhere:
+//   x = dot(normal, refract(worldDir, -normal, 1.333))       1 = looking straight up through the surface, 0 = total internal reflection
+//   alpha = smoothstep(1, 0, x * exp(-dist * 0.15))           the surface turns solid gradually with the angle AND with the distance
+//   SSR weight = smoothstep(0.8, 0, x) * exp(-dist * 0.15)    (specular pass)
+// The wave normal is partly flattened (WATER_WINDOW_FLAT) so the ramp follows the big shape and not every ripple.
+#define WATER_SNELL_DIST 0.15
+float waterSnellX(vec3 n, vec3 dir) {
     if (dot(n, dir) > 0.0) n = -n;    // hadap kamera
     vec3 flatN = vec3(0.0, n.y < 0.0 ? -1.0 : 1.0, 0.0);
     n = normalize(mix(n, flatN, WATER_WINDOW_FLAT));
     if (dot(n, dir) > 0.0) n = -n;
-    cosi = clamp(-dot(n, dir), 0.0, 1.0);
-    cost = max(dot(-n, refract(dir, n, WATER_IOR)), 0.0);   // 0 = total internal reflection
-    win = 1.0 - smoothstep(0.0, WATER_WINDOW_EDGE, cost);
-#if WATER_SNELL_TOP_ONLY
-    win *= smoothstep(0.5, 0.8, abs(n.y));
-#endif
+    return max(dot(-n, refract(dir, n, WATER_IOR)), 0.0);
 }
+// every pixel the water pass touches under water, but not the water surface itself: no distance term (the final pass already fogged it)
 float waterWindowAlpha(vec3 n, vec3 dir) {
-    float win, cosi, cost;
-    waterWindowTerms(n, dir, win, cosi, cost);
-    return win;
+    return smoothstep(1.0, 0.0, waterSnellX(n, dir));
 }
-// The water SURFACE pixel itself: window + real Fresnel floor (rises smoothly to 1 at the critical angle).
+// the water SURFACE pixel seen from below
 float waterSurfaceAlpha(vec3 n, vec3 dir, float dist) {
-    float win, cosi, cost;
-    waterWindowTerms(n, dir, win, cosi, cost);
-    float a1 = WATER_IOR * cosi;
-    float b1 = WATER_IOR * cost;
-    float rs = (a1 - cost) / max(a1 + cost, 1e-4);
-    float rp = (b1 - cosi) / max(b1 + cosi, 1e-4);
-    float fres = 0.5 * (rs * rs + rp * rp);
-    return clamp(max(win, fres), 0.0, 1.0);
+    return smoothstep(1.0, 0.0, waterSnellX(n, dir) * exp(-dist * WATER_SNELL_DIST));
+}
+// how much of the surface colour is the SSR hit (specular pass, from below)
+float waterSurfaceSSRWeight(vec3 n, vec3 dir, float dist) {
+    return smoothstep(0.8, 0.0, waterSnellX(n, dir)) * exp(-dist * WATER_SNELL_DIST);
 }
 
 // fix 104: Fresnel of the water surface seen from above + sky visibility. SHARED by DeferredWater (alpha) and DeferredIndirectSpecular (the reflection that is

@@ -11,6 +11,7 @@
 #define INDIRECT_SSR_WEIGHT 1   // 1 = like the original: SSR weight = confidence * SSRParameters.y
 #define INDIRECT_WATER_ABOVE 1  // 1 = Mirai (probe + SSR on the water surface seen from above, as in fix 89); 0 = not reflected here
 #define INDIRECT_WATER_COMPOSED 1   // fix 104: water surface from above: F * (SSR or analytic sky), no probe, no boost (DeferredWater already made the body transparent by 1 - F)
+#define INDIRECT_SSR_ALPHA_GAIN 2.5   // fix 105: the confidence of the SSR is thin (edge fade x ray fade x facing); water surface only: alpha * gain, so a hit is not beaten by the sky
 #define INDIRECT_ANALYTIC_SKY 1 // fix 102: 1 = the sky of every reflection (water, PBR blocks) is the pack's own atmosphere in the reflected direction, in the overworld.
                                 // The sky probe of this pack (sky_probe_deferred_shading.glsl) is a single flat colour, so the default reflection had no gradient, no horizon, no sun glow. 0 = old probe
 #define INDIRECT_DEBUG 0        // 2 = shows the SSR image alone (ssr.rgb * ssr.a, no Fresnel): bright where the SSR pass found a hit.
@@ -174,13 +175,13 @@ void main() {
             // critical angle and close to the camera. (Mirai adds a tiny scatter colour here; the water pass already draws the medium colour.)
 #if UW_MIRROR_IN_SPECULAR
             if (isWaterSurface) {
-                float a = min(clamp(waterSurfaceAlpha(normal, worldDir, length(worldPos)), 0.0, 1.0), UW_ALPHA_CAP);
-                // fix 102: a miss is the water colour in the MIRRORED direction (down), i.e. the same colour the water body has below the horizon.
-                // It was the colour of the upward direction (brighter, upK), which made a hard light/dark seam exactly at the horizon.
-                vec3 fogC = waterFogColor(reflect(worldDir, normal));
-                vec3 mirror = mix(fogC, ssr.rgb, smoothstep(0.0, 0.6, ssr.a));
-                // fix 101: this pass is added AFTER the water pass (Mirai relies on that), so nothing dims it: no a/(1-a) gain
-                outColor = mirror * a;
+                float dW = length(worldPos);
+                float a = min(waterSurfaceAlpha(normal, worldDir, dW), UW_ALPHA_CAP);
+                // fix 105, Mirai: mix(scatter, ssr, ssr.a * weight). The surface colour is the water colour of this view direction (the same colour the water body
+                // has there, so it joins the body), weighted by how solid the surface is; a SSR hit wins by its OWN alpha (no smoothstep that thins it, no * a).
+                vec3 fogC = waterFogColor(worldDir) * a;
+                float ssrW = clamp(ssr.a * INDIRECT_SSR_ALPHA_GAIN, 0.0, 1.0) * waterSurfaceSSRWeight(normal, worldDir, dW);
+                outColor = mix(fogC, ssr.rgb, ssrW);
             }
 #else
             if (isWaterSurface) {
@@ -201,7 +202,8 @@ void main() {
                 float wF = waterReflFresnel(wn, worldDir);
                 float wVis = waterReflVis(wR, skyLightmap);
                 vec3 wSky = analyticReflSky(wR, wn, 0.0) * wVis;
-                outColor = wF * mix(wSky, ssr.rgb, ssr.a);
+                float wSSR = clamp(ssr.a * INDIRECT_SSR_ALPHA_GAIN, 0.0, 1.0);
+                outColor = wF * mix(wSky, ssr.rgb, wSSR);
             } else
             if (!(isWaterSurface && INDIRECT_WATER_ABOVE == 0)) {
             bool analyticSky = INDIRECT_ANALYTIC_SKY == 1 && isOverworld(FogSkyBlend.g);

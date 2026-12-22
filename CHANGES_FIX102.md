@@ -29,3 +29,12 @@
   * DeferredIndirectSpecular: menambah seluruh refleksi. Atas: F * (SSR kalau kena, kalau tidak langit analitik), tanpa probe dan tanpa boost 2.0. Bawah: cermin * a seperti fix 102.
 - F, kelihatan langit, dan alpha Snell dipakai bersama lewat lib/water.glsl (`waterReflFresnel`, `waterReflVis`, `waterSurfaceAlpha`) supaya dua pass selalu sepakat.
 - `WATER_REFL_STRENGTH` / `WATER_SURF_F0` sekarang di lib/water.glsl.
+
+# Fix 105 (belum dikompilasi): permukaan dari bawah cara Mirai, SSR menang atas langit / awan
+- Underwater (lib/water.glsl, deferred_water.glsl, deferred_indirect_specular.glsl), rumus asli Mirai:
+  x = dot(normal, refract(dir, -normal, 1.333)); alpha = smoothstep(1, 0, x * exp(-dist * 0.15)); bobot SSR = smoothstep(0.8, 0, x) * exp(-dist * 0.15).
+  Tidak ada tepi keras: permukaan jadi solid pelan-pelan menurut sudut DAN jarak. Warna permukaan = mix(fog arah pandang * alpha, SSR, ssr.a * bobot):
+  fog arah pandang = warna yang sama dengan badan air di arah itu (menyatu), SSR menang dengan alphanya sendiri (smoothstep(0, 0.6) dan "* a" dihapus).
+  Haze jendela diturunkan 0.75 -> 0.40 (peralihan jendela -> air sekarang sudah halus dari ramp Mirai).
+- SSR dari atas: `INDIRECT_SSR_ALPHA_GAIN 2.5` (hanya permukaan air): confidence SSR (edge fade x ray fade x facing) tipis, sekarang alpha * 2.5 sebelum dicampur dengan langit.
+- Awan di pantulan air dipudarkan di dekat horizon (`WATER_CLOUD_REFL_Y0/Y1`): sinar yang keluar dekat horizon adalah tempat SSR kena (pohon, pantai); awan tidak dilukis di atasnya.

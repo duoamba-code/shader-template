@@ -68,6 +68,8 @@ out vec4 fragColor;
 #define WATER_SURFACE_ALPHA 0.5   // Mirai: opacity air dilihat dari luar
 #define WATER_ALPHA_MAX 0.65      // fix 89: alpha dari atas tidak pernah lebih dari ini. Refleksi air (SSR + probe, DeferredIndirectSpecular) sudah ada di scene
                                   // saat pass ini menimpa dengan (1 - alpha); alpha mendekati 1 di air dalam menghapusnya sepenuhnya. 1.0 = perilaku lama.
+#define WATER_CLOUD_REFL_Y0 0.04  // fix 105: reflected ray elevation where the cloud layer starts to show on the water
+#define WATER_CLOUD_REFL_Y1 0.30  // ... and where it is full
 #define WATER_DEBUG 0             // 1 = warnai semua piksel yang digambar pass ini (ungu)
 #define WATER_WAVE_DEBUG 0        // 1 = tampilkan normal gelombang (rgb = n * 0.5 + 0.5): gelombang terlihat tanpa refleksi
 
@@ -127,7 +129,8 @@ void main() {
         if (F * reflVis > 0.0 && isOverworld(FogSkyBlend.g)) {
             vec3 sky = calcAerialColor(R);
             vec3 withClouds = applyClouds(sky, pos, R, 1e6, gl_FragCoord.xy, vec2(0.0), CLOUD_REFL_STEPS, CLOUD_REFL_LSTEPS);
-            color += max(withClouds - sky, vec3(0.0)) * (F * reflVis);
+            // clouds are high in the sky; a ray that leaves near the horizon is where the SSR hits (trees, shore): do not paint clouds over those hits
+            color += max(withClouds - sky, vec3(0.0)) * (F * reflVis * smoothstep(WATER_CLOUD_REFL_Y0, WATER_CLOUD_REFL_Y1, R.y));
         }
 #endif
         alpha = F + (1.0 - F) * alpha;

@@ -34,6 +34,23 @@ vec4 atlasBilinear(vec2 uv, int layer, ivec2 origin, int tile) {
 
 
 #define WAVE_ENABLED 1
+
+// Fix 114: CALM WATER. One switch for the water waves AND the caustics (and what bends with them: the refraction, the mirror, the Snell window).
+//   WATER_CALM 1: waves are WATER_CALM_WAVES times their height (0 = a flat surface), everything that moves runs at WATER_CALM_SPEED times its speed,
+//   and the caustics focus WATER_CALM_CAUSTIC times as strongly (a soft, slow pattern instead of sharp racing lines). 0 = the full waves as before.
+#define WATER_CALM 1
+#define WATER_CALM_WAVES 0.0
+#define WATER_CALM_SPEED 0.35
+#define WATER_CALM_CAUSTIC 0.45
+#if WATER_CALM
+#define WAVE_AMP_K WATER_CALM_WAVES
+#define WAVE_TIME_K WATER_CALM_SPEED
+#define CAUSTIC_Q_K WATER_CALM_CAUSTIC
+#else
+#define WAVE_AMP_K 1.0
+#define WAVE_TIME_K 1.0
+#define CAUSTIC_Q_K 1.0
+#endif
 #define WAVE_LAYER 0              // layer of the caustics texture that holds the normal tiles
 #define WAVE_HEIGHT 0.7           // wave height (preview slider "Tinggi gelombang", 0.2 .. 1.5)
 #define WAVE_SLOPE 0.32           // slope scale (preview: g *= h * 0.32)
@@ -58,22 +75,22 @@ vec2 waveLayer(vec2 p, int sub, float size, float ang, float spd, float t) {
 
 // p = absolute world xz in blocks. Returns the perturbed normal of an upward facing surface.
 vec3 waveNormal(vec2 p, float t) {
-    vec2 g = waveLayer(p, 0, 17.0, 0.0, 1.5, t) * 0.9
-           + waveLayer(p, 1, 11.0, 0.45, 1.1, t) * 0.7
-           + waveLayer(p, 2, 6.5, -0.6, 0.85, t) * 0.5
-           + waveLayer(p, 3, 3.7, 1.1, 0.6, t) * 0.35;
-    g *= WAVE_HEIGHT * WAVE_SLOPE;
+    vec2 g = waveLayer(p, 0, 17.0, 0.0, 1.5, t * WAVE_TIME_K) * 0.9
+           + waveLayer(p, 1, 11.0, 0.45, 1.1, t * WAVE_TIME_K) * 0.7
+           + waveLayer(p, 2, 6.5, -0.6, 0.85, t * WAVE_TIME_K) * 0.5
+           + waveLayer(p, 3, 3.7, 1.1, 0.6, t * WAVE_TIME_K) * 0.35;
+    g *= WAVE_HEIGHT * WAVE_SLOPE * WAVE_AMP_K;
     return normalize(vec3(-g.x, 1.0, -g.y));
 }
 
 
 // Smooth version for the refraction: the two big wave layers always, the two small fast ones scaled by (1 - soft).
 vec3 waveNormalSoft(vec2 p, float t, float soft) {
-    vec2 g = waveLayer(p, 0, 17.0, 0.0, 1.5, t) * 0.9
-           + waveLayer(p, 1, 11.0, 0.45, 1.1, t) * 0.7
-           + (waveLayer(p, 2, 6.5, -0.6, 0.85, t) * 0.5
-           +  waveLayer(p, 3, 3.7, 1.1, 0.6, t) * 0.35) * (1.0 - soft);
-    g *= WAVE_HEIGHT * WAVE_SLOPE;
+    vec2 g = waveLayer(p, 0, 17.0, 0.0, 1.5, t * WAVE_TIME_K) * 0.9
+           + waveLayer(p, 1, 11.0, 0.45, 1.1, t * WAVE_TIME_K) * 0.7
+           + (waveLayer(p, 2, 6.5, -0.6, 0.85, t * WAVE_TIME_K) * 0.5
+           +  waveLayer(p, 3, 3.7, 1.1, 0.6, t * WAVE_TIME_K) * 0.35) * (1.0 - soft);
+    g *= WAVE_HEIGHT * WAVE_SLOPE * WAVE_AMP_K;
     return normalize(vec3(-g.x, 1.0, -g.y));
 }
 
@@ -116,7 +133,8 @@ void causticWave(vec2 cu, float t, float L, float ang, float q, float ph, inout 
     float k = 6.2831853 / (L * CAUSTIC_PATTERN_SCALE);
     float a = WAVE_WIND + ang;
     vec2 kd = vec2(cos(a), sin(a));
-    float om = sqrt(9.81 * k) * CAUSTIC_G_SPEED * WAVE_SPEED;
+    float om = sqrt(9.81 * k) * CAUSTIC_G_SPEED * WAVE_SPEED * WAVE_TIME_K;
+    q *= CAUSTIC_Q_K;
     float phi = k * dot(kd, cu) - om * t + ph;
     float c = cos(phi);
     float sn = sin(phi);

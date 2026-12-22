@@ -13,6 +13,7 @@
 #define INDIRECT_WATER_COMPOSED 1   // fix 104: water surface from above: F * (SSR or analytic sky), no probe, no boost (DeferredWater already made the body transparent by 1 - F)
 #define UW_SSR_GAIN 2.5               // fix 109: SSR weight in the mirror of the water surface seen from BELOW (fix 108 lowered it to 1.0 + a distance fade: that made the mirror vanish
                                       // towards the horizon, the opposite of the Fresnel; reverted)
+#define UW_RIPPLE_FOG 0.35           // fix 113: how much of the ripple shading is applied to the plain medium colour (1 = all, as fix 111: dark streaks over the whole mirror; 0 = only on the SSR reflection)
 #define UW_SSR_HAZE 1.0              // fix 111: extra water haze on the SSR hit seen from below, in units of the camera -> surface distance (0 = none, 1 = that distance again, 2 = twice)
 #define UW_SSR_FOG 0.0               // fix 109: 0 = no distance fade (fix 108 used 0.08)
 #define UW_SSR_GRAZE 2.0             // fix 109: the SSR weight grows towards grazing angles like the Fresnel does: weight * (1 + (1 - elevation of the ray) * this). At the horizon x3, looking up x1.
@@ -195,9 +196,9 @@ void main() {
                 float ssrW = clamp(ssr.a * UW_SSR_GAIN * (1.0 + (1.0 - clamp(worldDir.y, 0.0, 1.0)) * UW_SSR_GRAZE), 0.0, 1.0) * exp(-dW * UW_SSR_FOG);
                 vec3 tHaze = waterTransmittance(dW * UW_SSR_HAZE * WATER_VIS_SCALE);
                 vec3 hitHazed = ssr.rgb * tHaze + fogV * (vec3(1.0) - tHaze);
-                refl = mix(refl, hitHazed, ssrW);
                 float nDotVw = max(dot(wn, -worldDir), 1e-3);
-                refl *= clamp(1.0 + (nDotVw - clamp(worldDir.y, 0.0, 1.0)) * UW_RIPPLE, 0.6, 1.8);
+                float ripple = clamp(1.0 + (nDotVw - clamp(worldDir.y, 0.0, 1.0)) * UW_RIPPLE, 0.6, 1.8);
+                refl = mix(refl * mix(1.0, ripple, UW_RIPPLE_FOG), hitHazed * ripple, ssrW);
                 outColor = refl * a;
 #if UW_SURF_DEBUG == 1
                 outColor = vec3(a);

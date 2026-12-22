@@ -142,6 +142,9 @@ void main() {
 
     // Under water the final pass already adds the shafts to EVERY pixel (water surface seen from below included): adding them here as well doubled them.
     if (!isUnderwaterFog()) color += waterRays(pos, dir, rayLen, gl_FragCoord.xy, vec4(0.0));
+    // ... but this pass then multiplies the frame by (1 - alpha): at the mirror of the surface (alpha ~ 1) the shafts the final pass put there are gone, and the mirror
+    // looked darker / flatter than the water around it. Give back exactly the part that is taken: shafts * alpha (the total is then the shafts once, not twice).
+    else if (isOverworld(FogSkyBlend.g)) color += waterRays(vec3(0.0), dir, dist, gl_FragCoord.xy, vec4(0.0)) * alpha;
     color = preExposeLighting(color, texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
     fragColor = vec4(san(color), alpha);
 #if WATER_WAVE_DEBUG

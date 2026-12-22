@@ -20,3 +20,12 @@
   * dari bawah: A = a + (1 - a) * k, C = a * cermin + (1 - a) * k * fog (cermin = SSR atau fog arah pantul).
 - DeferredIndirectSpecular tidak menulis apa pun untuk permukaan air (INDIRECT_WATER_ABOVE 0, INDIRECT_WATER_COMPOSED_IN_WATER_PASS 1); blok PBR tetap.
 - WATER_REFL_STRENGTH (deferred_water.glsl) menguatkan / melemahkan Fresnel air; WATER_SURF_F0 0.02 = air sungguhan.
+
+# Fix 104 (belum dikompilasi): magenta di fix 103
+- Penyebab: urutan pass = DeferredWater -> SSR -> DeferredIndirectSpecular. `SSRTexture` belum ada saat pass air jalan (kosong = magenta). Buffer SSRTexture dihapus dari DeferredWater.
+- Pembagian tugas (urutan ini juga alasan fix 101 benar: pass specular ditambahkan SESUDAH pass air):
+  * DeferredWater: hanya menentukan berapa banyak yang di belakang air bertahan. Atas: A = F + (1 - F) * alpha (Fresnel menaikkan alpha), warna air * (1 - F), plus lapisan awan * F.
+    Bawah: A = a + (1 - a) * k, warna = fog * (1 - a) * k (haze jendela).
+  * DeferredIndirectSpecular: menambah seluruh refleksi. Atas: F * (SSR kalau kena, kalau tidak langit analitik), tanpa probe dan tanpa boost 2.0. Bawah: cermin * a seperti fix 102.
+- F, kelihatan langit, dan alpha Snell dipakai bersama lewat lib/water.glsl (`waterReflFresnel`, `waterReflVis`, `waterSurfaceAlpha`) supaya dua pass selalu sepakat.
+- `WATER_REFL_STRENGTH` / `WATER_SURF_F0` sekarang di lib/water.glsl.

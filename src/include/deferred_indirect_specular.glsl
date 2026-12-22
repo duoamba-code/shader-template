@@ -9,8 +9,8 @@
 
 #define INDIRECT_SSR_GATE 1     // 1 = Mirai: SSR only when SSRParameters.r > 0 (engine flag). 0 = always read SSRTexture (this pack's SSR pass runs regardless)
 #define INDIRECT_SSR_WEIGHT 1   // 1 = like the original: SSR weight = confidence * SSRParameters.y
-#define INDIRECT_WATER_ABOVE 0  // 1 = Mirai (probe + SSR on the water surface seen from above, as in fix 89); 0 = not reflected here
-#define INDIRECT_WATER_COMPOSED_IN_WATER_PASS 1   // fix 103: water surface (above and below) is composed in DeferredWater; this pass writes nothing for it
+#define INDIRECT_WATER_ABOVE 1  // 1 = Mirai (probe + SSR on the water surface seen from above, as in fix 89); 0 = not reflected here
+#define INDIRECT_WATER_COMPOSED 1   // fix 104: water surface from above: F * (SSR or analytic sky), no probe, no boost (DeferredWater already made the body transparent by 1 - F)
 #define INDIRECT_ANALYTIC_SKY 1 // fix 102: 1 = the sky of every reflection (water, PBR blocks) is the pack's own atmosphere in the reflected direction, in the overworld.
                                 // The sky probe of this pack (sky_probe_deferred_shading.glsl) is a single flat colour, so the default reflection had no gradient, no horizon, no sun glow. 0 = old probe
 #define INDIRECT_DEBUG 0        // 2 = shows the SSR image alone (ssr.rgb * ssr.a, no Fresnel): bright where the SSR pass found a hit.
@@ -173,7 +173,7 @@ void main() {
             // Mirai, under water: only the water surface seen from below reflects (total internal reflection), SSR only, strongest beyond the
             // critical angle and close to the camera. (Mirai adds a tiny scatter colour here; the water pass already draws the medium colour.)
 #if UW_MIRROR_IN_SPECULAR
-            if (isWaterSurface && INDIRECT_WATER_COMPOSED_IN_WATER_PASS == 0) {
+            if (isWaterSurface) {
                 float a = min(clamp(waterSurfaceAlpha(normal, worldDir, length(worldPos)), 0.0, 1.0), UW_ALPHA_CAP);
                 // fix 102: a miss is the water colour in the MIRRORED direction (down), i.e. the same colour the water body has below the horizon.
                 // It was the colour of the upward direction (brighter, upK), which made a hard light/dark seam exactly at the horizon.
@@ -194,6 +194,15 @@ void main() {
             // sky probe + SSR, weighted by the BRDF LUT Fresnel inside indirectSpecular(). The waves of water_prepass.glsl show up here.
             float occluder = linearstep(0.85, 1.0, skyLightmap);
             // the water surface seen from above: its sky + cloud reflection is drawn by DeferredWater (the earlier shader's code), not here
+            if (isWaterSurface && INDIRECT_WATER_COMPOSED == 1) {
+                // order: DeferredWater (alpha A = F + (1 - F) * alpha) -> SSR -> this pass, added. Reflection = SSR where it hit, otherwise the sky of the pack.
+                vec3 wn = normal.y < 0.0 ? -normal : normal;
+                vec3 wR = reflect(worldDir, wn);
+                float wF = waterReflFresnel(wn, worldDir);
+                float wVis = waterReflVis(wR, skyLightmap);
+                vec3 wSky = analyticReflSky(wR, wn, 0.0) * wVis;
+                outColor = wF * mix(wSky, ssr.rgb, ssr.a);
+            } else
             if (!(isWaterSurface && INDIRECT_WATER_ABOVE == 0)) {
             bool analyticSky = INDIRECT_ANALYTIC_SKY == 1 && isOverworld(FogSkyBlend.g);
             vec3 reflSky = analyticSky ? analyticReflSky(reflect(worldDir, normal), normal, roughness) : vec3(0.0);
@@ -213,7 +222,7 @@ void main() {
             }
             // DeferredWater then draws over the frame with alpha 0.5 .. 0.65: dst * (1 - alpha). The reflection written here (probe + SSR) is part of dst
             // and came out at 35 .. 50 %, "covered" by the water colour. Put back what the water pass takes away.
-            if (isWaterSurface) outColor *= INDIRECT_WATER_BOOST;
+            if (isWaterSurface && INDIRECT_WATER_COMPOSED == 0) outColor *= INDIRECT_WATER_BOOST;
         }
 
 #if INDIRECT_DEBUG == 1

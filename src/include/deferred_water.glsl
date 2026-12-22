@@ -47,8 +47,6 @@ uniform vec4 DirectionalLightSourceWorldSpaceDirection;
 
 SAMPLER2D(s_SceneDepth);
 SAMPLER2D(s_WaterDepth);
-SAMPLER2D(s_SSRTexture);
-uniform vec4 ViewportScale;
 SAMPLER2D(s_PreviousFrameAverageLuminance);
 SAMPLER2D(s_Normal);
 SAMPLER2D(s_ColorMetalnessSubsurface);
@@ -61,7 +59,6 @@ USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 #include "lib/clouds.glsl"
 #include "lib/volumetric_rays.glsl"
 #include "lib/water_light.glsl"
-#include "lib/ssr_sample.glsl"
 
 layout(location = 0) in vec2 v_texcoord0;
 layout(location = 1) in vec2 v_projPos;
@@ -71,8 +68,6 @@ out vec4 fragColor;
 #define WATER_SURFACE_ALPHA 0.5   // Mirai: opacity air dilihat dari luar
 #define WATER_ALPHA_MAX 0.65      // fix 89: alpha dari atas tidak pernah lebih dari ini. Refleksi air (SSR + probe, DeferredIndirectSpecular) sudah ada di scene
                                   // saat pass ini menimpa dengan (1 - alpha); alpha mendekati 1 di air dalam menghapusnya sepenuhnya. 1.0 = perilaku lama.
-#define WATER_SURF_F0 0.02             // Fresnel dasar air (dari atas)
-#define WATER_REFL_STRENGTH 1.0   // kekuatan refleksi langit + awan (kode shader sebelumnya)
 #define WATER_DEBUG 0             // 1 = warnai semua piksel yang digambar pass ini (ungu)
 #define WATER_WAVE_DEBUG 0        // 1 = tampilkan normal gelombang (rgb = n * 0.5 + 0.5): gelombang terlihat tanpa refleksi
 
@@ -97,16 +92,14 @@ void main() {
 #if UW_MIRROR_IN_SPECULAR
         // water surface pixel (same test as DeferredIndirectSpecular): only dim what is behind it, the colour is already in the frame
         if (all(lessThan(texture(s_ColorMetalnessSubsurface, v_texcoord0), vec4(EPS_4)))) {
-            // fix 103: the WHOLE water surface seen from below is composed here (one pass, so the result does not depend on the order of the passes):
-            //   result = dst * (1 - A) + C,   A = a + (1 - a) * k,   C = a * mirror + (1 - a) * k * fog
-            //   a = mirror weight (Snell / Fresnel), k = haze of the water between camera and surface on the window (the sky seen through it).
-            // mirror = the SSR hit, or the water colour in the MIRRORED direction when the ray misses (same colour as the water body below the horizon).
+            // fix 104: order of the passes is DeferredWater -> SSR -> DeferredIndirectSpecular (additive). So this pass only decides how much of what is behind survives
+            //   result = dst * (1 - A) + C,   A = a + (1 - a) * k,   C = (1 - a) * k * fog
+            // a = mirror weight (Snell / Fresnel); the mirror itself (SSR, or the water colour in the mirrored direction) is added by DeferredIndirectSpecular * a.
+            // k = haze of the water between camera and surface on the window (the sky seen through it).
             float a = min(clamp01(waterSurfaceAlpha(n, dir, dist)), UW_ALPHA_CAP);
             float k = waterWindowHaze(dist);
-            vec4 ssrUw = sampleSSR(s_SSRTexture, v_texcoord0 * ViewportScale.xy, texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
-            vec3 mirror = mix(waterFogColor(reflect(dir, n)), ssrUw.rgb, smoothstep(0.0, 0.6, ssrUw.a));
             alpha = a + (1.0 - a) * k;
-            color = mirror * a + waterFogColor(dir) * ((1.0 - a) * k);
+            color = waterFogColor(dir) * ((1.0 - a) * k);
         }
 #endif
     } else {
@@ -118,29 +111,25 @@ void main() {
         }
         color = applyAerial(color, dir, dist) * alpha;
 
-        // fix 103: reflection of the water surface from above, composed HERE with energy conservation (one pass, independent of pass order):
-        //   result = dst * (1 - A) + C,   A = F + (1 - F) * alpha,   C = F * reflection + (1 - F) * (water colour * alpha)
-        // so the stronger the Fresnel reflection, the LESS of the water body / bed shows (alpha goes up with F), instead of a thin reflection
-        // being added to a body that is dimmed afterwards. reflection = SSR where it hit, otherwise the sky + clouds of this pack.
+        // fix 104: from above, A = F + (1 - F) * alpha: the stronger the Fresnel reflection, the less of the water body / bed shows. The reflection itself
+        // (SSR where it hit, otherwise the sky) is added by DeferredIndirectSpecular * F, AFTER the SSR pass (SSRTexture does not exist yet in this pass).
+        // Here only the cloud layer is added (positive part over the sky, weighted by F); the probe / sky has no clouds.
         vec3 n = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
         if (n.y < 0.0) n = -n;
         vec3 R = reflect(dir, n);
-        float nDotV = clamp01(dot(n, -dir));
-        float F = WATER_SURF_F0 + (1.0 - WATER_SURF_F0) * pow(1.0 - nDotV, 5.0);
-        F = clamp01(F * WATER_REFL_STRENGTH);
+        float F = waterReflFresnel(n, dir);
         // only the water surface itself reflects (same test as DeferredIndirectSpecular: G-buffer colour is all zero)
         if (!all(lessThan(texture(s_ColorMetalnessSubsurface, v_texcoord0), vec4(EPS_4)))) F = 0.0;
         float skyLm = float(texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(gl_FragCoord.xy), 0).a & 0xFFu) / 255.0;
-        float reflVis = smoothstep(-0.02, 0.12, R.y) * smoothstep(0.5, 1.0, skyLm);
-        vec3 sky = calcAerialColor(R);
-        vec3 skyRefl = sky;
+        float reflVis = waterReflVis(R, skyLm);
+        color *= (1.0 - F);
 #if CLOUD_ENABLED
-        if (reflVis > 0.0 && isOverworld(FogSkyBlend.g))
-            skyRefl = applyClouds(sky, pos, R, 1e6, gl_FragCoord.xy, vec2(0.0), CLOUD_REFL_STEPS, CLOUD_REFL_LSTEPS);
+        if (F * reflVis > 0.0 && isOverworld(FogSkyBlend.g)) {
+            vec3 sky = calcAerialColor(R);
+            vec3 withClouds = applyClouds(sky, pos, R, 1e6, gl_FragCoord.xy, vec2(0.0), CLOUD_REFL_STEPS, CLOUD_REFL_LSTEPS);
+            color += max(withClouds - sky, vec3(0.0)) * (F * reflVis);
+        }
 #endif
-        vec4 ssrA = sampleSSR(s_SSRTexture, v_texcoord0 * ViewportScale.xy, texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
-        vec3 refl = mix(skyRefl * reflVis, ssrA.rgb, ssrA.a);
-        color = color * (1.0 - F) + refl * F;
         alpha = F + (1.0 - F) * alpha;
     }
 

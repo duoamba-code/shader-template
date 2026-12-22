@@ -110,6 +110,18 @@ float waterSurfaceAlpha(vec3 n, vec3 dir, float dist) {
     return clamp(max(win, fres), 0.0, 1.0);
 }
 
+// fix 104: Fresnel of the water surface seen from above + sky visibility. SHARED by DeferredWater (alpha) and DeferredIndirectSpecular (the reflection that is
+// added after the SSR pass), so the two passes agree: the water pass makes the body transparent by (1 - F), the specular pass adds F * reflection.
+#define WATER_SURF_F0 0.02             // real water
+#define WATER_REFL_STRENGTH 1.0        // > 1 = stronger reflection AND more opaque water
+float waterReflFresnel(vec3 n, vec3 dir) {
+    float nDotV = clamp01(dot(n, -dir));
+    return clamp01((WATER_SURF_F0 + (1.0 - WATER_SURF_F0) * pow(1.0 - nDotV, 5.0)) * WATER_REFL_STRENGTH);
+}
+float waterReflVis(vec3 R, float skyLm) {
+    return smoothstep(-0.02, 0.12, R.y) * smoothstep(0.5, 1.0, skyLm);
+}
+
 // fix 102: haze of the water between the camera and the surface, for the sky seen through the window. 0 = clear, up to WATER_WINDOW_HAZE.
 float waterWindowHaze(float dist) {
     return WATER_WINDOW_HAZE * (1.0 - luminance(waterTransmittance(dist)));

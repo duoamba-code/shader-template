@@ -104,6 +104,7 @@ SAMPLER2D(s_PreviousFrameAverageLuminance);
 
 #include "lib/materials.glsl"
 #include "lib/forward_shading.glsl"
+#include "lib/sky_view.glsl"
 #include "lib/clouds.glsl"
 
 #define GLASS_ROUGHNESS 0.05   // translucent blocks are at least this smooth

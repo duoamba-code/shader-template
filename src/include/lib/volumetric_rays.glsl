@@ -31,14 +31,13 @@
 #define VOL_WIDE_WEIGHT 0.75     // weight of the main lobe
 #define VOL_AMBIENT_G 0.05       // almost isotropic lobe
 #define VOL_AMBIENT_WEIGHT 0.30  // higher = shafts visible further from the sun
-#define VOL_CORE_G 0.93          // tight lobe around the sun
+#define VOL_CORE_G 0.9076          // tight lobe around the sun
 #define VOL_NIGHT_STRENGTH 0.25  // moon shafts relative to the sun shafts
-#define VOL_CORE_WEIGHT 0.0      // 0.25 = as in phaseSunZenith (very bright, narrow centre)
+#define VOL_CORE_WEIGHT 0.04     // lobus Mie matahari (g sama dengan LUT), hanya di volumetric light
 #define VOL_STRENGTH 0.11        // overall brightness of the shafts
 #define VOL_TEMPORAL 1           // 1 = per frame jitter (needs TAA to be smooth)
 
-// sky tint of the air shafts by day, so they are not just the colour of the sun (grey against the blue sky)
-#define VOL_SKY_TINT vec3(0.65, 1.00, 1.60)   // zenith blue, about neutral in brightness
+// sky tint of the air shafts by day = hue of the baked sky irradiance
 #define VOL_SKY_MIX 0.65                      // 0 = sun colour only, 1 = zenith colour only
 
 #define VOL_SUN_WHITE 0.75       // shafts around the sun: 0 = sun colour, 1 = white
@@ -54,7 +53,8 @@
 vec3 volLightColor(vec3 light, vec3 viewDir, vec3 lightDir) {
     float day = smoothstep(0.02, 0.5, gLig.y);
     float lum = luminance(light);
-    vec3 haze = mix(light, VOL_SKY_TINT * lum, VOL_SKY_MIX * day);
+    vec3 irr = skyIrradiance(gLig);
+    vec3 haze = mix(light, irr * (lum / max(luminance(irr), 1e-4)), VOL_SKY_MIX * day);
     vec3 nearSun = mix(light, vec3(lum), VOL_SUN_WHITE * smoothstep(0.02, 0.25, gLig.y));
     float w = smoothstep(VOL_SUN_CONE_LOW, VOL_SUN_CONE_HIGH, dot(viewDir, lightDir))
         * step(0.0, dot(lightDir, gLig));   // the moon keeps its colour

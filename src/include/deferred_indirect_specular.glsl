@@ -75,6 +75,11 @@ uniform vec4 SunDir;
 uniform vec4 SunColor;
 #define WATER_EYE_UNIFORM 1
 
+#define SKY_REFL_ATLAS 1     // 0 = kalau pantulan langit hitam di game (rand.png tidak ter-bind di pass ini)
+#if SKY_REFL_ATLAS
+uniform vec4 FogColor;               // dibutuhkan fog.glsl
+uniform vec4 RenderChunkFogAlpha;
+#endif
 SAMPLER2D(s_ColorMetalnessSubsurface);
 SAMPLER2D(s_Normal);
 SAMPLER2D(s_PreviousFrameAverageLuminance);
@@ -86,6 +91,9 @@ USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 #include "lib/ibl.glsl"
 #include "lib/space_transf.glsl"
 #include "lib/water.glsl"
+#if SKY_REFL_ATLAS
+#include "lib/sky_view.glsl"
+#endif
 
 layout(location = 0) in vec2 v_texcoord0;
 layout(location = 1) in vec2 v_projPos;
@@ -130,7 +138,12 @@ vec3 analyticReflSky(vec3 R, vec3 normal, float roughness) {
     vec3 d = normalize(mix(R, normal, roughness * roughness));
     float below = smoothstep(0.05, -0.30, d.y);
     d.y = max(d.y, 0.0);
-    return hdrLimit(calcSkyColor(d), HDR_REFL_MAX) * mix(1.0, 0.35, below);
+#if SKY_REFL_ATLAS
+    vec3 sky = calcSkyColor(d);
+#else
+    vec3 sky = skyIrradiance(gLig) * (INV_PI * SKY_BRIGHT);
+#endif
+    return hdrLimit(sky, HDR_REFL_MAX) * mix(1.0, 0.35, below);
 }
 
 void main() {

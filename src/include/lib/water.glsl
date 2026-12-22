@@ -10,9 +10,16 @@
 #include "atmosphere.glsl"
 #include "lighting.glsl"
 
-#define WATER_EXT vec3(0.85, 0.28, 0.20)                    // Mirai
-#define WATER_SCATTER vec3(0.000203, 0.060810, 0.135335)    // Mirai
+// Koefisien dari sky_water.glsl (1/m; 650, 550, 450 nm)
+#define WATER_TURBIDITY 20.0                               // partikel: besar = air lebih keruh
+#define WATER_A (vec3(0.340, 0.0565, 0.0092) + vec3(0.0002 * WATER_TURBIDITY))   // serapan
+#define WATER_B vec3(0.0008, 0.0019, 0.0045)               // hamburan molekul
+#define WATER_BP (0.002 * WATER_TURBIDITY)                 // hamburan partikel
+#define WATER_EXT (WATER_A + WATER_B + vec3(WATER_BP))     // ekstingsi
+#define WATER_KD (WATER_A + 0.5 * WATER_B + vec3(0.018 * WATER_BP))              // atenuasi difus
+#define WATER_SCATTER (0.14 * exp(-WATER_A * 8.0))         // warna berkas cahaya di air
 #define WATER_FOG_BRIGHT 0.30
+#define WATER_FOG_MIE 0           // 1 = lobus partikel (g 0.9) di fog air; 0 = isotropik (Mie di volumetric light saja)
 #define WATER_IOR 1.333
 #define WATER_WINDOW_EDGE 0.60    // fix 102: soft rim of the Snell window (cos of the refracted angle). 0.20 (fix 100) was ~1 degree wide = a hard edge; 0.60 = ~10 degrees
 #define WATER_WINDOW_FLAT 0.65    // fix 102: how much the wave normal is flattened for the window test (0 = raw wave normal, 1 = flat surface). Raw waves cut the edge into jagged blobs
@@ -35,33 +42,46 @@ float waterEye() {
 #endif
 }
 
-// Warna fog = SEUS (kode shader sebelumnya, uwSeusFogColor): hue (0.05, 0.8, 1.0), lebih gelap kalau melihat ke bawah, redup oleh cahaya di mata,
-// biru gelap makin dalam, kilau menuju matahari. dir = arah sinar (kamera -> piksel).
-#define UW_FOG_HUE vec3(0.05, 0.80, 1.00)
-#define UW_FOG_BRIGHT 0.22        // kecerahan warna fog x cahaya medium (siang / malam / hujan ikut)
-#define UW_FOG_DOWN_MIN 0.45      // lantai faktor gelap-ke-bawah (dir.y * 0.5 + 0.5)
-#define UW_EYE_MIN 0.30           // lantai cahaya mata
-#define UW_DEPTH_TINT vec3(0.396, 0.7128, 0.99)
-#define UW_SUN_SCATTER 1.5        // kilau fog menuju matahari: kenaikan di tengah lobus (1 + ini); lobus halus, tanpa piringan rata
-#define UW_SUN_LOBE 5.0           // makin besar = lobus makin sempit
-#define UW_SUN_IOR 1.33
+// Fog air = hamburan tunggal baked (sky_water.glsl). dir = arah sinar (kamera -> piksel).
+#define UW_BRIGHT 0.7             // kecerahan warna air
+#define UW_EYE_DEPTH 12.0         // perkiraan kedalaman kamera (m) saat cahaya di mata habis
+#define UW_UP_DEPTH 4.0           // kedalaman minimum untuk sinar ke atas (batas jarak ke permukaan)
+#define UW_NIGHT_FLOOR vec3(0.0006, 0.0025, 0.0050)
+
+vec3 waterExpInt(vec3 k, float d) {
+    vec3 x = k * d;
+    vec3 small = step(abs(x), vec3(1e-3));
+    return mix(d * (1.0 - exp(-x)) / (x + small), d * (1.0 - 0.5 * x), small);
+}
+// hamburan tunggal sepanjang sinar; z0 = kedalaman titik awal (positif ke bawah)
+vec3 waterInscatter(vec3 rd, float d, float z0, vec3 sd) {
+    if (rd.y > 1e-3) {   // ke atas sinar berhenti di permukaan
+        z0 = max(z0, UW_UP_DEPTH);
+        d = min(d, z0 / rd.y);
+    }
+    vec2 hz = sd.xz / WATER_IOR;
+    vec3 sw = vec3(hz.x, sqrt(1.0 - dot(hz, hz)), hz.y);   // matahari di dalam air
+    float ci = max(sd.y, 0.0);
+    float st = sqrt(1.0 - ci * ci) / WATER_IOR, ct = sqrt(1.0 - st * st);
+    float rs = (ci - WATER_IOR * ct) / (ci + WATER_IOR * ct), rp = (ct - WATER_IOR * ci) / (ct + WATER_IOR * ci);
+    vec3 Es = 10.0 * skySunTrans(sd) * ((1.0 - 0.5 * (rs * rs + rp * rp)) * ci / sw.y) * (1.0 - 0.95 * gWet);
+    vec3 Ea = 0.93 * skyIrradiance(sd) * (1.0 - 0.5 * gWet);
+    float mu = dot(rd, sw);
+    float pm = 0.06225 * (1.0 + 0.835 * mu * mu);
+#if WATER_FOG_MIE
+    float pp = (1.0 - 0.81) / (4.0 * PI * pow(1.81 - 1.8 * mu, 1.5));
+#else
+    float pp = 1.0 / (4.0 * PI);
+#endif
+    vec3 Ss = (WATER_B * pm + vec3(WATER_BP * pp)) * Es * exp(-WATER_KD * z0 / sw.y);
+    vec3 Sa = (WATER_B + vec3(WATER_BP)) / (2.0 * PI) * Ea * exp(-WATER_KD * z0 / 0.83);
+    return Ss * waterExpInt(WATER_EXT - WATER_KD * rd.y / sw.y, d)
+        + Sa * waterExpInt(WATER_EXT - WATER_KD * rd.y / 0.83, d);
+}
+float waterEyeDepth() { return (1.0 - waterEye()) * UW_EYE_DEPTH; }
+
 vec3 waterFogColor(vec3 dir) {
-    vec3 sun, sky;
-    calcBaseLighting(SunDir.xyz, -SunDir.xyz, SunColor.r, sun, sky);
-    float lum = luminance(sun) + luminance(sky);
-    float eye = max(waterEye(), UW_EYE_MIN);
-    float upK = max(dir.y * 0.5 + 0.5, UW_FOG_DOWN_MIN);
-    vec3 col = UW_FOG_HUE * (lum * UW_FOG_BRIGHT * upK);
-    // kilau menuju matahari: sinar matahari di dalam air melawan arah pandang
-    vec3 sunW = refract(-gLig, vec3(0.0, 1.0, 0.0), 1.0 / UW_SUN_IOR);
-    // lobus cos^n menuju matahari. Dulu 1 / (x * 20 + 0.1) dibatasi 8: di seluruh kerucut ~50 derajat nilainya TERPOTONG di batas itu = piringan
-    // terang yang rata dengan tepi lembut (bulatan seperti digambar), dan ia jadi dobel karena warna fog dipakai di pass akhir dan pass air.
-    float lobe = pow(clamp(0.5 - 0.5 * dot(sunW, dir), 0.0, 1.0), UW_SUN_LOBE);
-    float sunK = smoothstep(0.0, 0.25, gLig.y) * (1.0 - 0.95 * gWet);
-    col *= 1.0 + UW_SUN_SCATTER * lobe * sunK;
-    col *= eye;
-    col *= pow(UW_DEPTH_TINT, vec3(0.2 + (1.0 - eye)));
-    return col;
+    return (waterInscatter(dir, 200.0, waterEyeDepth(), gLig) + UW_NIGHT_FLOOR) * UW_BRIGHT;
 }
 // tanpa arah (mendatar)
 vec3 waterFogColor() { return waterFogColor(vec3(0.0, 0.0, 1.0)); }
@@ -70,11 +90,12 @@ vec3 waterTransmittance(float d) {
     return exp(-WATER_EXT * max(d, 0.0));
 }
 
-// fix 106: visibility under water. 1 = Mirai's coefficients (far things melt into the fog colour within ~10 blocks); < 1 = see further.
-#define WATER_VIS_SCALE 0.55
+#define WATER_VIS_SCALE 1.0       // < 1 = bisa melihat lebih jauh
 vec3 waterFog(vec3 color, float d, vec3 dir) {
-    vec3 t = exp(-WATER_EXT * max(d, 0.0) * WATER_VIS_SCALE);
-    return color * t + waterFogColor(dir) * (1.0 - t);
+    float dd = max(d, 0.0) * WATER_VIS_SCALE;
+    vec3 S = waterInscatter(dir, min(dd, 200.0), waterEyeDepth(), gLig)
+        + UW_NIGHT_FLOOR * (1.0 - exp(-WATER_EXT * dd));
+    return color * exp(-WATER_EXT * dd) + S * UW_BRIGHT;
 }
 vec3 waterFog(vec3 color, float d) { return waterFog(color, d, vec3(0.0, 0.0, 1.0)); }
 

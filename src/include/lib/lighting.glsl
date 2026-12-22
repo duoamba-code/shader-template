@@ -2,6 +2,7 @@
 #define LIGHTING_INCLUDED
 
 #include "common.glsl"
+#include "sky_data.glsl"
 
 // Direct light (sun / dusk sun / moon) and sky ambient, in LINEAR light, scene-referred.
 //
@@ -20,6 +21,7 @@
 // Night: a clear, cool-white moonlight (direct light + shadow map) and a quiet, nearly neutral ambient.
 // Before, the moon was ~0.1 and saturated blue: no readable shadows, everything one blue wash.
 // Direct moon light ~0.4 against an ambient of ~0.06 gives shadows that read like the day ones.
+#define SKY_AMBIENT_SCALE 0.45    // irradiance langit baked -> ambient scene
 #define MOON_LIGHT_COLOR vec3(0.13, 0.17, 0.26)
 #define NIGHT_AMBIENT_COLOR vec3(0.018, 0.024, 0.040)
 
@@ -32,17 +34,14 @@ void calcBaseLighting(
 ) {
     float wet = 1.0 - clamp01(norain);
 
-    float h = sunDir.y;
-    float day = smoothstep(0.02, 0.45, h);
+    vec3 sd = normalize(sunDir);
+    float h = sd.y;
     float night = nightFromSunHeight(h);
-    float dusk = clamp01(1.0 - day - night);
 
-    vec3 sunC = vec3(1.00, 0.90, 0.68) * SUN_INTENSITY * day
-        + vec3(1.00, 0.50, 0.22) * (SUN_INTENSITY * 0.6) * dusk
-        + MOON_LIGHT_COLOR * night;
-    vec3 ambC = vec3(0.26, 0.29, 0.34) * day
-        + vec3(0.28, 0.21, 0.23) * dusk
-        + NIGHT_AMBIENT_COLOR * night;
+    // warna & absorpsi matahari = transmitansi atmosfer baked; ambient = irradiance langit baked
+    vec3 sunC = skySunTrans(sd) * (SUN_INTENSITY * smoothstep(-0.02, 0.05, h))
+        + MOON_LIGHT_COLOR * skySunTrans(-sd) * night;
+    vec3 ambC = skyIrradiance(sd) * SKY_AMBIENT_SCALE + NIGHT_AMBIENT_COLOR * night;
 
     sunC *= 1.0 - 0.8 * wet;
     ambC = mix(ambC, vec3(dot(ambC, vec3(0.2125, 0.7154, 0.0721))), 0.7 * wet);

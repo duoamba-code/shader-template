@@ -288,7 +288,7 @@ uniform vec4 FogSkyBlend;
 #include "lib/common.glsl"
 #include "lib/space_transf.glsl"
 #include "lib/lighting.glsl"
-#include "lib/fog.glsl"
+#include "lib/sky_view.glsl"
 #include "lib/materials.glsl"
 #include "lib/ssr.glsl"
 #include "lib/volumetric_rays.glsl"

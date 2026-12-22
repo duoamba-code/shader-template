@@ -20,11 +20,11 @@
 #define CLOUD_TEXTURE 0.12       // fbm light / dark variation on the cloud body (0 = flat)
 #define CLOUD_SHAFT_STRENGTH 0.05 // light beams between clouds (0 = off)
 #define CLOUD_STEPS 72           // safety limit only, the step count follows the ray length
-#define CLOUD_LSTEPS 3
+#define CLOUD_LSTEPS 2
 #define CLOUD_CLOCK_DEBUG 0        // 1 = two squares at the left of the screen: ViewPositionAndTime | Time (flashing = engine feeds it)
-#define CLOUD_STEP_MIN 55.0      // finest step (cloud units); raise for more speed
+#define CLOUD_STEP_MIN 70.0      // finest step (cloud units); raise for more speed
 #define CLOUD_STEP_GROW 0.022    // step growth with distance
-#define CLOUD_SOFT 0.24          // edge softness (was 0.05)
+#define CLOUD_SOFT 0.60          // edge softness (was 0.05)
 #define CLOUD_REFL_STEPS 16      // cheaper march for reflections
 #define CLOUD_REFL_LSTEPS 2
 #define CLOUD_RAY_BLOCK 0.9      // how strongly clouds block the light shafts (0..1)
@@ -33,7 +33,7 @@
 #define CLOUD_SUN_PEAK_HIGH 6.0    // ... and where it is complete (sky ~1 - 3, glare and disc above)
 #define CLOUD_SUN_PEAK_FADE 0.25   // how much of the cloud distance fade the sun peak follows (0 = clouds always hide it)
 #define CLOUD_COVERAGE 0.32
-#define CLOUD_DENSITY 0.13
+#define CLOUD_DENSITY 0.15
 #define CLOUD_EXT 0.05
 #define CLOUD_FORWARD 1.6          // brightness towards the sun (silver lining)
 #define CLOUD_BILLOW 0.55          // height of the 3D Worley bumps (0 = off)
@@ -41,7 +41,7 @@
 #define CLOUD_BILLOW_SHADE 0.5     // darker creases between the bumps
 #define CLOUD_SUN 6.5              // sunlight on the clouds (scene units)
 #define CLOUD_AMBIENT 1.0
-#define CLOUD_AMBIENT_DAY vec3(0.48, 0.60, 0.84)
+#define CLOUD_SKY_AMBIENT 0.9   // irradiance langit baked -> ambient awan
 #define CLOUD_AMBIENT_NIGHT vec3(0.012, 0.016, 0.028)
 #define CLOUD_SHADOW 2.2           // self shadow strength: higher = darker shaded side
 #define CLOUD_AIR 0.000045         // fade into the sky with distance
@@ -150,7 +150,7 @@ float clBody(vec3 q, float hf, float soft, float detail) {
     float d = smoothstep(mid - soft * 0.5, mid + soft * 0.5, v);
     d = max(d, ov * ov * prof * (0.55 + 0.45 * base));   // closes the remaining gaps in heavy rain
     // erosion only on the edges, where it is visible
-    if (detail > 0.0 && d > 0.0) {
+    if (detail > 0.0 && d > 0.0 && d < 0.85) {
         vec3 e = clWorley(q + vec3(34.0, -22.0, 18.0) * ct, CL_S * 0.3);
         float fbm = e.r * 0.55 + e.g * 0.3 + e.b * 0.15;
         gClFbm = mix(0.5, fbm, detail);
@@ -241,11 +241,9 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
 
     bool moon = gLig.y < 0.0;
     vec3 ld = moon ? -gLig : gLig;
-    float day = smoothstep(-0.05, 0.4, gLig.y);
-    vec3 amb = mix(CLOUD_AMBIENT_NIGHT, CLOUD_AMBIENT_DAY, day);
+    vec3 amb = max(skyIrradiance(gLig) * CLOUD_SKY_AMBIENT, CLOUD_AMBIENT_NIGHT);
     amb = mix(amb, vec3(luminance(amb)), 0.7 * gWet) * CLOUD_AMBIENT;
-    vec3 sunT = exp(-vec3(0.05, 0.115, 0.27) / max(ld.y + 0.06, 0.06));
-    sunT /= sqrt(max(sunT.r, 0.05));                // keep the low sun warm but not dim
+    vec3 sunT = skySunTrans(ld);
     vec3 sunCol = sunT * (CLOUD_SUN * smoothstep(0.0, 0.1, ld.y))
         * (moon ? ATM_MOON_TINT * 0.05 : vec3(1.0)) * (1.0 - 0.75 * gWet);
     vec3 bounced = min(mix(amb, back, 0.5), vec3(1.2));   // back can hold the sun disc
@@ -287,7 +285,7 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
         if (dens <= 0.001) continue;
 
         float od = 0.0;
-        float sl = 90.0;
+        float sl = 110.0;
         float dist = 0.0;
         for (int j = 0; j < lsteps; j++) {
             vec3 lp = p + ld * (dist + sl * (0.25 + 0.5 * rnd));
@@ -295,7 +293,7 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
             if (h > 1.0) break;
             od += clBody(lp + warp, h, soft + 0.1, 0.0) * CLOUD_EXT * sl;
             dist += sl;
-            sl *= 2.6;
+            sl *= 3.4;
         }
         od *= CLOUD_SHADOW;
         // direct light + a weak, deeper reaching multiple scattering term
@@ -309,10 +307,10 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
         sum += rad * w;
         dSum += ts * w;
         trans *= st;
-        if (trans < 0.03) break;
+        if (trans < 0.06) break;
     }
 
-    float opacity = 1.0 - clamp01((trans - 0.03) / 0.97);
+    float opacity = 1.0 - clamp01((trans - 0.06) / 0.94);
     trans = 1.0 - opacity;
     if (opacity <= 0.001) return back;
     float dC = dSum / opacity;

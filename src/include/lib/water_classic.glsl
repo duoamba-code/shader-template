@@ -96,22 +96,8 @@ vec3 waveNormalSoft(vec2 p, float t, float soft) {
 
 #define CAUSTIC_STRENGTH 1.0       // 0 = off
 #define CAUSTIC_DIRECT_SHARE 0.75  // share of the pixel light that comes from the sun (only that part is modulated)
-#define CAUSTIC_LAYER_A 2
-#define CAUSTIC_LAYER_B 5
-#define CAUSTIC_SCALE_A 8.0        // blocks per tile of layer A
-#define CAUSTIC_SCALE_B 6.0
-// drift in blocks/s, the same as the two largest wave layers in water_waves.glsl (times WAVE_SPEED)
-#define CAUSTIC_SPEED_A 1.5
-#define CAUSTIC_SPEED_B 1.1
 #define CAUSTIC_MAX 6.0
 #define CAUSTIC_CONTRAST 1.8       // 1 = as the atlas, higher = brighter lines on darker gaps
-#define CAUSTIC_MEAN 0.10          // mean of min(a,b)^2 for layers 2 + 5 (measured on the atlas)
-
-// layer B moves like wave layer 1 (direction WAVE_WIND + 0.45), expressed in its own rotated uv space
-vec2 causticDriftB(float t) {
-    vec2 dir = vec2(cos(WAVE_WIND + 0.45), sin(WAVE_WIND + 0.45));
-    return mat2(0.8, 0.6, -0.6, 0.8) * dir * (CAUSTIC_SPEED_B * WAVE_SPEED * t / CAUSTIC_SCALE_B);
-}
 
 #define CAUSTIC_INTENSITY 0.6      // overall caustic strength: surfaces, bed and underwater rays
 

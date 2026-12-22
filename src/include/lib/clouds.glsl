@@ -1,13 +1,7 @@
 #ifndef CLOUDS_INCLUDED
 #define CLOUDS_INCLUDED
 
-// Baked cumulus (CLOUD_BAKED 1): the finished cloud field is baked offline (tools/bake_clouds.py) into two
-// layers of the caustics texture (textures/rand.png): density (CLOUD_BK_LAYER_D) and sun light
-// (CLOUD_BK_LAYER_L), 16 bit each (R = high byte, G = low byte), 16 slices of 128 px per layer.
-// At run time the ray march only reads the atlas (exact texels, bilinear + height lerp done by hand, so it
-// never depends on the sampler state) and adds a little animated erosion on the edges.
-// CLOUD_BAKED 0 = the old semi baked path: only the 3D Worley volume (layer 1) is baked, density and light
-// are computed per sample.
+// Cumulus built at run time from the baked 3D Worley volume (layer CLOUD_LAYER of textures/rand.png).
 // Needs common.glsl, atmosphere.glsl (setupAtmosphere already called).
 
 #define CLOUD_ENABLED 1
@@ -52,19 +46,8 @@
 #define CLOUD_EVO_SCALE 0.15       // pengali kecepatan perubahan bentuk
 #define CLOUD_BOUNCE 0.35
 #define CLOUD_WARP 840.0           // domain warp strength (cloud units)
-
-// ---- baked atlas (must match tools/bake_clouds.py, which reads these numbers from this file) ----
-#define CLOUD_BAKED 1
-#define CLOUD_BK_LAYER_D 4         // layer of s_CausticsTexture that holds the density
-#define CLOUD_BK_LAYER_L 6         // layer that holds the baked sun light
-#define CLOUD_BK_N 128             // px per slice (XZ)
-#define CLOUD_BK_NY 16             // slices over the cloud thickness
-#define CLOUD_BK_COLS 4            // slices per row: 512 / CLOUD_BK_N
-#define CLOUD_BK_LIGHT 0           // 0 = march the light through the baked density (follows the real sun), 1 = baked light (fixed sun, faster, flat)
-#define CLOUD_BK_EROSION 1         // 1 = animated fbm erosion on the cloud edges (2 Worley reads where there is cloud), 0 = pure bake
-#define CLOUD_BK_TIME 0.0          // shape time (s) frozen into the bake
-#define CLOUD_BK_SUN_EL 60.0       // sun elevation (deg) of the baked light (read by the bake tool only)
-#define CLOUD_BK_SUN_AZ 45.0       // sun azimuth (deg) of the baked light (read by the bake tool only)
+#define CLOUD_COVERAGE_RAIN 0.85   // coverage in full rain
+#define CLOUD_RAIN_START 0.15      // rain value where thickening starts (raise if clear sky / night turns cloudy)
 
 #define CL_W 16384.0
 #define CL_S 3600.0
@@ -117,6 +100,8 @@ vec3 clWarp(vec3 p) {
     return (clWorley(p + vec3(t * 0.7, t * 0.3, -t * 0.5), CL_S * 1.7) - 0.45).xzy * CLOUD_WARP;
 }
 
+float clOvercast() { return smoothstep(CLOUD_RAIN_START, 1.0, gWet); }
+
 float gClFbm = 0.5;   // fbm value of the last detailed sample, used for shading
 
 // q = warped position, hf = height in the layer (0..1), soft = edge width
@@ -125,16 +110,18 @@ float clBody(vec3 q, float hf, float soft, float detail) {
     float t = clEvo();
     vec3 m = clWorley(vec3(q.x, t * 0.6, q.z), CL_S * 2.0);
     float cv = m.r * 0.75 + m.g * 0.25;
-    float cov = CLOUD_COVERAGE + 0.25 * gWet;
+    float ov = clOvercast();
+    float cov = mix(CLOUD_COVERAGE, CLOUD_COVERAGE_RAIN, ov);
     float cover = smoothstep(0.75 - cov, 1.1 - cov, cv);
     if (cover <= 0.0) return 0.0;
-    float top = mix(0.2, 1.0, cover);
+    float top = mix(mix(0.2, 1.0, cover), 1.0, ov * 0.8);
     float prof = smoothstep(0.0, 0.14, hf) * (1.0 - smoothstep(top * 0.4, top, hf));
     if (prof <= 0.0) return 0.0;
     vec3 n = clWorley(q + vec3(0.0, -t, 0.0), CL_S);
     float base = n.r * 0.6 + n.g * 0.28 + n.b * 0.12;
     float mid = 0.375;
     float d = smoothstep(mid - soft * 0.5, mid + soft * 0.5, sqrt(cover * prof) * (0.45 + base));
+    d = max(d, ov * ov * prof * (0.55 + 0.45 * base));   // closes the remaining gaps in heavy rain
     // erosion only on the edges, where it is visible
     if (detail > 0.0 && d > 0.0) {
         vec3 e = clWorley(q + vec3(t * 0.5, -t * 1.1, t * 0.3), CL_S * 0.3);
@@ -152,67 +139,6 @@ float clShape(vec3 p, float hf, float detail) {
     return clBody(p + clWarp(p), hf, CLOUD_SOFT, detail);
 }
 
-
-// ---- baked atlas reading ----
-// 16 bit value of one texel: R = high byte, G = low byte (rounded to the nearest byte, safe for low precision fetches)
-float clBkU(ivec3 c) {
-    vec2 v = texelFetch(s_CausticsTexture, c, 0).rg;
-    return (floor(v.x * 255.0 + 0.5) * 256.0 + floor(v.y * 255.0 + 0.5)) / 65535.0;
-}
-
-// bilinear inside one slice, wrapped (the field repeats every CL_W cloud units)
-float clBkSlice(int layer, vec2 f, int l) {
-    vec2 i0 = floor(f);
-    vec2 w = f - i0;
-    float fn = float(CLOUD_BK_N);
-    ivec2 a = ivec2(mod(i0 + fn, fn));
-    ivec2 b = ivec2(mod(i0 + 1.0 + fn, fn));
-    ivec2 o = ivec2(l % CLOUD_BK_COLS, l / CLOUD_BK_COLS) * CLOUD_BK_N;
-    float v00 = clBkU(ivec3(o + a, layer));
-    float v10 = clBkU(ivec3(o + ivec2(b.x, a.y), layer));
-    float v01 = clBkU(ivec3(o + ivec2(a.x, b.y), layer));
-    float v11 = clBkU(ivec3(o + b, layer));
-    return mix(mix(v00, v10, w.x), mix(v01, v11, w.x), w.y);
-}
-
-// xz = cloud space position (units), hf = height in the layer (0..1). 8 texel reads.
-float clBk(int layer, vec2 xz, float hf) {
-    vec2 f = fract(xz * (1.0 / CL_W)) * float(CLOUD_BK_N) - 0.5;
-    float z = hf * float(CLOUD_BK_NY) - 0.5;
-    float k = floor(z);
-    int l0 = clamp(int(k), 0, CLOUD_BK_NY - 1);
-    int l1 = clamp(int(k) + 1, 0, CLOUD_BK_NY - 1);
-    return mix(clBkSlice(layer, f, l0), clBkSlice(layer, f, l1), z - k);
-}
-
-// Density from the bake (+ animated erosion on the edges). Same return value as clBody(): 0..CLOUD_DENSITY.
-float clBakedDensity(vec3 p, float hf, float detail) {
-    if (hf <= 0.0 || hf >= 1.0) return 0.0;
-    float d = clBk(CLOUD_BK_LAYER_D, p.xz, hf);
-#if CLOUD_BK_EROSION
-    if (detail > 0.0 && d > 0.0) {
-        float t = clEvo();
-        vec3 o1 = vec3(t * 0.5, -t * 1.1, t * 0.3);
-        vec3 o2 = vec3(-t, t * 0.7, t);
-        vec3 e = clWorley(p + o1, CL_S * 0.3);
-        vec3 e2 = clWorley(p + o2, CL_S * 0.11);
-        float fbm = e.r * 0.4 + e.g * 0.25 + e.b * 0.1 + e2.r * 0.17 + e2.g * 0.08;
-        gClFbm = mix(0.5, fbm, detail);
-        float er = CLOUD_DETAIL * detail * (1.0 - fbm);
-        d = clamp((d - er) / (1.0 - er), 0.0, 1.0);
-    }
-#endif
-    return d * CLOUD_DENSITY;
-}
-
-// density used for shadows / light marching: baked or per sample, depending on CLOUD_BAKED
-float clShapeAny(vec3 p, float hf, float detail) {
-#if CLOUD_BAKED
-    return clBakedDensity(p, hf, detail);
-#else
-    return clShape(p, hf, detail);
-#endif
-}
 
 // How far the layer has sunk because of the player's height (one value per frame: the camera height).
 float cloudSink() {
@@ -241,7 +167,7 @@ float cloudSunTransmittance(vec3 relPos, vec3 ld) {
     for (int i = 0; i < 8; i++) {
         vec3 q = p + ld * (t0 + dt * (float(i) + 0.5));
         float hf = q.y / CLOUD_THICK;
-        od += clShapeAny(q, hf, 0.0) * CLOUD_EXT * dt;
+        od += clShape(q, hf, 0.0) * CLOUD_EXT * dt;
     }
     return mix(1.0, exp(-od), CLOUD_RAY_BLOCK);
 }
@@ -260,13 +186,8 @@ float cloudShafts(vec3 rd, vec3 ld, vec2 fragCoord, vec2 jitter, float maxDist) 
         vec3 p = clLocal(rd * t);
         // where the sun ray from this point crosses the cloud layer (the field wraps, so long distances are fine)
         vec2 q = p.xz + ld.xz * (max(CLOUD_THICK * 0.2 - p.y, 0.0) / max(ld.y, 0.05));
-#if CLOUD_BAKED
-        // the SAME baked field as the visible clouds, so the beams line up with them
-        float cover = smoothstep(0.0, 0.5, clBk(CLOUD_BK_LAYER_D, q, 0.2));
-#else
         vec3 w = vec3(q.x, CLOUD_THICK * 0.2, q.y);
         float cover = clamp(clShape(w, 0.2, 0.0) / CLOUD_DENSITY * 2.0, 0.0, 1.0);
-#endif
         lit += open * (1.0 - cover);
     }
     return glow * lit / 6.0 * CLOUD_SHAFT_STRENGTH;
@@ -321,13 +242,9 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
         vec3 p = ro + rd * ts;
         float hf = p.y / CLOUD_THICK;
         gClFbm = 0.5;
-#if CLOUD_BAKED
-        float dens = clBakedDensity(p, hf, 1.0 - smoothstep(4000.0, 7500.0, ts));
-#else
         vec3 warp = (hf > 0.0 && hf < 1.0) ? clWarp(p) : vec3(0.0);
         float soft = CLOUD_SOFT + min(dt * 0.00025, 0.08);
         float dens = clBody(p + warp, hf, soft, 1.0 - smoothstep(4000.0, 7500.0, ts));
-#endif
         float tex = clamp(1.0 + CLOUD_TEXTURE * (gClFbm - 0.5) * 3.0, 0.45, 1.5);
         if (dens <= 0.001) {
             t += stride;
@@ -338,10 +255,6 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
         empty = 0;
         t += stride;
 
-#if CLOUD_BAKED && CLOUD_BK_LIGHT
-        // sun light baked together with the density (tools/bake_clouds.py): one read, no light march
-        float lt = clamp(clBk(CLOUD_BK_LAYER_L, p.xz, hf) * 2.0, 0.0, 2.0);
-#else
         float od = 0.0;
         float sl = 90.0;
         float dist = 0.0;
@@ -349,18 +262,13 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
             vec3 lp = p + ld * (dist + sl * 0.5);
             float h = lp.y / CLOUD_THICK;
             if (h > 1.0) break;
-#if CLOUD_BAKED
-            od += clBakedDensity(lp, h, 0.0) * CLOUD_EXT * sl;
-#else
             od += clBody(lp + warp, h, soft + 0.1, 0.0) * CLOUD_EXT * sl;
-#endif
             dist += sl;
             sl *= 2.6;
         }
         od *= CLOUD_SHADOW;
         // direct light + a weak, deeper reaching multiple scattering term
         float lt = 1.5 * exp(-od) + 0.4 * exp(-od * 0.2);
-#endif
 
         vec3 rad = lt * sunCol * clamp(phase * 2.0, 0.3, 0.8) + mix(0.5, 1.0, smoothstep(0.0, 0.7, hf)) * amb
             + bounced * clamp01(1.0 - lt) * CLOUD_BOUNCE * dens * 1.5;

@@ -100,6 +100,7 @@ vec4 getReflectedColor(vec4 hit) {
 }
 
 // Quality floors: the engine values (SSRRayMarchingParams) are tuned for a cheap vanilla pass; below these the picture gets noisy / full of holes.
+#define SSR_TEMPORAL_ENABLED 0  // fix 112: 0 = no temporal reprojection / accumulation of the reflection (raw current result). 1 = the filter of fix 110 (history + clamp)
 #define SSR_TEMPORAL_NEW 0.75   // minimum weight of the current frame in the resolve (0.1 = engine like, 1 = no temporal)
 #define SSR_TEMPORAL_SIGMA 1.0  // the history is clamped to mean +- this many sigma (smaller = less ghosting)
 #define SSR_STEPS_MIN 192        // most coarse steps (the loop stops at the hit or at the screen edge)
@@ -276,6 +277,7 @@ void main() {
         return;
     }
 
+#if SSR_TEMPORAL_ENABLED
     if (SSRTemporalAccumulationParams.x > 0.0) {
         // statistics of the reflected colour around this pixel (Welford). ONLY neighbours that have a hit count: the old version counted
         // the others as black, which made sigma huge at every edge of a reflection and the clamp of the history useless (= noise).
@@ -304,6 +306,11 @@ void main() {
     }
     // SSR_TEMPORAL_NEW: share of the NEW frame is never below this (the engine value is small = a lot of history = soft, smeared, ghosting reflections)
     fragData0 = mix(history, reflColor, max(SSRTemporalAccumulationParams.w, SSR_TEMPORAL_NEW));
+#else
+    // fix 112: no history at all. The picture is the raw result of this frame (hit colour of the previous frame colour buffer at the hit, nothing blended
+    // with the previous reflection buffer): what you see is what the march finds, with no smear and no ghost while moving.
+    fragData0 = reflColor;
+#endif
 #endif
 }
 #endif

@@ -13,6 +13,7 @@
 #define INDIRECT_WATER_COMPOSED 1   // fix 104: water surface from above: F * (SSR or analytic sky), no probe, no boost (DeferredWater already made the body transparent by 1 - F)
 #define UW_SSR_GAIN 2.5               // fix 109: SSR weight in the mirror of the water surface seen from BELOW (fix 108 lowered it to 1.0 + a distance fade: that made the mirror vanish
                                       // towards the horizon, the opposite of the Fresnel; reverted)
+#define UW_SSR_HAZE 1.0              // fix 111: extra water haze on the SSR hit seen from below, in units of the camera -> surface distance (0 = none, 1 = that distance again, 2 = twice)
 #define UW_SSR_FOG 0.0               // fix 109: 0 = no distance fade (fix 108 used 0.08)
 #define UW_SSR_GRAZE 2.0             // fix 109: the SSR weight grows towards grazing angles like the Fresnel does: weight * (1 + (1 - elevation of the ray) * this). At the horizon x3, looking up x1.
 #define INDIRECT_SSR_ALPHA_GAIN 2.5   // fix 105: the confidence of the SSR is thin (edge fade x ray fade x facing); water surface only: alpha * gain, so a hit is not beaten by the sky
@@ -184,9 +185,17 @@ void main() {
                 // fix 107, the old shader (fix 83): mirror = the water medium in the MIRRORED direction, replaced by the SSR hit with its confidence, then ripples
                 // (tilt of the wave against the flat surface). The surface is blended: dst * (1 - a) in DeferredWater, mirror * a here.
                 vec3 wn = dot(normal, worldDir) > 0.0 ? -normal : normal;
-                vec3 refl = waterFogColor(reflect(worldDir, wn));
+                // fix 111: the surface must melt into the water, not darken it.
+                // (1) where the SSR hits nothing the mirror is the medium of the pixel's OWN direction: the same colour as the fog of everything else on this ray.
+                //     fix 110 used the fog colour of the MIRRORED direction (looking down: darker, UW_FOG_DOWN_MIN) = a dark band wherever the camera looked up at the surface.
+                // (2) the SSR colour is the previous frame at the hit: dark sea bed, fogged only from the camera to the hit. The mirror path is longer (camera -> surface -> hit),
+                //     so it gets the haze of the water between the camera and the surface as well: close = the reflection, far = the fog colour (no dark patches).
+                vec3 fogV = waterFogColor(worldDir);
+                vec3 refl = fogV;
                 float ssrW = clamp(ssr.a * UW_SSR_GAIN * (1.0 + (1.0 - clamp(worldDir.y, 0.0, 1.0)) * UW_SSR_GRAZE), 0.0, 1.0) * exp(-dW * UW_SSR_FOG);
-                refl = mix(refl, ssr.rgb, ssrW);
+                vec3 tHaze = waterTransmittance(dW * UW_SSR_HAZE * WATER_VIS_SCALE);
+                vec3 hitHazed = ssr.rgb * tHaze + fogV * (vec3(1.0) - tHaze);
+                refl = mix(refl, hitHazed, ssrW);
                 float nDotVw = max(dot(wn, -worldDir), 1e-3);
                 refl *= clamp(1.0 + (nDotVw - clamp(worldDir.y, 0.0, 1.0)) * UW_RIPPLE, 0.6, 1.8);
                 outColor = refl * a;

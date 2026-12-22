@@ -104,14 +104,49 @@ vec4 getReflectedColor(vec4 hit) {
 #define SSR_TEMPORAL_NEW 0.75   // minimum weight of the current frame in the resolve (0.1 = engine like, 1 = no temporal)
 #define SSR_TEMPORAL_SIGMA 1.0  // the history is clamped to mean +- this many sigma (smaller = less ghosting)
 #define SSR_STEPS_MIN 192        // most coarse steps (the loop stops at the hit or at the screen edge)
-#define SSR_REFINE_MIN 6         // binary search steps
+#define SSR_REFINE_MIN 8         // binary search steps (each one on the SURFACE depth below, so every step moves the hit by a visible sub texel amount)
 #define SSR_STRIDE_MAX_PX 1.5    // first stride, in pixels
-#define SSR_STRIDE_GROWTH 0.05   // every stride is this much (of the first) longer than the one before
-#define SSR_STRIDE_CAP 5.0       // longest stride, in first strides (bounded = far objects are not skipped in bands)
+#define SSR_STRIDE_GROWTH 0.04   // every stride is this much (of the first) longer than the one before
+#define SSR_STRIDE_CAP 4.0       // longest stride, in first strides (bounded = far objects are not skipped in bands)
+#define SSR_SURFACE_TOL 0.06     // the 4 texels around a point count as ONE surface when their depths differ by less than this share (bilinear); more = silhouette = nearest texel
+#define SSR_BEHIND_SKIN 0.02     // a ray that is already behind something gets a second chance at a surface it passes within this share of the depth (thin skin)
+#define SSR_SKIN_TRIES 3         // at most this many second chances per ray (cost)
+#define SSR_FACING_START 0.35    // hit normals pointing along the ray (back faces) lose confidence from this dot product ...
+#define SSR_FACING_LOSS 0.6      // ... down to 1 - this share (the engine formula went to 0: leaves with an up normal under a ray that goes up became holes)
 #define SSR_JITTER 1             // fixed per pixel offset of the steps: what is left of the bands becomes fine grain (no flicker)
 #define SSR_THICKNESS_MIN 0.08   // floor of the thickness (share of the depth)
 #define SSR_WATER_WAVE 1.0       // share of the wave slope the SSR ray sees (< 1 = calmer reflection)
 #define SSR_FILL_RADIUS 4        // largest hole (pixels, each side) that is filled
+
+// Linear depth of the scene as a SURFACE. The plain sample is a staircase (one value per texel): on a slanted surface the crossing of the ray with it
+// jumps from texel to texel, so the binary search had nothing to refine below one pixel (the hit and its colour stepped in blocks) and the
+// crossing test flickered on and off along the steps (holes). Inside one surface the 4 texels around the point are interpolated (the hit slides smoothly,
+// every binary step counts); at a silhouette (depths too different) the nearest texel is used, a near and a far object are never blended into a floating one.
+float ssrTexelLinear(ivec2 p) {
+    float d = texelFetch(s_GbufferDepth, p, 0).r;
+#if TRANSPILE_TARGET__GLSL
+    d = d * 2.0 - 1.0;
+#endif
+    return projToLinearDepth(d);
+}
+
+float ssrSurfaceDepth(vec2 uv) {
+    ivec2 size = textureSize(s_GbufferDepth, 0);
+    ivec2 mx = size - 1;
+    vec2 p = uv * vec2(size) - 0.5;
+    ivec2 i0 = ivec2(floor(p));
+    vec2 f = p - vec2(i0);
+    float a = ssrTexelLinear(clamp(i0, ivec2(0), mx));
+    float b = ssrTexelLinear(clamp(i0 + ivec2(1, 0), ivec2(0), mx));
+    float c = ssrTexelLinear(clamp(i0 + ivec2(0, 1), ivec2(0), mx));
+    float d = ssrTexelLinear(clamp(i0 + ivec2(1, 1), ivec2(0), mx));
+    float dMin = min(min(a, b), min(c, d));
+    float dMax = max(max(a, b), max(c, d));
+    if (dMax - dMin > abs(dMin) * SSR_SURFACE_TOL) {
+        return f.y < 0.5 ? (f.x < 0.5 ? a : b) : (f.x < 0.5 ? c : d);
+    }
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
 
 #if !SSR_RAY_MARCH_HZB_PASS
 layout(location = 0) in vec2 v_texcoord0;
@@ -182,6 +217,7 @@ void main() {
 #else
     float jitter = 1.0;
 #endif
+    int skinTries = 0;
     for (int i = 1; i <= stepsCount; i++) {
         float stride = min(1.0 + SSR_STRIDE_GROWTH * float(i), SSR_STRIDE_CAP);
         t += stride;
@@ -192,17 +228,23 @@ void main() {
         // the ray went from in front of the scene to behind it. The old test compared the previous ray depth with the scene depth of the
         // CURRENT pixel: on surfaces seen at a slant it failed for whole runs of pixels (stripes). The thickness is tested after refining.
         bool isBehind = sceneLinearDepth <= rayLinearDepth;
-        if (isBehind && !wasBehind) {
+        bool crossing = isBehind && !wasBehind;
+        // second chance: the ray passed behind a silhouette (crossing rejected) and now runs behind a surface that it touches within a thin skin.
+        // Without it a ray that went behind one object could never hit the next one (no front -> behind change): holes behind every pole / tree trunk.
+        bool skin = isBehind && wasBehind && skinTries < SSR_SKIN_TRIES
+            && (rayLinearDepth - sceneLinearDepth) < abs(sceneLinearDepth) * SSR_BEHIND_SKIN;
+        if (crossing || skin) {
+            if (skin) skinTries++;
             float lo = beforeT;
             float hi = ts;
             for (int k = 0; k < binarySteps; k++) {
                 float mid = (lo + hi) * 0.5;
                 vec3 p = rayStartSS + rayStepSS * mid;
-                if (projToLinearDepth(p.z) > projToLinearDepth(sampleDepth(s_GbufferDepth, p.xy))) hi = mid;
+                if (projToLinearDepth(p.z) > ssrSurfaceDepth(p.xy)) hi = mid;
                 else lo = mid;
             }
             vec3 p = rayStartSS + rayStepSS * hi;
-            float sd = projToLinearDepth(sampleDepth(s_GbufferDepth, p.xy));
+            float sd = ssrSurfaceDepth(p.xy);
             if (abs(projToLinearDepth(p.z) - sd) <= abs(sd) * thickness) {
                 found = true;
                 hitT = hi;
@@ -223,11 +265,15 @@ void main() {
     vec3 hitNormal = octToNdirSnorm(texture(s_GbufferNormal, foundCoord.xy).rg);
     vec3 reflectedWorld = normalize((u_invView * vec4(reflectedView, 0.0)).xyz);
 
+    // facing: the engine used 1 - dot(hit normal, ray), which is 0 for a hit whose normal points along the ray. Leaves / grass keep an UP normal in the
+    // G-buffer: seen from a water surface (ray goes up) every one of them counted as a back face = a hole in the reflection of a forest. Only the
+    // clear back faces (normal nearly along the ray) lose confidence now, and never all of it.
+    float facing = 1.0 - SSR_FACING_LOSS * smoothstep(SSR_FACING_START, 0.95, dot(normalize(hitNormal), reflectedWorld));
     float conf = min(
         min(
             min((1.0 - edge.x) * (1.0 - edge.y),
                 1.0 - smoothstep(SSRFadingParamsAndThickness.z, 1.0, hitT / tEnd)),
-            clamp(1.0 - dot(normalize(hitNormal), reflectedWorld), 0.0, 1.0)),
+            facing),
         calcRoughnessFading(roughness));
 
     fragData0 = vec4(foundCoord, conf);

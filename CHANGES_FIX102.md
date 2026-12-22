@@ -10,3 +10,13 @@
    a. Cermin (TIR) yang meleset memakai warna fog ARAH PANTUL (ke bawah), bukan arah pandang (ke atas, lebih terang) -> tidak ada sambungan terang/gelap di horizon.
    b. Langit di jendela diberi haze air sesuai jarak ke permukaan (`WATER_WINDOW_HAZE 0.75`, di pass air: alpha = a + (1-a)*k, warna = fog*(1-a)*k)
       sehingga jendela menyatu dengan warna air. Dua pass memakai `waterSurfaceAlpha` yang sama.
+
+# Fix 103 (belum dikompilasi): blending air satu pass, SSR tidak lagi tipis
+- Penyebab: refleksi air ditulis di DeferredIndirectSpecular lalu pass air menimpa dengan dst * (1 - alpha) (atas) atau ditambahkan sesudahnya (bawah);
+  hasilnya tergantung urutan pass dan refleksi tipis / tidak nyambung dengan badan air.
+- Sekarang SELURUH komposit permukaan air ada di DeferredWater (buffer SSRTexture slot 9 ditambahkan lagi, urutan terakhir seperti fix 50):
+  * dari atas: hasil = dst * (1 - A) + C, A = F + (1 - F) * alpha, C = F * refleksi + (1 - F) * (warna air * alpha). Makin kuat Fresnel, alpha naik,
+    badan air / dasar makin tertutup (energi kekal). Refleksi = SSR kalau kena, kalau tidak langit analitik + awan.
+  * dari bawah: A = a + (1 - a) * k, C = a * cermin + (1 - a) * k * fog (cermin = SSR atau fog arah pantul).
+- DeferredIndirectSpecular tidak menulis apa pun untuk permukaan air (INDIRECT_WATER_ABOVE 0, INDIRECT_WATER_COMPOSED_IN_WATER_PASS 1); blok PBR tetap.
+- WATER_REFL_STRENGTH (deferred_water.glsl) menguatkan / melemahkan Fresnel air; WATER_SURF_F0 0.02 = air sungguhan.

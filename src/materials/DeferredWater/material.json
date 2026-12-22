@@ -11,6 +11,7 @@
         "ScatteringBuffer",
         "SceneDepth",
         "ShadowCascades",
-        "WaterDepth"
+        "WaterDepth",
+        "SSRTexture"
     ]
 }

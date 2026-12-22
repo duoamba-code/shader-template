@@ -47,6 +47,8 @@ uniform vec4 DirectionalLightSourceWorldSpaceDirection;
 
 SAMPLER2D(s_SceneDepth);
 SAMPLER2D(s_WaterDepth);
+SAMPLER2D(s_SSRTexture);
+uniform vec4 ViewportScale;
 SAMPLER2D(s_PreviousFrameAverageLuminance);
 SAMPLER2D(s_Normal);
 SAMPLER2D(s_ColorMetalnessSubsurface);
@@ -59,6 +61,7 @@ USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 #include "lib/clouds.glsl"
 #include "lib/volumetric_rays.glsl"
 #include "lib/water_light.glsl"
+#include "lib/ssr_sample.glsl"
 
 layout(location = 0) in vec2 v_texcoord0;
 layout(location = 1) in vec2 v_projPos;
@@ -94,12 +97,16 @@ void main() {
 #if UW_MIRROR_IN_SPECULAR
         // water surface pixel (same test as DeferredIndirectSpecular): only dim what is behind it, the colour is already in the frame
         if (all(lessThan(texture(s_ColorMetalnessSubsurface, v_texcoord0), vec4(EPS_4)))) {
-            // fix 102: the mirror part (alpha a) is added by DeferredIndirectSpecular. The window part (1 - a) is the sky seen through the water:
-            // haze it with the water between the camera and the surface, so the window melts into the water colour instead of being a cut-out.
-            float a = min(clamp01(waterSurfaceAlpha(n, dir, dist)), UW_ALPHA_CAP);   // identical to DeferredIndirectSpecular: the two passes must agree
+            // fix 103: the WHOLE water surface seen from below is composed here (one pass, so the result does not depend on the order of the passes):
+            //   result = dst * (1 - A) + C,   A = a + (1 - a) * k,   C = a * mirror + (1 - a) * k * fog
+            //   a = mirror weight (Snell / Fresnel), k = haze of the water between camera and surface on the window (the sky seen through it).
+            // mirror = the SSR hit, or the water colour in the MIRRORED direction when the ray misses (same colour as the water body below the horizon).
+            float a = min(clamp01(waterSurfaceAlpha(n, dir, dist)), UW_ALPHA_CAP);
             float k = waterWindowHaze(dist);
+            vec4 ssrUw = sampleSSR(s_SSRTexture, v_texcoord0 * ViewportScale.xy, texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
+            vec3 mirror = mix(waterFogColor(reflect(dir, n)), ssrUw.rgb, smoothstep(0.0, 0.6, ssrUw.a));
             alpha = a + (1.0 - a) * k;
-            color = waterFogColor(dir) * ((1.0 - a) * k);
+            color = mirror * a + waterFogColor(dir) * ((1.0 - a) * k);
         }
 #endif
     } else {
@@ -111,26 +118,30 @@ void main() {
         }
         color = applyAerial(color, dir, dist) * alpha;
 
-        // Refleksi langit + awan permukaan air (kode shader sebelumnya): langit atmosfer + awan asli di arah pantulan dari normal gelombang
-        // (water_prepass.glsl), Fresnel Schlick, hanya kalau terbuka ke langit (sky light) dan sinar pantul ke atas.
+        // fix 103: reflection of the water surface from above, composed HERE with energy conservation (one pass, independent of pass order):
+        //   result = dst * (1 - A) + C,   A = F + (1 - F) * alpha,   C = F * reflection + (1 - F) * (water colour * alpha)
+        // so the stronger the Fresnel reflection, the LESS of the water body / bed shows (alpha goes up with F), instead of a thin reflection
+        // being added to a body that is dimmed afterwards. reflection = SSR where it hit, otherwise the sky + clouds of this pack.
         vec3 n = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
         if (n.y < 0.0) n = -n;
         vec3 R = reflect(dir, n);
         float nDotV = clamp01(dot(n, -dir));
         float F = WATER_SURF_F0 + (1.0 - WATER_SURF_F0) * pow(1.0 - nDotV, 5.0);
+        F = clamp01(F * WATER_REFL_STRENGTH);
+        // only the water surface itself reflects (same test as DeferredIndirectSpecular: G-buffer colour is all zero)
+        if (!all(lessThan(texture(s_ColorMetalnessSubsurface, v_texcoord0), vec4(EPS_4)))) F = 0.0;
         float skyLm = float(texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(gl_FragCoord.xy), 0).a & 0xFFu) / 255.0;
         float reflVis = smoothstep(-0.02, 0.12, R.y) * smoothstep(0.5, 1.0, skyLm);
-        if (reflVis > 0.0) {
-            // Sky + SSR of the surface come from DeferredIndirectSpecular (probe + SSR, Mirai) and are already in the scene. The probe has no clouds:
-            // only the cloud layer of the earlier shader is added here (positive part = what the clouds add over the sky).
-            vec3 sky = calcAerialColor(R);
-            vec3 refl = sky;
+        vec3 sky = calcAerialColor(R);
+        vec3 skyRefl = sky;
 #if CLOUD_ENABLED
-            if (isOverworld(FogSkyBlend.g))
-                refl = applyClouds(sky, pos, R, 1e6, gl_FragCoord.xy, vec2(0.0), CLOUD_REFL_STEPS, CLOUD_REFL_LSTEPS);
+        if (reflVis > 0.0 && isOverworld(FogSkyBlend.g))
+            skyRefl = applyClouds(sky, pos, R, 1e6, gl_FragCoord.xy, vec2(0.0), CLOUD_REFL_STEPS, CLOUD_REFL_LSTEPS);
 #endif
-            color += max(refl - sky, vec3(0.0)) * (F * reflVis * WATER_REFL_STRENGTH);
-        }
+        vec4 ssrA = sampleSSR(s_SSRTexture, v_texcoord0 * ViewportScale.xy, texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
+        vec3 refl = mix(skyRefl * reflVis, ssrA.rgb, ssrA.a);
+        color = color * (1.0 - F) + refl * F;
+        alpha = F + (1.0 - F) * alpha;
     }
 
     // Under water the final pass already adds the shafts to EVERY pixel (water surface seen from below included): adding them here as well doubled them.

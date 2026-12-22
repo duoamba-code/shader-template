@@ -100,8 +100,12 @@ vec4 getReflectedColor(vec4 hit) {
 }
 
 // Quality floors: the engine values (SSRRayMarchingParams) are tuned for a cheap vanilla pass; below these the picture gets noisy / full of holes.
-#define SSR_TEMPORAL_ENABLED 0  // fix 112: 0 = no temporal reprojection / accumulation of the reflection (raw current result). 1 = the filter of fix 110 (history + clamp)
-#define SSR_TEMPORAL_NEW 0.75   // minimum weight of the current frame in the resolve (0.1 = engine like, 1 = no temporal)
+#define SSR_TEMPORAL_ENABLED 1  // fix 112 set 0 (raw result): the hit / no hit decision of every pixel changes with the sub pixel jitter of the camera every frame, so the reflection
+                                // twitched (kedut). 1 = history + clamp, with the weight of the new frame adapting to the motion (below)
+#define SSR_TEMPORAL_NEW 0.28   // weight of the current frame when the picture is STILL (low = stable, the history is clamped to the neighbourhood: no ghost)
+#define SSR_TEMPORAL_NEW_MOVING 0.80   // ... when the camera / the scene moves: almost raw, no smear
+#define SSR_TEMPORAL_MOVE_PX 3.0       // reprojection shift (pixels) at which a pixel counts as moving (full at this, starts at 1 px: the TAA jitter itself is below that)
+#define SSR_NOHIT_KEEP 0.6      // a pixel that lost its hit keeps this share of its last reflection (confidence) for a few frames instead of switching off at once
 #define SSR_TEMPORAL_SIGMA 1.0  // the history is clamped to mean +- this many sigma (smaller = less ghosting)
 #define SSR_STEPS_MIN 192        // most coarse steps (the loop stops at the hit or at the screen edge)
 #define SSR_REFINE_MIN 8         // binary search steps (each one on the SURFACE depth below, so every step moves the hit by a visible sub texel amount)
@@ -320,6 +324,15 @@ void main() {
     // a pixel without a hit has no reflection: nothing to resolve (the old resolve blended it with its neighbours, ghosts and speckles)
     if (hitData.w < 0.0) {
         fragData0 = vec4(0.0);
+#if SSR_TEMPORAL_ENABLED
+        // hysteresis: the previous reflection of this point fades out over a few frames (ray hits at thin edges come and go from frame to frame = twitching)
+        if (SSRTemporalAccumulationParams.x > 0.0) {
+            float d0 = sampleDepth(s_GbufferDepth, v_texcoord0);
+            vec2 pUV = getPreviousUV(vec3(v_texcoord0 * 2.0 - 1.0, d0));
+            vec4 pv = texture(s_PreviousReflectionBuffer, pUV * ViewportScale.zw);
+            if (pv.a > 0.02 && all(greaterThan(pUV, vec2(0.0))) && all(lessThan(pUV, vec2(1.0)))) fragData0 = vec4(pv.rgb, pv.a * SSR_NOHIT_KEEP);
+        }
+#endif
         return;
     }
 
@@ -351,7 +364,10 @@ void main() {
             mean + sigma * min(SSRTemporalAccumulationParams.y, SSR_TEMPORAL_SIGMA)) : reflColor;
     }
     // SSR_TEMPORAL_NEW: share of the NEW frame is never below this (the engine value is small = a lot of history = soft, smeared, ghosting reflections)
-    fragData0 = mix(history, reflColor, max(SSRTemporalAccumulationParams.w, SSR_TEMPORAL_NEW));
+    // still picture: mostly history (stable); moving: mostly the new frame (no smear). The shift of the reprojection says which.
+    float movePx = length((getPreviousUV(vec3(v_texcoord0 * 2.0 - 1.0, hitData.z * 2.0 - 1.0)) - v_texcoord0) * ScreenSize.xy);
+    float newW = mix(SSR_TEMPORAL_NEW, SSR_TEMPORAL_NEW_MOVING, smoothstep(1.0, SSR_TEMPORAL_MOVE_PX, movePx));
+    fragData0 = mix(history, reflColor, max(newW, SSRTemporalAccumulationParams.w));
 #else
     // fix 112: no history at all. The picture is the raw result of this frame (hit colour of the previous frame colour buffer at the hit, nothing blended
     // with the previous reflection buffer): what you see is what the march finds, with no smear and no ghost while moving.

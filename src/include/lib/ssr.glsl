@@ -10,9 +10,13 @@
 // Camera is at the origin (camera relative world space).
 // Needs u_viewProj, u_invViewProj, lib/common.glsl (sampleDepth) and the G-buffer normal helpers.
 
+#ifndef SSR_STEPS
 #define SSR_STEPS 64            // max coarse steps
+#endif
 #define SSR_STRIDE_MIN 1.5      // pixels per step for short rays (long rays use a larger stride)
+#ifndef SSR_REFINE_STEPS
 #define SSR_REFINE_STEPS 6      // binary search steps (engine: SSRRayMarchingParams.w when it is set)
+#endif
 #define SSR_STEP_GROWTH 0.035   // each step is this much longer than the one before: fine steps at the surface (contact, thin objects), coarse far away.
                                 // A constant stride skips thin objects (holes) and leaves stair steps (banding); a growing one keeps both under control
 #define SSR_FAR_MIN 8.0         // blocks: a far plane below this is not a real value (unbound uniform): the define is used

@@ -56,6 +56,9 @@ USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 #include "lib/space_transf.glsl"
 #include "lib/fog.glsl"
 #include "lib/materials.glsl"
+#define SSR_STEPS 40         // here the march only answers "does the mirror ray hit the scene?" (mask of the clouds): fewer steps than the SSR pass
+#define SSR_REFINE_STEPS 4
+#include "lib/ssr.glsl"
 #include "lib/clouds.glsl"
 #include "lib/volumetric_rays.glsl"
 #include "lib/water_light.glsl"
@@ -68,6 +71,9 @@ out vec4 fragColor;
 #define WATER_SURFACE_ALPHA 0.5   // Mirai: opacity air dilihat dari luar
 #define WATER_ALPHA_MAX 0.65      // fix 89: alpha dari atas tidak pernah lebih dari ini. Refleksi air (SSR + probe, DeferredIndirectSpecular) sudah ada di scene
                                   // saat pass ini menimpa dengan (1 - alpha); alpha mendekati 1 di air dalam menghapusnya sepenuhnya. 1.0 = perilaku lama.
+#define WATER_CLOUD_SSR_MASK 1    // fix 116: 1 = no clouds where the mirror ray hits the scene (the SSR reflection of trees / shore is NOT painted over by clouds). 0 = old
+#define WATER_CLOUD_HIT_LO 0.05   // march confidence below this = no hit, above HI = clear hit
+#define WATER_CLOUD_HIT_HI 0.35
 #define WATER_CLOUD_REFL_Y0 0.04  // fix 105: reflected ray elevation where the cloud layer starts to show on the water
 #define WATER_CLOUD_REFL_Y1 0.30  // ... and where it is full
 #define WATER_DEBUG 0             // 1 = warnai semua piksel yang digambar pass ini (ungu)
@@ -134,7 +140,19 @@ void main() {
             vec3 sky = calcAerialColor(R);
             vec3 withClouds = applyClouds(sky, pos, R, 1e6, gl_FragCoord.xy, vec2(0.0), CLOUD_REFL_STEPS, CLOUD_REFL_LSTEPS);
             // clouds are high in the sky; a ray that leaves near the horizon is where the SSR hits (trees, shore): do not paint clouds over those hits
-            color += max(withClouds - sky, vec3(0.0)) * (F * reflVis * smoothstep(WATER_CLOUD_REFL_Y0, WATER_CLOUD_REFL_Y1, R.y));
+            float cloudW = F * reflVis * smoothstep(WATER_CLOUD_REFL_Y0, WATER_CLOUD_REFL_Y1, R.y);
+#if WATER_CLOUD_SSR_MASK
+            // This pass runs BEFORE the SSR pass (SSRTexture does not exist yet), and the clouds were added on top of whatever the SSR then drew: beige cloud shapes
+            // over the reflection of the trees. The same question is asked here with a short march of the scene depth: where the mirror ray hits something, the
+            // reflection is that object (SSR), not the sky, so no clouds there.
+            if (cloudW > 0.0) {
+                vec2 hitUvC;
+                float hitDistC;
+                cloudW *= 1.0 - smoothstep(WATER_CLOUD_HIT_LO, WATER_CLOUD_HIT_HI,
+                    clamp01(traceSSR(s_SceneDepth, s_Normal, pos + n * 0.03, R, hitUvC, hitDistC)));
+            }
+#endif
+            color += max(withClouds - sky, vec3(0.0)) * cloudW;
         }
 #endif
         alpha = F + (1.0 - F) * alpha;

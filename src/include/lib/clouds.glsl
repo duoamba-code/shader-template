@@ -16,15 +16,15 @@
 #define CLOUD_SINK_MAX 500.0      // blocks the layer can sink at most
 #define CLOUD_UNITS 2.0          // cloud units per block: lower = bigger clouds
 #define CLOUD_THICK 1120.0       // thickness in cloud units (/ CLOUD_UNITS = blocks)
-#define CLOUD_DETAIL 0.45        // fbm erosion of the edges
-#define CLOUD_TEXTURE 0.55       // fbm light / dark variation on the cloud body (0 = flat)
+#define CLOUD_DETAIL 0.32        // fbm erosion of the edges
+#define CLOUD_TEXTURE 0.28       // fbm light / dark variation on the cloud body (0 = flat)
 #define CLOUD_SHAFT_STRENGTH 0.05 // light beams between clouds (0 = off)
 #define CLOUD_STEPS 72           // safety limit only, the step count follows the ray length
-#define CLOUD_LSTEPS 3
+#define CLOUD_LSTEPS 2
 #define CLOUD_CLOCK_DEBUG 0        // 1 = two squares at the left of the screen: ViewPositionAndTime | Time (flashing = engine feeds it)
-#define CLOUD_STEP_MIN 50.0      // finest step (cloud units); raise for more speed
+#define CLOUD_STEP_MIN 60.0      // finest step (cloud units); raise for more speed
 #define CLOUD_STEP_GROW 0.022    // step growth with distance
-#define CLOUD_SOFT 0.14          // edge softness (was 0.05)
+#define CLOUD_SOFT 0.22          // edge softness (was 0.05)
 #define CLOUD_REFL_STEPS 16      // cheaper march for reflections
 #define CLOUD_REFL_LSTEPS 2
 #define CLOUD_RAY_BLOCK 0.9      // how strongly clouds block the light shafts (0..1)
@@ -43,7 +43,8 @@
 #define CLOUD_AIR 0.000045         // fade into the sky with distance
 #define CLOUD_WIND vec2(12.0, 4.5)  // satuan awan per detik (T4_CL_WINDX / Z)
 #define CLOUD_EVO 30.5             // T4_WL_EVO
-#define CLOUD_EVO_SCALE 0.15       // pengali kecepatan perubahan bentuk
+#define CLOUD_EVO_SCALE 0.5       // speed of the shape change (higher = faster)
+#define CLOUD_DEBUG_GRID 0         // 1 = 64 block grid on the cloud base: it must stay still while you walk
 #define CLOUD_BOUNCE 0.35
 #define CLOUD_WARP 840.0           // domain warp strength (cloud units)
 #define CLOUD_COVERAGE_RAIN 0.85   // coverage in full rain
@@ -102,6 +103,14 @@ vec3 clWarp(vec3 p) {
 
 float clOvercast() { return smoothstep(CLOUD_RAIN_START, 1.0, gWet); }
 
+uniform vec4 CameraPosition;   // engine camera position (uniform override in the material)
+
+// blue noise from the atlas; a new value every frame through the TAA sub pixel offset
+float clBlue(vec2 fragCoord, vec2 jitter) {
+    float n = texelFetch(s_CausticsTexture, ivec3(ivec2(fragCoord) & 511, BLUENOISE_LAYER), 0).r;
+    return fract(n + fract(dot(jitter, vec2(12.9898, 78.233))));
+}
+
 float gClFbm = 0.5;   // fbm value of the last detailed sample, used for shading
 
 // q = warped position, hf = height in the layer (0..1), soft = edge width
@@ -125,8 +134,7 @@ float clBody(vec3 q, float hf, float soft, float detail) {
     // erosion only on the edges, where it is visible
     if (detail > 0.0 && d > 0.0) {
         vec3 e = clWorley(q + vec3(t * 0.5, -t * 1.1, t * 0.3), CL_S * 0.3);
-        vec3 e2 = clWorley(q + vec3(-t, t * 0.7, t), CL_S * 0.11);
-        float fbm = e.r * 0.4 + e.g * 0.25 + e.b * 0.1 + e2.r * 0.17 + e2.g * 0.08;
+        float fbm = e.r * 0.55 + e.g * 0.3 + e.b * 0.15;
         gClFbm = mix(0.5, fbm, detail);
         float er = CLOUD_DETAIL * detail * (1.0 - fbm);
         d = clamp((d - er) / (1.0 - er), 0.0, 1.0);
@@ -151,6 +159,9 @@ float cloudSink() {
 vec3 clLocal(vec3 relPos) {
     vec3 p = relPos - WorldOrigin.xyz;
     p = vec3(p.x, p.y - (CLOUD_BASE_Y - cloudSink()), p.z) * CLOUD_UNITS;
+    // xz from the real camera position; falls back to the old value if the engine leaves it at zero
+    if (dot(CameraPosition.xz, CameraPosition.xz) > 0.0)
+        p.xz = (relPos.xz + CameraPosition.xz) * CLOUD_UNITS;
     p.xz -= CLOUD_WIND * clTime();
     return p;
 }
@@ -162,12 +173,13 @@ float cloudSunTransmittance(vec3 relPos, vec3 ld) {
     float t0 = max(-p.y / ld.y, 0.0);
     float t1 = min((CLOUD_THICK - p.y) / ld.y, t0 + 3000.0);
     if (t1 <= t0) return 1.0;
-    float dt = (t1 - t0) / 8.0;
+    float dt = (t1 - t0) / 5.0;
+    vec3 warp = clWarp(p + ld * (t0 + t1) * 0.5);
     float od = 0.0;
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < 5; i++) {
         vec3 q = p + ld * (t0 + dt * (float(i) + 0.5));
         float hf = q.y / CLOUD_THICK;
-        od += clShape(q, hf, 0.0) * CLOUD_EXT * dt;
+        od += clBody(q + warp, hf, CLOUD_SOFT, 0.0) * CLOUD_EXT * dt;
     }
     return mix(1.0, exp(-od), CLOUD_RAY_BLOCK);
 }
@@ -177,7 +189,7 @@ float cloudShafts(vec3 rd, vec3 ld, vec2 fragCoord, vec2 jitter, float maxDist) 
     float c = max(dot(rd, ld), 0.0);
     float glow = c * c * c * c;
     if (CLOUD_SHAFT_STRENGTH <= 0.0 || glow < 0.02 || ld.y < 0.01) return 0.0;
-    float rnd = fract(sin(dot(fragCoord + jitter * 61.0, vec2(12.9898, 78.233))) * 43758.5453);
+    float rnd = clBlue(fragCoord, jitter);
     float lit = 0.0;
     for (int i = 0; i < 6; i++) {
         float t = 40.0 + 110.0 * (float(i) + rnd);
@@ -224,7 +236,7 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
     float phase = mix(0.96 / (12.566 * pow(1.04 + 0.4 * c, 1.5)),
                       0.36 / (12.566 * pow(1.64 - 1.6 * c, 1.5)), 0.7);
 
-    float rnd = fract(sin(dot(fragCoord + jitter * 61.0, vec2(12.9898, 78.233))) * 43758.5453);
+    float rnd = clBlue(fragCoord, jitter);
     vec3 sum = vec3(0.0);
     float trans = 1.0;
     float dSum = 0.0;
@@ -232,6 +244,8 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
     float t = t0;
     bool fine = false;
     int empty = 0;
+    float wT0 = -1e6, wT1 = -1e6;
+    vec3 w0 = vec3(0.0), w1 = vec3(0.0);
 
     for (int i = 0; i < steps; i++) {
         if (t >= t1) break;
@@ -242,7 +256,13 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
         vec3 p = ro + rd * ts;
         float hf = p.y / CLOUD_THICK;
         gClFbm = 0.5;
-        vec3 warp = (hf > 0.0 && hf < 1.0) ? clWarp(p) : vec3(0.0);
+        if (ts > wT1) {
+            float span = max(600.0, ts * 0.15);
+            if (ts > wT1 + span) { wT0 = ts; w0 = clWarp(p); } else { wT0 = wT1; w0 = w1; }
+            wT1 = wT0 + span;
+            w1 = clWarp(ro + rd * wT1);
+        }
+        vec3 warp = mix(w0, w1, clamp((ts - wT0) / (wT1 - wT0), 0.0, 1.0));
         float soft = CLOUD_SOFT + min(dt * 0.00025, 0.08);
         float dens = clBody(p + warp, hf, soft, 1.0 - smoothstep(4000.0, 7500.0, ts));
         float tex = clamp(1.0 + CLOUD_TEXTURE * (gClFbm - 0.5) * 3.0, 0.45, 1.5);
@@ -256,15 +276,15 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
         t += stride;
 
         float od = 0.0;
-        float sl = 90.0;
+        float sl = 140.0;
         float dist = 0.0;
         for (int j = 0; j < lsteps; j++) {
-            vec3 lp = p + ld * (dist + sl * 0.5);
+            vec3 lp = p + ld * (dist + sl * (0.25 + 0.5 * rnd));
             float h = lp.y / CLOUD_THICK;
             if (h > 1.0) break;
             od += clBody(lp + warp, h, soft + 0.1, 0.0) * CLOUD_EXT * sl;
             dist += sl;
-            sl *= 2.6;
+            sl *= 3.5;
         }
         od *= CLOUD_SHADOW;
         // direct light + a weak, deeper reaching multiple scattering term
@@ -296,7 +316,13 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
     float peakT = trans * trans * trans;
     vec3 outBase = mix(base * trans + sum, base, fade);
     vec3 outPeak = peak * mix(peakT, 1.0, fade * CLOUD_SUN_PEAK_FADE);
-    return outBase + outPeak;
+    #if CLOUD_DEBUG_GRID
+    if (rd.y > 0.01 && ro.y < 0.0) {
+        vec2 g = fract((ro.xz + rd.xz * (-ro.y / rd.y)) / (64.0 * CLOUD_UNITS));
+        if (min(g.x, g.y) < 0.03) return vec3(1.0, 0.0, 0.0);
+    }
+#endif
+    return (outBase + outPeak) * (1.0 + (rnd - 0.5) * 0.015 * opacity);   // breaks 8 bit banding
 }
 
 #endif

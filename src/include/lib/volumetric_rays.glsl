@@ -118,7 +118,7 @@ float volJitter(vec2 fragCoord, vec4 subPixelOffset) {
     frame = fract(subPixelOffset.x * 4096.0 + subPixelOffset.y * 2731.0) * 64.0;
 #endif
     vec2 p2 = fragCoord + frame * 5.588238;
-    return fract(52.9829189 * fract(dot(p2, vec2(0.06711056, 0.00583715))));
+    return texelFetch(s_CausticsTexture, ivec3(ivec2(p2) & 511, BLUENOISE_LAYER), 0).r;
 }
 
 float volMiePhase(float c) {

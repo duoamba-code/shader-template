@@ -196,6 +196,10 @@ void main() {
                 outColor = vec3(ssr.a);
 #elif UW_SURF_DEBUG == 3
                 outColor = vec3(ssrW);
+#elif UW_SURF_DEBUG == 4
+                outColor = refl;                 // the mirror colour as it would be at alpha 1 (SSR mixed in, ripples applied)
+#elif UW_SURF_DEBUG == 5
+                outColor = ssr.rgb * step(0.004, ssr.a);   // the raw SSR colour where the SSR pass found a hit
 #endif
             }
 #else

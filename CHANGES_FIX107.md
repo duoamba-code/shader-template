@@ -10,3 +10,5 @@
 - Fix 108 (`UW_SSR_GAIN 1.0`, `UW_SSR_FOG 0.08`) menurunkan SSR menurut jarak = cermin melemah ke arah horizon, kebalikan Fresnel. Dibatalkan: `UW_SSR_GAIN 2.5`, `UW_SSR_FOG 0`.
 - Baru `UW_SSR_GRAZE 2.0`: bobot SSR * (1 + (1 - elevasi sinar) * 2): x1 melihat ke atas, x3 di horizon. Rumus Fresnel air -> udara sendiri (`waterFresnelFromBelow`) diperiksa dan BENAR (1.0 di sudut datar).
 - `UW_SURF_DEBUG` (lib/water.glsl): 1 = alpha a sebagai abu-abu, 2 = confidence SSR, 3 = bobot SSR yang dipakai. Permukaan dari bawah hanya menampilkan abu-abu itu.
+
+- Fix 109b: `UW_SURF_DEBUG` 4 = warna cermin pada alpha 1, 5 = warna SSR mentah di piksel yang kena. Default tetap 0.

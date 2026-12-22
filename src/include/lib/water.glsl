@@ -70,8 +70,10 @@ vec3 waterTransmittance(float d) {
     return exp(-WATER_EXT * max(d, 0.0));
 }
 
+// fix 106: visibility under water. 1 = Mirai's coefficients (far things melt into the fog colour within ~10 blocks); < 1 = see further.
+#define WATER_VIS_SCALE 0.55
 vec3 waterFog(vec3 color, float d, vec3 dir) {
-    vec3 t = waterTransmittance(d);
+    vec3 t = exp(-WATER_EXT * max(d, 0.0) * WATER_VIS_SCALE);
     return color * t + waterFogColor(dir) * (1.0 - t);
 }
 vec3 waterFog(vec3 color, float d) { return waterFog(color, d, vec3(0.0, 0.0, 1.0)); }
@@ -114,8 +116,12 @@ float waterReflFresnel(vec3 n, vec3 dir) {
     float nDotV = clamp01(dot(n, -dir));
     return clamp01((WATER_SURF_F0 + (1.0 - WATER_SURF_F0) * pow(1.0 - nDotV, 5.0)) * WATER_REFL_STRENGTH);
 }
+// fix 106: no dependence on the ray elevation any more (R.y near 0 = far water near the horizon, side of a water column: that gave a reflection of ZERO
+// while the Fresnel was already ~1 = opaque black). Below the horizon the sky is clamped to the horizon colour (analyticReflSky); only the sky light
+// of the pixel decides, and never to zero (WATER_REFL_VIS_MIN: covered water still reflects a little).
+#define WATER_REFL_VIS_MIN 0.20
 float waterReflVis(vec3 R, float skyLm) {
-    return smoothstep(-0.02, 0.12, R.y) * smoothstep(0.5, 1.0, skyLm);
+    return mix(WATER_REFL_VIS_MIN, 1.0, smoothstep(0.5, 1.0, skyLm));
 }
 
 // fix 102: haze of the water between the camera and the surface, for the sky seen through the window. 0 = clear, up to WATER_WINDOW_HAZE.

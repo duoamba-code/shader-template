@@ -38,3 +38,10 @@
   Haze jendela diturunkan 0.75 -> 0.40 (peralihan jendela -> air sekarang sudah halus dari ramp Mirai).
 - SSR dari atas: `INDIRECT_SSR_ALPHA_GAIN 2.5` (hanya permukaan air): confidence SSR (edge fade x ray fade x facing) tipis, sekarang alpha * 2.5 sebelum dicampur dengan langit.
 - Awan di pantulan air dipudarkan di dekat horizon (`WATER_CLOUD_REFL_Y0/Y1`): sinar yang keluar dekat horizon adalah tempat SSR kena (pohon, pantai); awan tidak dilukis di atasnya.
+
+# Fix 106 (belum dikompilasi): hitam di refleksi air, fog bawah air terlalu pekat
+- Hitam di sisi kolom air: normal diputar dengan `n.y < 0`; di sisi vertikal n.y ~ 0, tandanya acak, normal sering menghadap menjauhi kamera -> nDotV = 0 -> Fresnel 1 -> alpha 1
+  tanpa isi refleksi (kelihatan langit `R.y` ~ 0 = nol) = hitam pekat. Sekarang normal selalu menghadap KAMERA (dot(n, dir) > 0 -> -n) di pass air dan specular.
+- `waterReflVis` tidak lagi bergantung pada elevasi sinar (air jauh dekat horizon juga memantulkan nol -> hitam). Hanya sky light piksel, minimum `WATER_REFL_VIS_MIN 0.20`;
+  di bawah horizon langit dijepit ke warna horizon (analyticReflSky).
+- Underwater jauh pudar: `WATER_VIS_SCALE 0.55` (lib/water.glsl) mengalikan jarak di fog pandang (`waterFog`); 1.0 = koefisien Mirai penuh. Naikkan kalau terlalu jernih.

@@ -197,7 +197,7 @@ void main() {
             // the water surface seen from above: its sky + cloud reflection is drawn by DeferredWater (the earlier shader's code), not here
             if (isWaterSurface && INDIRECT_WATER_COMPOSED == 1) {
                 // order: DeferredWater (alpha A = F + (1 - F) * alpha) -> SSR -> this pass, added. Reflection = SSR where it hit, otherwise the sky of the pack.
-                vec3 wn = normal.y < 0.0 ? -normal : normal;
+                vec3 wn = dot(normal, worldDir) > 0.0 ? -normal : normal;   // fix 106: face the camera
                 vec3 wR = reflect(worldDir, wn);
                 float wF = waterReflFresnel(wn, worldDir);
                 float wVis = waterReflVis(wR, skyLightmap);

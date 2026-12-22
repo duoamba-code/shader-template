@@ -117,7 +117,7 @@ void main() {
         // (SSR where it hit, otherwise the sky) is added by DeferredIndirectSpecular * F, AFTER the SSR pass (SSRTexture does not exist yet in this pass).
         // Here only the cloud layer is added (positive part over the sky, weighted by F); the probe / sky has no clouds.
         vec3 n = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
-        if (n.y < 0.0) n = -n;
+        if (dot(n, dir) > 0.0) n = -n;    // fix 106: face the CAMERA (n.y < 0 flipped the near-horizontal normal of a water column side away from the camera: F = 1 = black)
         vec3 R = reflect(dir, n);
         float F = waterReflFresnel(n, dir);
         // only the water surface itself reflects (same test as DeferredIndirectSpecular: G-buffer colour is all zero)

@@ -33,7 +33,7 @@
 #define VOL_AMBIENT_WEIGHT 0.30  // higher = shafts visible further from the sun
 #define VOL_CORE_G 0.9076          // tight lobe around the sun
 #define VOL_NIGHT_STRENGTH 0.25  // moon shafts relative to the sun shafts
-#define VOL_CORE_WEIGHT 0.04     // lobus Mie matahari (g sama dengan LUT), hanya di volumetric light
+#define VOL_CORE_WEIGHT 0.015     // lobus Mie matahari (g sama dengan LUT), hanya di volumetric light
 #define VOL_STRENGTH 0.11        // overall brightness of the shafts
 #define VOL_TEMPORAL 1           // 1 = per frame jitter (needs TAA to be smooth)
 

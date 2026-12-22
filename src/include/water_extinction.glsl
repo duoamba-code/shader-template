@@ -31,8 +31,8 @@ layout(location = 0) in vec2 v_texcoord0;
 layout(location = 1) in vec2 v_projPos;
 out vec4 fragColor;
 
-// serapan + hamburan air baked (sama dengan lib/water.glsl, turbidity 20)
-const vec3 WATER_EXTINCTION = vec3(0.340, 0.0565, 0.0092) + 0.004 + vec3(0.0008, 0.0019, 0.0045) + 0.04;
+// serapan + hamburan air baked (sama dengan lib/water.glsl, turbidity 4)
+const vec3 WATER_EXTINCTION = vec3(0.340, 0.0565, 0.0092) + 0.0008 + vec3(0.0008, 0.0019, 0.0045) + 0.008;
 // seperti Mirai: cahaya yang lolos lewat air (dikalikan engine ke scene)
 void main() {
     float depth0 = sampleDepth(s_SceneDepth, v_texcoord0);

@@ -11,7 +11,7 @@
 #include "lighting.glsl"
 
 // Koefisien dari sky_water.glsl (1/m; 650, 550, 450 nm)
-#define WATER_TURBIDITY 20.0                               // partikel: besar = air lebih keruh
+#define WATER_TURBIDITY 4.0                               // partikel: besar = air lebih keruh
 #define WATER_A (vec3(0.340, 0.0565, 0.0092) + vec3(0.0002 * WATER_TURBIDITY))   // serapan
 #define WATER_B vec3(0.0008, 0.0019, 0.0045)               // hamburan molekul
 #define WATER_BP (0.002 * WATER_TURBIDITY)                 // hamburan partikel
@@ -19,7 +19,7 @@
 #define WATER_KD (WATER_A + 0.5 * WATER_B + vec3(0.018 * WATER_BP))              // atenuasi difus
 #define WATER_SCATTER (0.14 * exp(-WATER_A * 8.0))         // warna berkas cahaya di air
 #define WATER_FOG_BRIGHT 0.30
-#define WATER_FOG_MIE 0           // 1 = lobus partikel (g 0.9) di fog air; 0 = isotropik (Mie di volumetric light saja)
+#define WATER_FOG_MIE 1           // 1 = lobus partikel (g 0.9) di fog air; 0 = isotropik (Mie di volumetric light saja)
 #define WATER_IOR 1.333
 #define WATER_WINDOW_EDGE 0.60    // fix 102: soft rim of the Snell window (cos of the refracted angle). 0.20 (fix 100) was ~1 degree wide = a hard edge; 0.60 = ~10 degrees
 #define WATER_WINDOW_FLAT 0.65    // fix 102: how much the wave normal is flattened for the window test (0 = raw wave normal, 1 = flat surface). Raw waves cut the edge into jagged blobs
@@ -43,8 +43,8 @@ float waterEye() {
 }
 
 // Fog air = hamburan tunggal baked (sky_water.glsl). dir = arah sinar (kamera -> piksel).
-#define UW_BRIGHT 0.7             // kecerahan warna air
-#define UW_EYE_DEPTH 12.0         // perkiraan kedalaman kamera (m) saat cahaya di mata habis
+#define UW_BRIGHT 2.0             // kecerahan warna air
+#define UW_EYE_DEPTH 10.0         // perkiraan kedalaman kamera (m) saat cahaya di mata habis
 #define UW_UP_DEPTH 4.0           // kedalaman minimum untuk sinar ke atas (batas jarak ke permukaan)
 #define UW_NIGHT_FLOOR vec3(0.0006, 0.0025, 0.0050)
 

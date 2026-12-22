@@ -29,12 +29,12 @@
 #define RELIEF_BLOCK_STRENGTH 0.85   // how strongly bumps facing away from the light block it
 #define SHADOW_LAMBERT_STRENGTH 0.55 // sky ambient inside shadow is multiplied by Lambert (0 = off)
 #define SHADOW_SKY_KEEP 0.60         // share of the sky ambient that is left INSIDE shadow (0.60 = shadows 40% darker; 1 = unchanged)
-#define HEMI_AMBIENT_STRENGTH 0.45   // normal-based sky ambient (replaces vanilla face shading)
+#define HEMI_AMBIENT_STRENGTH 0.90   // normal-based sky ambient (replaces vanilla face shading)
 
 // ---- Light balance / exposure / look ------------------------------------
 // Scene-referred (HDR) light levels. The sun is ~10x stronger than the sky ambient, so shadows are
 // genuinely darker than lit areas and the auto exposure decides how bright the picture ends up.
-#define SUN_INTENSITY 3.0            // peak sun illuminance (linear, ambient is ~0.3)
+#define SUN_INTENSITY 3.183            // peak sun illuminance (linear, ambient is ~0.3)
 #define ENGINE_AMBIENT_FLOOR 0.10    // share of AmbientLightParams.a kept as minimum ambient
 #define SKY_SATURATION 0.78          // daytime sky saturation (1 = raw atmosphere, lower = less intense blue)
 #define SKY_INTENSITY 1.7            // sky / aerial fog radiance (compensates the tonemap)

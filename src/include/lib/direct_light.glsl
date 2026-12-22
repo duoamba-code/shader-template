@@ -58,7 +58,7 @@ float calcDirectionalShadow(vec3 worldPos, vec3 normal, vec3 lightDir, float sky
 
 // Kirin's warm band where the light is neither fully lit nor fully in shadow (penumbra edges).
 // Only while the sun is the light (the moon is cool, see calcPenumbraBand).
-#define PENUMBRA_BAND_COLOR vec3(0.12, 0.055, 0.02)
+#define PENUMBRA_BAND_COLOR vec3(0.0)
 
 vec3 calcPenumbraBand(float sunF, float shadow, vec3 absorbColor) {
     // FIX (hidden second ambient): the old term max(1 - shadow, sunF * (1 - sunF)) was non-zero on every

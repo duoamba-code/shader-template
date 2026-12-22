@@ -8,10 +8,10 @@
 #include "sky_data.glsl"
 
 #define SKY_ALTITUDE 50.0             // ketinggian kamera (m)
-#define SKY_BRIGHT 1.3                // skala radiansi langit + kabut ke scene (1 = fisik, matahari = 10)
-#define AERIAL_DIST_SCALE 10.0        // 1 blok dihitung sejauh ini (m) untuk kabut: besar = kabut tebal
+#define SKY_BRIGHT 1.0                // skala radiansi langit + kabut ke scene (1 = fisik, matahari = 10)
+#define AERIAL_DIST_SCALE 4.0        // 1 blok dihitung sejauh ini (m) untuk kabut: besar = kabut tebal
 #define AERIAL_RAIN_SCALE 4.0         // pengali tambahan saat hujan
-#define ATM_MOON_TINT vec3(0.70, 0.85, 1.15)
+#define ATM_MOON_TINT vec3(1.0)
 
 // arah matahari (y < 0 = malam), hujan 0..1, bawah air 0/1
 vec3 gLig;
@@ -26,7 +26,7 @@ void setupAtmosphere(vec3 sunDir, float wet, float underwater) {
 }
 
 float sunFade(vec3 s) { return smoothstep(-0.30, -0.19, s.y); }
-float moonWeight(vec3 s) { return 0.004 * (1.0 - smoothstep(-0.15, 0.05, s.y)); }
+float moonWeight(vec3 s) { return 0.024 * (1.0 - smoothstep(-0.15, 0.05, s.y)); }
 
 // Cornette-Shanks (x 4 pi). HANYA untuk volumetric light, tidak untuk kabut jarak.
 float atmPhaseMie(float g, float c, float c2) {
@@ -42,7 +42,7 @@ float skyColumn(float h0, float dy, float d, float H) {
 }
 
 // T = transmitansi, hasil = cahaya terhambur. warnaAkhir = warna * T + hasil. dist dalam meter.
-// Beda dari sky_aerial.glsl asli: hamburan Mie ISOTROPIK (tanpa lobus matahari); lobusnya ada di volumetric light.
+// Beda dari sky_aerial.glsl asli: hamburan Mie berlobus (g 0.9076), sama dengan HTML.
 vec3 aerialPerspective(vec3 rd, float dist, vec3 sunDir, float camAlt, out vec3 T) {
     float h0 = max(camAlt, 0.0);
     vec3 bR = vec3(36.888, 85.86, 210.516) / 6360000.0 * skyColumn(h0, rd.y, dist, 8000.0);
@@ -52,7 +52,8 @@ vec3 aerialPerspective(vec3 rd, float dist, vec3 sunDir, float camAlt, out vec3 
     T = exp(-tau);
     float mu = dot(rd, sunDir);
     float pR = 3.0 / (16.0 * PI) * (1.0 + mu * mu);
-    float pM = 1.0 / (4.0 * PI);
+    float g2 = 0.9076 * 0.9076;
+    float pM = (1.0 - g2) / (4.0 * PI * pow(1.0 + g2 - 1.8152 * mu, 1.5));   // lobus matahari seperti HTML
     return 10.0 * skySunTrans(sunDir) * (bR * pR + bMs * pM) * (1.0 - T) / max(tau, vec3(1e-7));
 }
 

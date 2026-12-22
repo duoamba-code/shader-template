@@ -9,8 +9,8 @@
 
 #define SKY_LAYER 3
 #define ATM_STARS 1              // 0 = tanpa bintang prosedural
-#define SUN_DISC_BRIGHT 30.0
-#define MOON_DISC_BRIGHT 2.0
+#define SUN_DISC_BRIGHT 100.0
+#define MOON_DISC_BRIGHT 0.72
 
 const vec3 SKY_MAX_R = vec3(6.31509, 8.21762, 8.99229);
 const vec3 SKY_MAX_M = vec3(6.5747, 4.82264, 2.79634);
@@ -145,7 +145,7 @@ vec3 calcSkyColor(vec3 dir) {
     if (day > 0.0) c += day * skyAt(low, n, gLig, h);
     float m = moonWeight(gLig);
     if (m > 0.0) c += m * skyAt(low, n, -gLig, h) * ATM_MOON_TINT;
-    c += vec3(0.00025, 0.0004, 0.0007) * exp(-h / 20.0);
+    c += vec3(0.0015, 0.0024, 0.0042) * exp(-h / 20.0);
 #if ATM_STARS
     float aboveHorizon = smoothstep(0.0, 0.15, n.y + dip * smoothstep(0.1, 1.0, h));
     float starVis = max(clamp(-gLig.y * 10.0, 0.0, 1.0), space);
@@ -161,12 +161,12 @@ vec3 calcOpenSkyColor(vec3 viewDir) {
     float c = dot(viewDir, gLig);
     float dip = sqrt(h * (12720.0 + h)) / (6360.0 + h) * smoothstep(0.1, 1.0, h);
     float above = smoothstep(-0.01, 0.01, viewDir.y + dip);
-    float sunMask = smoothstep(0.99950, 0.99970, c);
+    float sunMask = c > 0.0 ? 1.0 - smoothstep(0.0044, 0.0050, length(cross(viewDir, gLig))) : 0.0;
     vec3 sunT = skySunTrans(gLig);
     if (space > 0.0 && sunMask > 0.0) sunT = mix(sunT, spaceTrans(h, viewDir.y), space);
     float moonVis = max(clamp(-gLig.y * 10.0, 0.0, 1.0), space);
     vec3 disc = sunT * SUN_DISC_BRIGHT * sunMask
-        + ATM_MOON_TINT * MOON_DISC_BRIGHT * smoothstep(0.99965, 0.99978, -c) * moonVis;
+        + ATM_MOON_TINT * MOON_DISC_BRIGHT * (c < 0.0 ? 1.0 - smoothstep(0.0074, 0.0086, length(cross(viewDir, gLig))) : 0.0) * moonVis;
     return calcSkyColor(viewDir) + disc * above * (1.0 - gWet * (1.0 - space));
 }
 

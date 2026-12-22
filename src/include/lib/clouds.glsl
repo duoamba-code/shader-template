@@ -16,15 +16,15 @@
 #define CLOUD_SINK_MAX 500.0      // blocks the layer can sink at most
 #define CLOUD_UNITS 2.0          // cloud units per block: lower = bigger clouds
 #define CLOUD_THICK 1120.0       // thickness in cloud units (/ CLOUD_UNITS = blocks)
-#define CLOUD_DETAIL 0.22        // fbm erosion of the edges
-#define CLOUD_TEXTURE 0.12       // fbm light / dark variation on the cloud body (0 = flat)
+#define CLOUD_DETAIL 0.16        // fbm erosion of the edges
+#define CLOUD_TEXTURE 0.08       // fbm light / dark variation on the cloud body (0 = flat)
 #define CLOUD_SHAFT_STRENGTH 0.05 // light beams between clouds (0 = off)
 #define CLOUD_STEPS 72           // safety limit only, the step count follows the ray length
 #define CLOUD_LSTEPS 2
 #define CLOUD_CLOCK_DEBUG 0        // 1 = two squares at the left of the screen: ViewPositionAndTime | Time (flashing = engine feeds it)
-#define CLOUD_STEP_MIN 70.0      // finest step (cloud units); raise for more speed
+#define CLOUD_STEP_MIN 60.0      // finest step (cloud units); raise for more speed
 #define CLOUD_STEP_GROW 0.022    // step growth with distance
-#define CLOUD_SOFT 0.60          // edge softness (was 0.05)
+#define CLOUD_SOFT 0.80          // edge softness (was 0.05)
 #define CLOUD_REFL_STEPS 16      // cheaper march for reflections
 #define CLOUD_REFL_LSTEPS 2
 #define CLOUD_RAY_BLOCK 0.9      // how strongly clouds block the light shafts (0..1)
@@ -32,16 +32,16 @@
 #define CLOUD_SUN_PEAK_LOW 2.0     // luminance of the background where the "sun peak" blocking starts ...
 #define CLOUD_SUN_PEAK_HIGH 6.0    // ... and where it is complete (sky ~1 - 3, glare and disc above)
 #define CLOUD_SUN_PEAK_FADE 0.25   // how much of the cloud distance fade the sun peak follows (0 = clouds always hide it)
-#define CLOUD_COVERAGE 0.32
+#define CLOUD_COVERAGE 0.26
 #define CLOUD_DENSITY 0.15
 #define CLOUD_EXT 0.05
 #define CLOUD_FORWARD 1.6          // brightness towards the sun (silver lining)
-#define CLOUD_BILLOW 0.55          // height of the 3D Worley bumps (0 = off)
+#define CLOUD_BILLOW 0.45          // height of the 3D Worley bumps (0 = off)
 #define CLOUD_BILLOW_SIZE 0.34     // size of the bumps (smaller = finer)
 #define CLOUD_BILLOW_SHADE 0.5     // darker creases between the bumps
-#define CLOUD_SUN 6.5              // sunlight on the clouds (scene units)
+#define CLOUD_SUN 2.6              // sunlight on the clouds (scene units)
 #define CLOUD_AMBIENT 1.0
-#define CLOUD_SKY_AMBIENT 0.9   // irradiance langit baked -> ambient awan
+#define CLOUD_SKY_AMBIENT 0.35   // irradiance langit baked -> ambient awan
 #define CLOUD_AMBIENT_NIGHT vec3(0.012, 0.016, 0.028)
 #define CLOUD_SHADOW 2.2           // self shadow strength: higher = darker shaded side
 #define CLOUD_AIR 0.000045         // fade into the sky with distance
@@ -54,7 +54,6 @@
 #define CLOUD_BOUNCE 0.35
 #define CLOUD_WARP 260.0           // domain warp strength (cloud units)
 #define CLOUD_COVERAGE_RAIN 0.85   // coverage in full rain
-#define CLOUD_RAIN_START 0.15      // rain value where thickening starts (raise if clear sky / night turns cloudy)
 
 #define CL_W 16384.0
 #define CL_S 3600.0
@@ -109,7 +108,7 @@ vec3 clWarp(vec3 p) {
     return (clWorley(p + vec3(t * 0.7, t * 0.3, -t * 0.5), CL_S * 1.7) - 0.45).xzy * CLOUD_WARP;
 }
 
-float clOvercast() { return smoothstep(CLOUD_RAIN_START, 1.0, gWet); }
+float clOvercast() { return gWet; }   // zona mati hujan sudah di atmosphere.glsl (RAIN_START)
 
 uniform vec4 CameraPosition;   // engine camera position (uniform override in the material)
 

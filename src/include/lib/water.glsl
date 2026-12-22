@@ -55,10 +55,8 @@ vec3 waterExpInt(vec3 k, float d) {
 }
 // hamburan tunggal sepanjang sinar; z0 = kedalaman titik awal (positif ke bawah)
 vec3 waterInscatter(vec3 rd, float d, float z0, vec3 sd) {
-    if (rd.y > 1e-3) {   // ke atas sinar berhenti di permukaan
-        z0 = max(z0, UW_UP_DEPTH);
-        d = min(d, z0 / rd.y);
-    }
+    z0 = max(z0, UW_UP_DEPTH);   // sama untuk semua arah, supaya tidak ada garis di horizon
+    d = min(d, z0 / max(rd.y, 1e-4));   // ke atas sinar berhenti di permukaan
     vec2 hz = sd.xz / WATER_IOR;
     vec3 sw = vec3(hz.x, sqrt(1.0 - dot(hz, hz)), hz.y);   // matahari di dalam air
     float ci = max(sd.y, 0.0);

@@ -22,6 +22,7 @@
 // pattern (no flicker, but visible noise without TAA).
 
 #define VOL_ENABLED 1
+#define VOL_ON_SKY 0             // 0 = langit murni seperti HTML, 1 = volumetric light juga ditambahkan ke langit
 #define VOL_STEPS 12             // shadow map lookups per pixel (8 = fast, 16 = clean)
 #define VOL_MAX_DIST 48.0        // blocks: how far the haze is marched (sky pixels march this far)
 #define VOL_DENSITY 0.012        // haze density per block

@@ -433,7 +433,7 @@ void main() {
                 gl_FragCoord.xy, SubPixelOffset);
         }
 #if VOL_ENABLED
-        if (!uwCam && !wetGeo) {
+        if (!uwCam && !wetGeo && (hasGeo || VOL_ON_SKY == 1)) {
             float cloudVis = 1.0;
 #if CLOUD_ENABLED
             cloudVis = mix(VOL_CLOUD_VIEW_MIN, 1.0, gCloudViewT);

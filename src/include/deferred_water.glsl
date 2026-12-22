@@ -56,8 +56,8 @@ USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 #include "lib/space_transf.glsl"
 #include "lib/fog.glsl"
 #include "lib/materials.glsl"
-#define SSR_STEPS 40         // here the march only answers "does the mirror ray hit the scene?" (mask of the clouds): fewer steps than the SSR pass
-#define SSR_REFINE_STEPS 4
+#define SSR_STEPS 24         // here the march only answers "does the mirror ray hit the scene?" (mask of the clouds): fewer steps than the SSR pass
+#define SSR_REFINE_STEPS 3
 #include "lib/ssr.glsl"
 #include "lib/clouds.glsl"
 #include "lib/volumetric_rays.glsl"

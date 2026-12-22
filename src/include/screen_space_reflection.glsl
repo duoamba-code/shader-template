@@ -102,25 +102,35 @@ vec4 getReflectedColor(vec4 hit) {
 // Quality floors: the engine values (SSRRayMarchingParams) are tuned for a cheap vanilla pass; below these the picture gets noisy / full of holes.
 #define SSR_TEMPORAL_ENABLED 1  // fix 112 set 0 (raw result): the hit / no hit decision of every pixel changes with the sub pixel jitter of the camera every frame, so the reflection
                                 // twitched (kedut). 1 = history + clamp, with the weight of the new frame adapting to the motion (below)
+#define SSR_STATS_MOVE_PX 0.6   // the colour statistics (neighbours) for the clamp of the history are only made when the pixel moves more than this (a still picture needs no clamp)
+#define SSR_STATS_RADIUS 1      // largest kernel radius of those statistics (the engine value can be larger)
 #define SSR_TEMPORAL_NEW 0.28   // weight of the current frame when the picture is STILL (low = stable, the history is clamped to the neighbourhood: no ghost)
 #define SSR_TEMPORAL_NEW_MOVING 0.80   // ... when the camera / the scene moves: almost raw, no smear
 #define SSR_TEMPORAL_MOVE_PX 3.0       // reprojection shift (pixels) at which a pixel counts as moving (full at this, starts at 1 px: the TAA jitter itself is below that)
 #define SSR_NOHIT_KEEP 0.6      // a pixel that lost its hit keeps this share of its last reflection (confidence) for a few frames instead of switching off at once
 #define SSR_TEMPORAL_SIGMA 1.0  // the history is clamped to mean +- this many sigma (smaller = less ghosting)
-#define SSR_STEPS_MIN 192        // most coarse steps (the loop stops at the hit or at the screen edge)
-#define SSR_REFINE_MIN 8         // binary search steps (each one on the SURFACE depth below, so every step moves the hit by a visible sub texel amount)
+#define SSR_STEPS_MIN 112        // most coarse steps (the loop stops at the hit or at the screen edge). fix 117: 192 -> 112, the stride grows faster, the reach is about the same
+#define SSR_REFINE_MIN 5         // binary search steps (fix 117: 8 -> 5; only the last SSR_REFINE_SURFACE of them read the 4 texel surface depth, the first ones one texel)
+#define SSR_REFINE_SURFACE 2
 #define SSR_STRIDE_MAX_PX 1.5    // first stride, in pixels
-#define SSR_STRIDE_GROWTH 0.04   // every stride is this much (of the first) longer than the one before
-#define SSR_STRIDE_CAP 4.0       // longest stride, in first strides (bounded = far objects are not skipped in bands)
+#define SSR_STRIDE_GROWTH 0.06   // every stride is this much (of the first) longer than the one before
+#define SSR_STRIDE_CAP 5.0       // longest stride, in first strides (bounded = far objects are not skipped in bands)
+#define SSR_MAX_VIEW_DIST 128.0  // blocks: farther pixels get no SSR (a few pixels on the screen, the cost of a whole ray each)
+#define SSR_REACH_MAX 480.0      // strides: longest ray (was 800)
+// STRETCH: instead of a hole where the ray passes behind an object (thin tree, post, edge: the crossing is rejected), the object's colour is STRETCHED over the gap.
+// The first rejected crossing is kept; if no real hit is found it is used when the ray is behind the surface by less than SSR_STRETCH_RATIO of its depth, with less confidence.
+#define SSR_STRETCH 1
+#define SSR_STRETCH_RATIO 0.25
+#define SSR_STRETCH_CONF 0.7     // confidence share kept at the largest stretch (1 at the surface)
 #define SSR_SURFACE_TOL 0.06     // the 4 texels around a point count as ONE surface when their depths differ by less than this share (bilinear); more = silhouette = nearest texel
 #define SSR_BEHIND_SKIN 0.02     // a ray that is already behind something gets a second chance at a surface it passes within this share of the depth (thin skin)
-#define SSR_SKIN_TRIES 3         // at most this many second chances per ray (cost)
+#define SSR_SKIN_TRIES 1         // at most this many second chances per ray (cost)
 #define SSR_FACING_START 0.35    // hit normals pointing along the ray (back faces) lose confidence from this dot product ...
 #define SSR_FACING_LOSS 0.6      // ... down to 1 - this share (the engine formula went to 0: leaves with an up normal under a ray that goes up became holes)
 #define SSR_JITTER 1             // fixed per pixel offset of the steps: what is left of the bands becomes fine grain (no flicker)
 #define SSR_THICKNESS_MIN 0.08   // floor of the thickness (share of the depth)
 #define SSR_WATER_WAVE 1.0       // share of the wave slope the SSR ray sees (< 1 = calmer reflection)
-#define SSR_FILL_RADIUS 4        // largest hole (pixels, each side) that is filled
+#define SSR_FILL_RADIUS 3        // largest hole (pixels, each side) that is filled
 
 // Linear depth of the scene as a SURFACE. The plain sample is a staircase (one value per texel): on a slanted surface the crossing of the ray with it
 // jumps from texel to texel, so the binary search had nothing to refine below one pixel (the hit and its colour stepped in blocks) and the
@@ -176,6 +186,7 @@ void main() {
 
     float depth = sampleDepth(s_GbufferDepth, uv);
     vec3 viewPos = projToView(vec3(v_projPos, depth), u_invProj);
+    if (length(viewPos) > SSR_MAX_VIEW_DIST) return;
     vec3 normal = octToNdirSnorm(texture(s_GbufferNormal, uv).rg);
     // water (roughness 0, roughly horizontal): calm the waves for the ray
     if ((data16.r >> 8) == 0u && abs(normal.y) > 0.8)
@@ -207,7 +218,7 @@ void main() {
     float tz = rayStepSS.z < 0.0 ? abs(tNeg.z) : tPos.z;
     float tExit = clamp(min(min(tx, ty), tz), 0.0, 4096.0);
     int stepsCount = max(int(SSRRayMarchingParams.x), SSR_STEPS_MIN);
-    float tEnd = max(min(tExit, 800.0), 1.0);   // 192 strides reach about 800 (end fade stays inside the march)
+    float tEnd = max(min(tExit, SSR_REACH_MAX), 1.0);   // end fade stays inside the march
     // linear search; a crossing is refined at once and REJECTED if the ray only passed behind an object, then the march goes on
     float thickness = max(SSRFadingParamsAndThickness.w, SSR_THICKNESS_MIN);
     bool found = false;
@@ -222,6 +233,10 @@ void main() {
     float jitter = 1.0;
 #endif
     int skinTries = 0;
+    bool hasCand = false;
+    float candT = 0.0;
+    float candRatio = 1.0;
+    vec3 candCoord = vec3(0.0);
     for (int i = 1; i <= stepsCount; i++) {
         float stride = min(1.0 + SSR_STRIDE_GROWTH * float(i), SSR_STRIDE_CAP);
         t += stride;
@@ -244,22 +259,43 @@ void main() {
             for (int k = 0; k < binarySteps; k++) {
                 float mid = (lo + hi) * 0.5;
                 vec3 p = rayStartSS + rayStepSS * mid;
-                if (projToLinearDepth(p.z) > ssrSurfaceDepth(p.xy)) hi = mid;
+                // the first steps only need to know on which side the surface is: ONE texel; the last ones refine on the interpolated surface
+                float sdm = (k < binarySteps - SSR_REFINE_SURFACE) ? projToLinearDepth(sampleDepth(s_GbufferDepth, p.xy)) : ssrSurfaceDepth(p.xy);
+                if (projToLinearDepth(p.z) > sdm) hi = mid;
                 else lo = mid;
             }
             vec3 p = rayStartSS + rayStepSS * hi;
             float sd = ssrSurfaceDepth(p.xy);
-            if (abs(projToLinearDepth(p.z) - sd) <= abs(sd) * thickness) {
+            float pen = abs(projToLinearDepth(p.z) - sd);
+            if (pen <= abs(sd) * thickness) {
                 found = true;
                 hitT = hi;
                 foundCoord = p;
                 break;
             }
+#if SSR_STRETCH
+            // rejected (the ray went behind a thin object): remember the FIRST one, it is the surface the ray passed behind
+            if (!hasCand) {
+                hasCand = true;
+                candT = hi;
+                candCoord = p;
+                candRatio = pen / max(abs(sd), 1e-4);
+            }
+#endif
         }
         if (ts >= tEnd) break;
         beforeT = ts;
         wasBehind = isBehind;
     }
+    float stretchK = 1.0;
+#if SSR_STRETCH
+    if (!found && hasCand && candRatio < SSR_STRETCH_RATIO) {
+        found = true;
+        hitT = candT;
+        foundCoord = candCoord;
+        stretchK = mix(1.0, SSR_STRETCH_CONF, smoothstep(0.0, SSR_STRETCH_RATIO, candRatio));
+    }
+#endif
     if (!found) return;
 
     // confidence = min(screen edge fade, end of ray fade, facing of the hit, roughness fade)
@@ -280,7 +316,7 @@ void main() {
             facing),
         calcRoughnessFading(roughness));
 
-    fragData0 = vec4(foundCoord, conf);
+    fragData0 = vec4(foundCoord, conf * stretchK);
 #endif
 
 // currently unused
@@ -337,35 +373,37 @@ void main() {
     }
 
 #if SSR_TEMPORAL_ENABLED
+    // reprojection shift of this pixel (pixels): decides about the weight of the new frame AND whether the neighbour statistics are needed at all
+    vec2 prevUV = getPreviousUV(vec3(v_texcoord0 * 2.0 - 1.0, hitData.z * 2.0 - 1.0));
+    float movePx = length((prevUV - v_texcoord0) * ScreenSize.xy);
     if (SSRTemporalAccumulationParams.x > 0.0) {
-        // statistics of the reflected colour around this pixel (Welford). ONLY neighbours that have a hit count: the old version counted
-        // the others as black, which made sigma huge at every edge of a reflection and the clamp of the history useless (= noise).
-        int radius = int(SSRTemporalAccumulationParams.z);
-        vec4 mean = vec4(0.0);
-        vec4 m2 = vec4(0.0);
-        float count = 0.0;
-        for (int x = -radius; x <= radius; ++x) {
-            for (int y = -radius; y <= radius; ++y) {
-                vec4 nHit = texture(s_InputTexture, v_texcoord0 + vec2(float(x), float(y)) * ScreenSize.zw);
-                if (nHit.w < 0.0) continue;
-                vec4 nColor = getReflectedColor(nHit);
-                count += 1.0;
-                vec4 delta = nColor - mean;
-                mean += delta / count;
-                m2 += delta * (nColor - mean);
-            }
-        }
-        vec4 sigma = sqrt(max(vec4(0.0), m2 / vec4(max(count - 1.0, 1.0))));
-
-        vec2 prevUV = getPreviousUV(vec3(v_texcoord0 * 2.0 - 1.0, hitData.z * 2.0 - 1.0));
         vec4 prev = texture(s_PreviousReflectionBuffer, prevUV * ViewportScale.zw);
-        // too few neighbours to know the spread: no clamp, only the new frame (no ghost)
-        history = count >= 3.0 ? clamp(prev, mean - sigma * min(SSRTemporalAccumulationParams.y, SSR_TEMPORAL_SIGMA),
-            mean + sigma * min(SSRTemporalAccumulationParams.y, SSR_TEMPORAL_SIGMA)) : reflColor;
+        history = prev.a > 0.0 ? prev : reflColor;
+        if (movePx > SSR_STATS_MOVE_PX) {
+            // statistics of the reflected colour around this pixel (Welford). ONLY neighbours that have a hit count (black for the others made sigma huge at every edge).
+            // A still picture has no ghost to clamp: this loop (9 taps, each a depth fetch and a reprojection) only runs where the pixel moves.
+            int radius = min(int(SSRTemporalAccumulationParams.z), SSR_STATS_RADIUS);
+            vec4 mean = vec4(0.0);
+            vec4 m2 = vec4(0.0);
+            float count = 0.0;
+            for (int x = -radius; x <= radius; ++x) {
+                for (int y = -radius; y <= radius; ++y) {
+                    vec4 nHit = texture(s_InputTexture, v_texcoord0 + vec2(float(x), float(y)) * ScreenSize.zw);
+                    if (nHit.w < 0.0) continue;
+                    vec4 nColor = getReflectedColor(nHit);
+                    count += 1.0;
+                    vec4 delta = nColor - mean;
+                    mean += delta / count;
+                    m2 += delta * (nColor - mean);
+                }
+            }
+            vec4 sigma = sqrt(max(vec4(0.0), m2 / vec4(max(count - 1.0, 1.0))));
+            // too few neighbours to know the spread: no clamp, only the new frame (no ghost)
+            history = count >= 3.0 ? clamp(history, mean - sigma * min(SSRTemporalAccumulationParams.y, SSR_TEMPORAL_SIGMA),
+                mean + sigma * min(SSRTemporalAccumulationParams.y, SSR_TEMPORAL_SIGMA)) : reflColor;
+        }
     }
-    // SSR_TEMPORAL_NEW: share of the NEW frame is never below this (the engine value is small = a lot of history = soft, smeared, ghosting reflections)
     // still picture: mostly history (stable); moving: mostly the new frame (no smear). The shift of the reprojection says which.
-    float movePx = length((getPreviousUV(vec3(v_texcoord0 * 2.0 - 1.0, hitData.z * 2.0 - 1.0)) - v_texcoord0) * ScreenSize.xy);
     float newW = mix(SSR_TEMPORAL_NEW, SSR_TEMPORAL_NEW_MOVING, smoothstep(1.0, SSR_TEMPORAL_MOVE_PX, movePx));
     fragData0 = mix(history, reflColor, max(newW, SSRTemporalAccumulationParams.w));
 #else

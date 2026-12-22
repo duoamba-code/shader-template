@@ -11,11 +11,10 @@
 #define INDIRECT_SSR_WEIGHT 1   // 1 = like the original: SSR weight = confidence * SSRParameters.y
 #define INDIRECT_WATER_ABOVE 1  // 1 = Mirai (probe + SSR on the water surface seen from above, as in fix 89); 0 = not reflected here
 #define INDIRECT_WATER_COMPOSED 1   // fix 104: water surface from above: F * (SSR or analytic sky), no probe, no boost (DeferredWater already made the body transparent by 1 - F)
-#define UW_SSR_GAIN 1.0               // fix 108: SSR weight in the mirror of the water surface seen from BELOW (above water INDIRECT_SSR_ALPHA_GAIN stays). 2.5 made the
-                                      // confidence edge (a soft, noisy ramp) a visible fade between the SSR blocks and the water colour
-#define UW_SSR_FOG 0.08              // fix 108: per block of distance to the surface. The SSR colour is the previous frame: already fogged by the camera -> HIT distance,
-                                      // not by the longer mirror path (camera -> surface -> hit), so far away it is a dark silhouette on the water colour. The far mirror therefore
-                                      // fades to the water colour with distance (0 = off)
+#define UW_SSR_GAIN 2.5               // fix 109: SSR weight in the mirror of the water surface seen from BELOW (fix 108 lowered it to 1.0 + a distance fade: that made the mirror vanish
+                                      // towards the horizon, the opposite of the Fresnel; reverted)
+#define UW_SSR_FOG 0.0               // fix 109: 0 = no distance fade (fix 108 used 0.08)
+#define UW_SSR_GRAZE 2.0             // fix 109: the SSR weight grows towards grazing angles like the Fresnel does: weight * (1 + (1 - elevation of the ray) * this). At the horizon x3, looking up x1.
 #define INDIRECT_SSR_ALPHA_GAIN 2.5   // fix 105: the confidence of the SSR is thin (edge fade x ray fade x facing); water surface only: alpha * gain, so a hit is not beaten by the sky
 #define INDIRECT_ANALYTIC_SKY 1 // fix 102: 1 = the sky of every reflection (water, PBR blocks) is the pack's own atmosphere in the reflected direction, in the overworld.
                                 // The sky probe of this pack (sky_probe_deferred_shading.glsl) is a single flat colour, so the default reflection had no gradient, no horizon, no sun glow. 0 = old probe
@@ -186,10 +185,18 @@ void main() {
                 // (tilt of the wave against the flat surface). The surface is blended: dst * (1 - a) in DeferredWater, mirror * a here.
                 vec3 wn = dot(normal, worldDir) > 0.0 ? -normal : normal;
                 vec3 refl = waterFogColor(reflect(worldDir, wn));
-                refl = mix(refl, ssr.rgb, clamp(ssr.a * UW_SSR_GAIN, 0.0, 1.0) * exp(-dW * UW_SSR_FOG));
+                float ssrW = clamp(ssr.a * UW_SSR_GAIN * (1.0 + (1.0 - clamp(worldDir.y, 0.0, 1.0)) * UW_SSR_GRAZE), 0.0, 1.0) * exp(-dW * UW_SSR_FOG);
+                refl = mix(refl, ssr.rgb, ssrW);
                 float nDotVw = max(dot(wn, -worldDir), 1e-3);
                 refl *= clamp(1.0 + (nDotVw - clamp(worldDir.y, 0.0, 1.0)) * UW_RIPPLE, 0.6, 1.8);
                 outColor = refl * a;
+#if UW_SURF_DEBUG == 1
+                outColor = vec3(a);
+#elif UW_SURF_DEBUG == 2
+                outColor = vec3(ssr.a);
+#elif UW_SURF_DEBUG == 3
+                outColor = vec3(ssrW);
+#endif
             }
 #else
             if (isWaterSurface) {

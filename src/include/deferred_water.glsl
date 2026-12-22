@@ -102,6 +102,10 @@ void main() {
             float k = waterWindowHaze(dist);
             alpha = a + (1.0 - a) * k;
             color = waterFogColor(dir) * ((1.0 - a) * k);
+#if UW_SURF_DEBUG
+            alpha = 1.0;
+            color = vec3(0.0);   // only the debug grey of DeferredIndirectSpecular is visible on the surface
+#endif
         }
 #endif
     } else {

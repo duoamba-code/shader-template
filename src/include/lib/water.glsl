@@ -86,7 +86,7 @@ vec3 waterFog(vec3 color, float d) { return waterFog(color, d, vec3(0.0, 0.0, 1.
 // reflection), plus the soft edge of the Snell cone (sin^2 of the refracted angle from WATER_RIM_START to 1). The surface is then blended as
 //   result = dst * (1 - F) + mirror * F
 // (DeferredWater makes dst * (1 - F), DeferredIndirectSpecular adds mirror * F). The wave normal is partly flattened (WATER_WINDOW_FLAT) so the rim is not cut into blobs.
-#define UW_SURF_DEBUG 0            // fix 109: water surface seen from below: 1 = alpha a (Fresnel + rim) as grey, 2 = SSR confidence as grey, 3 = SSR weight used as grey (nothing else drawn there)
+#define UW_SURF_DEBUG 1            // fix 109: water surface seen from below: 1 = alpha a (Fresnel + rim) as grey, 2 = SSR confidence as grey, 3 = SSR weight used as grey (nothing else drawn there)
 #define UW_RIPPLE 2.5              // ripple contrast of the mirror seen from below (0 = off)
 #define WATER_RIM_START 0.78       // old SNELL_EDGE_START
 float waterFresnelFromBelow(float nDotV, float ior) {

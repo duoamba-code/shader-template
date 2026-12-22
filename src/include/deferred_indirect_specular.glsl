@@ -177,11 +177,14 @@ void main() {
             if (isWaterSurface) {
                 float dW = length(worldPos);
                 float a = min(waterSurfaceAlpha(normal, worldDir, dW), UW_ALPHA_CAP);
-                // fix 105, Mirai: mix(scatter, ssr, ssr.a * weight). The surface colour is the water colour of this view direction (the same colour the water body
-                // has there, so it joins the body), weighted by how solid the surface is; a SSR hit wins by its OWN alpha (no smoothstep that thins it, no * a).
-                vec3 fogC = waterFogColor(worldDir) * a;
-                float ssrW = clamp(ssr.a * INDIRECT_SSR_ALPHA_GAIN, 0.0, 1.0) * waterSurfaceSSRWeight(normal, worldDir, dW);
-                outColor = mix(fogC, ssr.rgb, ssrW);
+                // fix 107, the old shader (fix 83): mirror = the water medium in the MIRRORED direction, replaced by the SSR hit with its confidence, then ripples
+                // (tilt of the wave against the flat surface). The surface is blended: dst * (1 - a) in DeferredWater, mirror * a here.
+                vec3 wn = dot(normal, worldDir) > 0.0 ? -normal : normal;
+                vec3 refl = waterFogColor(reflect(worldDir, wn));
+                refl = mix(refl, ssr.rgb, clamp(ssr.a * INDIRECT_SSR_ALPHA_GAIN, 0.0, 1.0));
+                float nDotVw = max(dot(wn, -worldDir), 1e-3);
+                refl *= clamp(1.0 + (nDotVw - clamp(worldDir.y, 0.0, 1.0)) * UW_RIPPLE, 0.6, 1.8);
+                outColor = refl * a;
             }
 #else
             if (isWaterSurface) {

@@ -82,30 +82,40 @@ vec3 waterFog(vec3 color, float d) { return waterFog(color, d, vec3(0.0, 0.0, 1.
 // fix 102: smooth. (1) the wave normal is partly flattened, so the rim follows the big shape of the surface and not every ripple;
 // (2) the rim is wide (WATER_WINDOW_EDGE); (3) the real dielectric Fresnel (water -> air, unpolarised) is the floor, so the surface
 // already reflects a little inside the window and climbs smoothly to 1 at the critical angle.
-// fix 105: Mirai's formula (deferred_water.glsl of Mirai), no hard edge anywhere:
-//   x = dot(normal, refract(worldDir, -normal, 1.333))       1 = looking straight up through the surface, 0 = total internal reflection
-//   alpha = smoothstep(1, 0, x * exp(-dist * 0.15))           the surface turns solid gradually with the angle AND with the distance
-//   SSR weight = smoothstep(0.8, 0, x) * exp(-dist * 0.15)    (specular pass)
-// The wave normal is partly flattened (WATER_WINDOW_FLAT) so the ramp follows the big shape and not every ripple.
-#define WATER_SNELL_DIST 0.15
-float waterSnellX(vec3 n, vec3 dir) {
-    if (dot(n, dir) > 0.0) n = -n;    // hadap kamera
+// fix 107: alpha of the water surface seen from below = the OLD shader's (fix 83): the exact unpolarised Fresnel of water -> air (1.0 beyond the critical angle, total internal
+// reflection), plus the soft edge of the Snell cone (sin^2 of the refracted angle from WATER_RIM_START to 1). The surface is then blended as
+//   result = dst * (1 - F) + mirror * F
+// (DeferredWater makes dst * (1 - F), DeferredIndirectSpecular adds mirror * F). The wave normal is partly flattened (WATER_WINDOW_FLAT) so the rim is not cut into blobs.
+#define UW_RIPPLE 2.5              // ripple contrast of the mirror seen from below (0 = off)
+#define WATER_RIM_START 0.78       // old SNELL_EDGE_START
+float waterFresnelFromBelow(float nDotV, float ior) {
+    float sin2t = ior * ior * (1.0 - nDotV * nDotV);
+    if (sin2t >= 1.0) return 1.0;
+    float cosT = sqrt(1.0 - sin2t);
+    float rs = (ior * nDotV - cosT) / (ior * nDotV + cosT);
+    float rp = (ior * cosT - nDotV) / (ior * cosT + nDotV);
+    return clamp(0.5 * (rs * rs + rp * rp), 0.0, 1.0);
+}
+// normal facing the camera, partly flattened
+vec3 waterUwNormal(vec3 n, vec3 dir) {
+    if (dot(n, dir) > 0.0) n = -n;
     vec3 flatN = vec3(0.0, n.y < 0.0 ? -1.0 : 1.0, 0.0);
     n = normalize(mix(n, flatN, WATER_WINDOW_FLAT));
     if (dot(n, dir) > 0.0) n = -n;
-    return max(dot(-n, refract(dir, n, WATER_IOR)), 0.0);
+    return n;
 }
-// every pixel the water pass touches under water, but not the water surface itself: no distance term (the final pass already fogged it)
+float waterSnellRim(vec3 n, vec3 dir) {
+    float cosi = clamp(-dot(waterUwNormal(n, dir), dir), 0.0, 1.0);
+    return smoothstep(WATER_RIM_START, 1.0, WATER_IOR * WATER_IOR * (1.0 - cosi * cosi));
+}
+// every pixel the water pass touches under water, but not the water surface itself
 float waterWindowAlpha(vec3 n, vec3 dir) {
-    return smoothstep(1.0, 0.0, waterSnellX(n, dir));
+    return waterSnellRim(n, dir);
 }
 // the water SURFACE pixel seen from below
 float waterSurfaceAlpha(vec3 n, vec3 dir, float dist) {
-    return smoothstep(1.0, 0.0, waterSnellX(n, dir) * exp(-dist * WATER_SNELL_DIST));
-}
-// how much of the surface colour is the SSR hit (specular pass, from below)
-float waterSurfaceSSRWeight(vec3 n, vec3 dir, float dist) {
-    return smoothstep(0.8, 0.0, waterSnellX(n, dir)) * exp(-dist * WATER_SNELL_DIST);
+    float cosi = clamp(-dot(waterUwNormal(n, dir), dir), 0.0, 1.0);
+    return max(waterFresnelFromBelow(cosi, WATER_IOR), waterSnellRim(n, dir));
 }
 
 // fix 104: Fresnel of the water surface seen from above + sky visibility. SHARED by DeferredWater (alpha) and DeferredIndirectSpecular (the reflection that is

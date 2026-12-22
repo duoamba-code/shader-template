@@ -45,3 +45,9 @@
 - `waterReflVis` tidak lagi bergantung pada elevasi sinar (air jauh dekat horizon juga memantulkan nol -> hitam). Hanya sky light piksel, minimum `WATER_REFL_VIS_MIN 0.20`;
   di bawah horizon langit dijepit ke warna horizon (analyticReflSky).
 - Underwater jauh pudar: `WATER_VIS_SCALE 0.55` (lib/water.glsl) mengalikan jarak di fog pandang (`waterFog`); 1.0 = koefisien Mirai penuh. Naikkan kalau terlalu jernih.
+
+# Fix 107 (belum dikompilasi): alpha underwater = shader lama (fix 83)
+- Alpha permukaan dari bawah: Fresnel dielektrik eksak air -> udara (`waterFresnelFromBelow`, 1.0 di luar sudut kritis) + tepi kerucut Snell lunak
+  (`WATER_RIM_START 0.78`, sin^2 sudut bias), normal menghadap kamera dan diratakan sebagian. Rumus Mirai (fix 105) dan `WATER_SNELL_DIST` dihapus.
+- Warna cermin (DeferredIndirectSpecular): fog medium ke arah PANTUL, diganti SSR menurut confidence (x INDIRECT_SSR_ALPHA_GAIN), dikali riak (`UW_RIPPLE 2.5`), lalu * alpha.
+  Blend: dst * (1 - F) (DeferredWater) + cermin * F (specular), seperti pass air lama.

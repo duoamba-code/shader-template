@@ -468,9 +468,6 @@ void main() {
 #if CLOUD_ENABLED
             gSunVis *= cloudSunTransmittance(vec3(0.0), gLig);
 #endif
-            // menuju tepi jarak render, kabut benda disamakan dengan langit (langit tidak memakai bayangan)
-            float farW = smoothstep(0.35, 0.75, length(worldPos.xz) / max(FogAndDistanceControl.z, 16.0));
-            gSunVis = mix(gSunVis, 1.0, farW);
         }
 #if CLOUD_ENABLED && PBR_CLOUD_REFL
         if (!uwCam && isOverworld(FogSkyBlend.g)) outColor += pbrCloudReflection(uv, worldPos, viewDir);

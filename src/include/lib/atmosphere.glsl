@@ -78,25 +78,10 @@ vec3 atmSunT(float h, float mu) {
 
 #define RAIN_START 0.15       // nilai hujan di bawah ini dianggap cerah
 
-// ---- Kabut permukaan (mist): lapisan eksponensial di atas laut. Rumus yang SAMA untuk langit dan benda, jadi menyatu -----
-#define MIST_DENSITY 0.00007          // 1/m di permukaan laut (0 = mati, langit persis HTML)
-#define MIST_HEIGHT 480.0             // tinggi skala (m); 24 m = 1 blok
-#define MIST_MAXDIST 8000.0           // panjang jalur terjauh (m), dipakai langit di horizon
-#define MIST_RAIN 2.5                 // pengali tambahan saat hujan penuh
-#define MIST_MORNING 0.8              // tambahan kabut pagi (0 = mati)
-#define MIST_EVENING 0.25
-#define MIST_NIGHT 0.25
-
-float gMistTod = 1.0;                 // diisi setupAtmosphere()
-
 void setupAtmosphere(vec3 sunDir, float wet, float underwater) {
     gLig = normalize(sunDir);
     gWet = smoothstep(RAIN_START, 0.95, wet);
     gUw = underwater;
-    float low = 1.0 - smoothstep(0.10, 0.55, abs(gLig.y));   // matahari dekat horizon
-    float east = smoothstep(-0.3, 0.3, gLig.x);              // terbit di +x
-    float night = smoothstep(0.0, 0.25, -gLig.y);
-    gMistTod = 1.0 + low * mix(MIST_EVENING, MIST_MORNING, east) + night * MIST_NIGHT;
 #if ATMOS_TEXTURE
     gCamAlt = skyAltKm() * 1000.0;
 #endif
@@ -171,6 +156,11 @@ vec3 atmRain(vec3 c, float wet) { return mix(c, vec3(luminance(c)) * 0.5, wet); 
 // bagian cahaya matahari yang sampai ke udara di depan benda (diisi pass yang punya shadow map)
 float gSunVis = 1.0;
 
+// ---- Kabut permukaan (mist): lapisan eksponensial di atas laut. Rumus yang SAMA untuk langit dan benda, jadi menyatu -----
+#define MIST_DENSITY 0.0              // 1/m di permukaan laut (0 = mati, langit persis HTML)
+#define MIST_HEIGHT 480.0             // tinggi skala (m); 24 m = 1 blok
+#define MIST_MAXDIST 8000.0           // panjang jalur terjauh (m), dipakai langit di horizon
+#define MIST_RAIN 2.5                 // pengali tambahan saat hujan penuh
 
 vec2 atmMistPath(vec3 rd, float d, float camAlt) {   // x = transmitansi, y = panjang jalur
     float h0 = max(camAlt, 0.0);
@@ -178,7 +168,7 @@ vec2 atmMistPath(vec3 rd, float d, float camAlt) {   // x = transmitansi, y = pa
     if (rd.y < -1e-4) d = min(d, h0 / -rd.y);
     float k = clamp(rd.y * d / MIST_HEIGHT, -20.0, 20.0);
     float f = abs(k) < 1e-3 ? 1.0 - 0.5 * k : (1.0 - exp(-k)) / k;
-    float tau = MIST_DENSITY * gMistTod * (1.0 + MIST_RAIN * gWet) * d * exp(-h0 / MIST_HEIGHT) * f;
+    float tau = MIST_DENSITY * (1.0 + MIST_RAIN * gWet) * d * exp(-h0 / MIST_HEIGHT) * f;
     return vec2(exp(-tau), d);
 }
 
@@ -200,11 +190,9 @@ vec3 atmMist(vec3 color, vec3 rd, float d, float camAlt, float vis) {
     return mix(atmRain(L, gWet), color, T);
 }
 
-#define AERIAL_SCALE 0.45             // kepekatan kabut pada benda (1 = seperti sebelumnya); tepi tetap melebur lewat atmEdge
-
 // permukaan sejauh `dist` blok, dilihat ke arah rd
 vec3 atmAerial(vec3 color, vec3 rd, float dist) {
-    float h = max(gCamAlt, 1.0) * 0.001, d = dist * BLOCK_METERS * AERIAL_SCALE * 0.001;
+    float h = max(gCamAlt, 1.0) * 0.001, d = dist * BLOCK_METERS * 0.001;
     vec3 T; float tg;
     vec3 S = gSunVis * atmosMarch(h, rd, gLig, d, AERIAL_STEPS, T, tg);
     float m = moonWeight(gLig);
@@ -213,20 +201,15 @@ vec3 atmAerial(vec3 color, vec3 rd, float dist) {
         S += m * ATM_MOON_TINT * atmosMarch(h, rd, -gLig, d, AERIAL_STEPS, Tm, tg);
     }
     S += ATM_AIRGLOW * exp(-h / 20.0) * (vec3(1.0) - T);
-    return atmMist(color * T + atmRain(S, gWet) * SKY_BRIGHT, rd, dist * BLOCK_METERS * AERIAL_SCALE, gCamAlt, gSunVis);
+    return atmMist(color * T + atmRain(S, gWet) * SKY_BRIGHT, rd, dist * BLOCK_METERS, gCamAlt, gSunVis);
 }
 
 // 0 -> 1 di tepi jarak render: benda dilebur ke langit / laut virtual, supaya ujung chunk tidak terpotong
-#define EDGE_FADE_START 0.74
+#define EDGE_FADE_START 0.78
 #define EDGE_FADE_END 0.96
-#define EDGE_FADE_ELEV 12.0          // makin besar = makin hanya dekat horizon (0 = semua ketinggian)
 float atmEdge(vec3 relPos, float renderDist) {
     if (renderDist < 16.0) return 0.0;
-    float fade = smoothstep(EDGE_FADE_START, EDGE_FADE_END, length(relPos.xz) / renderDist);
-    // benda yang menjulang di atas horizon tetap punya siluet; di ujung jarak render tetap melebur penuh
-    float up = max(relPos.y, 0.0) / max(length(relPos), 1e-3);
-    float nearHorizon = exp(-EDGE_FADE_ELEV * up * up);
-    return fade * mix(nearHorizon, 1.0, fade * fade);
+    return smoothstep(EDGE_FADE_START, EDGE_FADE_END, length(relPos.xz) / renderDist);
 }
 
 #endif

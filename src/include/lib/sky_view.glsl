@@ -19,7 +19,7 @@ float skyStars(vec3 rd) {
 
 // Radiansi langit (scene linear) untuk satu arah: matahari + bulan + airglow + bintang.
 // Permukaan bumi di luar jarak render: Lambert biasa (tanpa pantulan cermin), diterangi matahari + langit
-#define GROUND_ALBEDO 0.10           // rata-rata permukaan bumi; 0 = seperti HTML
+#define GROUND_ALBEDO 0.0            // rata-rata permukaan bumi; 0 = seperti HTML
 
 vec3 atmGround(vec3 n, vec3 sd) {
     vec3 E = 10.0 * atmSunT(0.0, sd.y) * max(sd.y, 0.0) + skyIrradiance(sd);
@@ -32,29 +32,23 @@ vec3 calcSkyColor(vec3 dir) {
     float dip = sqrt(h * (12720.0 + h)) / (6360.0 + h);
     // march yang sama dengan kabut jarak (atmAerial), sampai tak hingga
     vec3 T; float tg;
-    // Di bawah horizon dipakai warna horizon ke arah yang sama, supaya tidak ada garis / pita tanah.
-    // Di ketinggian luar angkasa (space = 1) arah asli tetap dipakai agar bumi terlihat.
-    float y = mix(max(n.y, 0.0), n.y, step(0.5, space));
-    vec2 hd = normalize(n.xz + vec2(1e-5, 0.0));
-    vec3 nd = vec3(hd * sqrt(max(1.0 - y * y, 0.0)), y).xzy;
-    vec3 c = atmosMarch(h, nd, gLig, 1e9, SPACE_STEPS, T, tg);
-    if (tg >= 0.0) c += T * atmGround(nd, gLig) * (1.0 - space);
+    vec3 c = atmosMarch(h, n, gLig, 1e9, SPACE_STEPS, T, tg);
+    if (tg >= 0.0) c += T * atmGround(n, gLig) * (1.0 - space);
     float m = moonWeight(gLig);
     if (m > 0.0) {
         vec3 Tm;
-        vec3 cm = atmosMarch(h, nd, -gLig, 1e9, SPACE_STEPS, Tm, tg);
-        if (tg >= 0.0) cm += Tm * atmGround(nd, -gLig) * (1.0 - space);
+        vec3 cm = atmosMarch(h, n, -gLig, 1e9, SPACE_STEPS, Tm, tg);
+        if (tg >= 0.0) cm += Tm * atmGround(n, -gLig) * (1.0 - space);
         c += m * cm * ATM_MOON_TINT;
     }
     c += ATM_AIRGLOW * exp(-h / 20.0);
-    // urutan sama dengan atmAerial(): hujan dulu, baru mist (mist sudah punya atmRain sendiri)
-    c = atmRain(c, gWet * (1.0 - space));
-    c = atmMist(c, nd, 1e9, h * 1000.0, 1.0);
+    c = atmMist(c, n, 1e9, h * 1000.0, 1.0);
 #if ATM_STARS
     float aboveHorizon = smoothstep(0.0, 0.15, n.y + dip);
     float starVis = max(clamp(-gLig.y * 10.0, 0.0, 1.0), space);
-    c += vec3(skyStars(n) * 0.5 * aboveHorizon * starVis * (1.0 - gWet * (1.0 - space)));
+    c += vec3(skyStars(n) * 0.5 * aboveHorizon * starVis);
 #endif
+    c = atmRain(c, gWet * (1.0 - space));
     return c * SKY_BRIGHT;
 }
 

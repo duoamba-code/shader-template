@@ -22,7 +22,7 @@
 // pattern (no flicker, but visible noise without TAA).
 
 #define VOL_ENABLED 1
-#define VOL_ON_SKY 1             // 0 = langit murni seperti HTML, 1 = volumetric light juga ditambahkan ke langit
+#define VOL_ON_SKY 0             // 0 = langit murni seperti HTML, 1 = volumetric light juga ditambahkan ke langit
 #define VOL_STEPS 6              // sampel dekat (berkas + visibilitas), 4 = ringan, 8 = halus
 #define VOL_FAR_STEPS 3          // sampel jauh, hanya visibilitas matahari
 #define VOL_SUNVIS_MIN_DIST 24.0 // benda lebih dekat dari ini: kabut jaraknya tidak terlihat

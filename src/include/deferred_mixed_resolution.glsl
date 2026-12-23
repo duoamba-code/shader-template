@@ -81,7 +81,6 @@ uniform vec4 DirectionalLightSourceWorldSpaceDirection;
 uniform vec4 FogSkyBlend;
 uniform vec4 AmbientLightParams;
 uniform vec4 FogAndDistanceControl;
-uniform vec4 WorldOrigin;
 uniform vec4 Time;                // uniform tambahan: materials/DeferredMixedResolutionLightingPrepass/uniforms/Time.json (seperti Mirai)
 
 SAMPLER2D(s_ColorMetalnessSubsurface);

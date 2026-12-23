@@ -73,6 +73,7 @@ uniform vec4 FogSkyBlend;
 
 uniform vec4 SunDir;
 uniform vec4 SunColor;
+#define SUNCOLOR_DECLARED 1   // rain_wet.glsl tidak mendeklarasikan ulang
 #define WATER_EYE_UNIFORM 1
 
 #define SKY_REFL_ATLAS 1     // 0 = kalau pantulan langit hitam di game (rand.png tidak ter-bind di pass ini)

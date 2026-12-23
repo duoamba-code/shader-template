@@ -11,7 +11,11 @@
 
 // worley dari atlas rand.png (layer 1, slice pertama 64 px): 4 texelFetch, tanpa hitungan noise
 #include "caustics_atlas.glsl"   // s_CausticsTexture + WorldOrigin
+#include "common.glsl"          // EPS_4
+#ifndef SUNCOLOR_DECLARED
+#define SUNCOLOR_DECLARED
 uniform vec4 SunColor;
+#endif
 
 
 float wetPuddle(vec2 worldXZ) {

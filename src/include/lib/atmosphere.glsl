@@ -12,7 +12,9 @@
 // Skala HTML: 1 blok = 24 m, dipakai untuk ketinggian DAN jarak (langit dan kabut memakai satu march)
 #define BLOCK_METERS 24.0
 #define MIE_HAZE 1.0                  // kepekatan aerosol: berlaku ke langit dan kabut sekaligus
-#define FOG_EXT_RAIN 0.00012          // tetes air saat hujan penuh (1/m)
+#define FOG_EXT_BASE 0.00018          // haze / aerosol dekat tanah, cerah (1/m; 0.00018 = jarak pandang ~22 km, 0 = persis HTML tanpa haze).
+                                      // MEDIUM YANG SAMA dipakai langit, kabut benda, pantulan, dan berkas cahaya (bayangan di haze ini)
+#define FOG_EXT_RAIN 0.00012          // tetes air tambahan saat hujan penuh (1/m)
 #define FOG_HEIGHT 600.0              // tinggi skala kabut hujan (m)
 #define FOG_G 0.75
 #define SPACE_STEPS 10                // langkah march langit (HTML: 10); 6 - 8 kalau FPS turun
@@ -117,7 +119,7 @@ vec3 atmosMarch(float hKm, vec3 rd, vec3 sd, float tmax, int ns, out vec3 T, out
     t1 = min(t1, tmax);
     if (t1 <= t0) return vec3(0.0);
     float tc = clamp(-dot(ro, rd), t0, t1);
-    float fogExt = FOG_EXT_RAIN * 1000.0 * gWet;
+    float fogExt = (FOG_EXT_BASE + FOG_EXT_RAIN * gWet) * 1000.0;
     vec3 sR = vec3(0.0), sM = vec3(0.0), sF = vec3(0.0), sA = vec3(0.0);
     for (int s = 0; s < 2; s++) {
         float end = s == 0 ? t0 : t1, len = end - tc;

@@ -464,7 +464,7 @@ void main() {
         outColor = calcSkyOrFogColor(viewDir);
     } else if (!waterBody) {
         if (isOverworld(FogSkyBlend.g)) {
-            gSunVis = sunVis;
+            gSunVis = 1.0;   // bayangan di haze = volSceneRays; di sini hanya awan
 #if CLOUD_ENABLED
             gSunVis *= cloudSunTransmittance(vec3(0.0), gLig);
 #endif
@@ -491,8 +491,9 @@ void main() {
 
     if (isOverworld(FogSkyBlend.g)) {
         if (uwWater) {
-            outColor += waterRays(vec3(0.0), viewDir, hasGeo ? dist : WATER_RAY_MAX,
+            outColor += waterRays(vec3(0.0), viewDir, hasGeo ? dist : WATER_RAY_MAX, waterEyeDepth(),
                 gl_FragCoord.xy, SubPixelOffset);
+            outColor = max(outColor, vec3(0.0));
         }
 #if VOL_ENABLED
         if (!uwCam && !wetGeo && (hasGeo || VOL_ON_SKY == 1)) {
@@ -502,6 +503,7 @@ void main() {
 #endif
             outColor += volSceneRays(viewDir, hasGeo ? dist : 1e6, v_absorbColor, cloudVis,
                 gl_FragCoord.xy, SubPixelOffset);
+            outColor = max(outColor, vec3(0.0));
         }
 #endif
     }

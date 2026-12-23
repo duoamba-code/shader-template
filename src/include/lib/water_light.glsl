@@ -12,28 +12,32 @@
 #define WATER_RAY_EXT 0.15
 #define WATER_RAY_STRENGTH 0.10
 
-// shafts di segmen air: dari origin (relatif kamera) sepanjang dir
-vec3 waterRays(vec3 origin, vec3 dir, float len, vec2 fragCoord, vec4 subPixel) {
+// Berkas di air = penyimpangan dari fog air (waterInscatter), yang menganggap seluruh air terang.
+// Integran SAMA dengan fog (koefisien hamburan, Kd, ekstingsi, kedalaman), jadi warnanya identik dengan gradasi fog air:
+//   teduh (vis = 0)   -> hamburan hilang, hasil negatif
+//   caustic memfokus  -> hamburan lebih terang (rata-rata pola = 1, tidak ada bias kecerahan)
+// z0 = kedalaman titik awal (m); luar air: 0. len dan z0 memakai aturan yang sama dengan waterInscatter.
+#define WATER_RAY_CAUSTIC 4.0       // kontras pola caustic pada berkas (rata-rata nol)
+vec3 waterRays(vec3 origin, vec3 dir, float len, float z0, vec2 fragCoord, vec4 subPixel) {
     vec3 l = DirectionalLightSourceWorldSpaceDirection.xyz;
     float ll = length(l);
     len = min(len, WATER_RAY_MAX);
-    if (ll < 0.5 || len < 0.1) return vec3(0.0);
-    l /= ll;
-    float up = smoothstep(0.0, 0.1, l.y);
-    if (up <= 0.0) return vec3(0.0);
-    vec3 sun, sky;
-    calcBaseLighting(SunDir.xyz, -SunDir.xyz, SunColor.r, sun, sky);
+    if (ll < 0.5 || len < 0.1 || gLig.y <= 0.0) return vec3(0.0);
+    z0 = max(z0, UW_UP_DEPTH);
+    float swY;
+    vec3 coef = waterSunSource(dir, gLig, swY);
     float jitter = volJitter(fragCoord, subPixel);
     float dt = len / float(WATER_RAY_STEPS);
-    float lit = 0.0;
+    vec3 dev = vec3(0.0);
     for (int i = 0; i < WATER_RAY_STEPS; i++) {
         float t = (float(i) + jitter) * dt;
         vec3 p = origin + dir * t;
-        // pola caustic yang sama dengan permukaan, 3 oktaf (12 langkah x 10 oktaf terlalu mahal)
-        float strand = (waterCaustic((p + WAVE_WORLD_SIGN * WorldOrigin.xyz).xz, waterTime(), 0.0, CAUSTIC_CONTRAST) - 0.35) * 0.3;   // kaustik shader sebelumnya (Gerstner), disetarakan ke 0..~1
-        lit += volShadow(p) * (0.25 + 2.0 * strand) * exp(-WATER_RAY_EXT * t) * dt;
+        float strand = (waterCaustic((p + WAVE_WORLD_SIGN * WorldOrigin.xyz).xz, waterTime(), 0.0, CAUSTIC_CONTRAST) - 0.35) * 0.3;
+        float mod = clamp(1.0 + WATER_RAY_CAUSTIC * strand, 0.0, 3.0);
+        float z = max(z0 - dir.y * t, 0.0);
+        dev += (volShadow(p) * mod - 1.0) * coef * exp(-WATER_KD * z / swY - WATER_EXT * t) * dt;
     }
-    return sun * WATER_SCATTER * (lit * volPhase(dot(dir, l), 0.5) * up * WATER_RAY_STRENGTH * waterEye());
+    return dev * UW_BRIGHT;
 }
 
 #endif

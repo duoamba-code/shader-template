@@ -22,12 +22,12 @@
 // pattern (no flicker, but visible noise without TAA).
 
 #define VOL_ENABLED 1
-#define VOL_ON_SKY 0             // 0 = langit murni seperti HTML, 1 = volumetric light juga ditambahkan ke langit
+#define VOL_ON_SKY 1             // 1 = berkas juga terlihat di langit (hanya mengurangi haze langit di tempat teduh, tidak menambah warna)
 #define VOL_STEPS 6              // sampel dekat (berkas + visibilitas), 4 = ringan, 8 = halus
 #define VOL_FAR_STEPS 3          // sampel jauh, hanya visibilitas matahari
 #define VOL_SUNVIS_MIN_DIST 24.0 // benda lebih dekat dari ini: kabut jaraknya tidak terlihat
 #define VOL_SKIP 0.004           // berkas di bawah porsi terang layar ini tidak dihitung
-#define VOL_CLUMP 0.5            // gumpalan kabut pada berkas (0 = mati, 4 texelFetch per sampel terang)
+#define VOL_CLUMP 0.0            // gumpalan kabut pada berkas (0 = mati, 4 texelFetch per sampel terang)
 #define VOL_CLUMP_SCALE 96.0     // ukuran pola (blok)
 #define VOL_CLUMP_WIND vec2(0.6, 0.25)
 #define VOL_MAX_DIST 48.0        // blocks: how far the haze is marched (sky pixels march this far)
@@ -137,77 +137,72 @@ float volClump(vec3 p) {
 #endif
 }
 
-float gVolLit = 0.0;   // integral udara terang dari march terakhir
+// ---- Berkas cahaya = BAYANGAN di dalam haze yang sama dengan kabut ---------------------------------------------------------
+// Kabut (atmosMarch) menganggap seluruh udara terang. Di tempat pohon / atap menutupi matahari, hamburan itu hilang.
+// Berkas = -(hamburan haze yang hilang), jadi warnanya otomatis sama dengan gradasi kabut / langit (sunT, fase, ambient),
+// bukan cahaya mentah yang ditambahkan. Tanpa bayangan hasilnya 0, kabut persis seperti tanpa pass ini.
+float gVolDark = 0.0;   // integral (1 - cahaya) * kepekatan haze; satuan kedalaman optis (per blok x blok)
 
-// Satu march untuk dua kebutuhan: integral berkas (gVolLit) dan porsi sinar yang kena matahari (hasil).
-// surfDist = jarak benda (langit: 1e6).
+float volHazeDensity(vec3 p) {   // 1/blok di posisi p (relatif kamera); sama dengan dF di atmosMarch
+    float h = max(gCamAlt + p.y * BLOCK_METERS, 0.0);
+    return (FOG_EXT_BASE + FOG_EXT_RAIN * gWet) * BLOCK_METERS * exp(-h / FOG_HEIGHT);
+}
+
+// radiansi sumber (matahari = 10) setelah atmosfer; bulan memakai bobot dan warna yang sama dengan atmAerial
+vec3 volHazeLight(vec3 ld) {
+    float camKm = max(gCamAlt, 1.0) * 0.001;
+    if (dot(ld, gLig) > 0.0) return 10.0 * atmSunT(camKm, gLig.y) * sunFade(gLig);
+    return 10.0 * moonWeight(gLig) * ATM_MOON_TINT * atmSunT(camKm, -gLig.y);
+}
+
+float volHazePhase(vec3 viewDir, vec3 ld) {
+    return atmHG(dot(viewDir, ld), FOG_G) * (1.0 - 0.9 * gWet);   // sama dengan pF di atmosMarch
+}
+
 float volMarch(vec3 rayDir, float surfDist, vec3 lightDir, bool wantRays, bool wantVis,
     vec2 fragCoord, vec4 subPixelOffset) {
-    gVolLit = 0.0;
-    if (!wantRays && !wantVis) return 1.0;
+    gVolDark = 0.0;
+    if (!wantRays) return 1.0;
     float shadowRange = ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.y;
     float nearLen = min(surfDist, VOL_MAX_DIST);
-    float farLen = wantVis ? min(surfDist, shadowRange * 0.9) : nearLen;
     if (nearLen < 0.5) return 1.0;
     float jitter = volJitter(fragCoord, subPixelOffset);
-
     int nSteps = min(VOL_STEPS, 3 + int(nearLen * 0.15));
     float dt = nearLen / float(nSteps);
-    float transmittance = 1.0, visNear = 0.0;
+    float transmittance = 1.0;
     for (int i = 0; i < VOL_STEPS; i++) {
         if (i >= nSteps) break;
         float t = (float(i) + jitter) * dt;
         vec3 p = rayDir * t;
-        float sh = volShadow(p);
-        visNear += sh;
-        if (wantRays) {
-            float known = 1.0 - smoothstep(shadowRange * 0.7, shadowRange, t);
-            float dens = VOL_DENSITY * exp(-max(p.y, 0.0) * VOL_HEIGHT_FALLOFF);
-            float clump = sh > 0.0 ? volClump(p) : 1.0;   // sampel dalam bayangan: noise tidak perlu
-            gVolLit += sh * known * dens * clump * dt * transmittance;
-            transmittance *= exp(-dens * dt);
-        }
+        float dens = volHazeDensity(p);
+        float known = 1.0 - smoothstep(shadowRange * 0.7, shadowRange, t);
+        float lit = mix(1.0, volShadow(p), known);        // di luar jangkauan shadow map: dianggap terang
+        gVolDark += (1.0 - lit) * dens * dt * transmittance;
+        transmittance *= exp(-dens * dt);
     }
-    if (!wantVis) return 1.0;
-    visNear /= float(nSteps);
-
-    float rest = farLen - nearLen, visFar = 0.0;
-    if (rest > 1.0) {
-        for (int i = 0; i < VOL_FAR_STEPS; i++) {
-            visFar += volShadow(rayDir * (nearLen + rest * (float(i) + jitter) / float(VOL_FAR_STEPS)));
-        }
-        visFar /= float(VOL_FAR_STEPS);
-    } else {
-        rest = 0.0;
-    }
-    float vis = (visNear * nearLen + visFar * rest) / (nearLen + rest);
-    // bagian di luar jangkauan shadow map dianggap terang
-    return mix(1.0, vis, clamp01(farLen / max(surfDist, 1e-3)));
+    return 1.0;
 }
 
-// Panggil sekali per piksel sebelum kabut jarak dan awan. surfDist: jarak benda (langit: 1e6).
-// Hasil: visibilitas matahari untuk gSunVis. Berkasnya disimpan untuk volSceneRays().
+// Panggil sekali per piksel sebelum awan. surfDist: jarak benda (langit: 1e6).
 float volPrepare(vec3 viewDir, float surfDist, bool hasGeo, vec3 baseLight, float sceneLum,
     bool raysAllowed, vec2 fragCoord, vec4 subPixelOffset) {
-    gVolLit = 0.0;
+    gVolDark = 0.0;
     vec3 ld = DirectionalLightSourceWorldSpaceDirection.xyz;
     float len = length(ld);
     if (!isOverworld(FogSkyBlend.g) || len < 0.5) return 1.0;
     ld /= len;
     float up = smoothstep(0.0, 0.07, ld.y) * volCelestialFade(ld);
-    bool wantVis = hasGeo && gLig.y > 0.0 && surfDist > VOL_SUNVIS_MIN_DIST && dot(ld, gLig) > 0.0;
     bool wantRays = false;
     if (raysAllowed && up > 0.0) {
-        // batas atas sumbangan berkas; kalau tidak akan terlihat, jangan baca shadow map untuknya
-        float night = mix(1.0, VOL_NIGHT_STRENGTH, nightFromSunHeight(gLig.y));
-        float bound = luminance(volLightColor(baseLight, viewDir, ld)) * volMiePhase(dot(viewDir, ld))
-            * VOL_STRENGTH * up * (1.0 - 0.7 * gWet) * night * VOL_DENSITY * min(surfDist, VOL_MAX_DIST);
+        // batas atas sumbangan; kalau tidak akan terlihat, jangan baca shadow map
+        float bound = luminance(volHazeLight(ld)) * volHazePhase(viewDir, ld) * up
+            * volHazeDensity(vec3(0.0)) * min(surfDist, VOL_MAX_DIST);
         wantRays = bound > VOL_SKIP * max(sceneLum, 0.02);
     }
-    return volMarch(viewDir, surfDist, ld, wantRays, wantVis, fragCoord, subPixelOffset);
+    return volMarch(viewDir, surfDist, ld, wantRays, false, fragCoord, subPixelOffset);
 }
 
-// Berkas cahaya (awan + udara), dipanggil setelah awan digambar.
+// Berkas cahaya: berkas awan (positif) dikurangi haze yang teduh (negatif). Dipanggil setelah awan digambar.
 vec3 volSceneRays(vec3 viewDir, float shaftDist, vec3 baseLight, float cloudVis,
     vec2 fragCoord, vec4 subPixelOffset) {
     vec3 ld = DirectionalLightSourceWorldSpaceDirection.xyz;
@@ -221,14 +216,12 @@ vec3 volSceneRays(vec3 viewDir, float shaftDist, vec3 baseLight, float cloudVis,
     res = volLightColor(baseLight, viewDir, ld) * (up * (1.0 - gWet) * cloudVis)
         * cloudShafts(viewDir, ld, fragCoord, subPixelOffset.xy, shaftDist);
 #endif
-    if (gVolLit <= 0.0) return res;
+    if (gVolDark <= 0.0) return res;
+    float cl = 1.0;
 #if CLOUD_ENABLED
-    baseLight *= cloudSunTransmittance(vec3(0.0), ld);
+    cl = cloudSunTransmittance(vec3(0.0), ld);
 #endif
-    float amount = up * (1.0 - 0.7 * gWet) * cloudVis;
-    float night = mix(1.0, VOL_NIGHT_STRENGTH, nightFromSunHeight(gLig.y));
-    return res + volLightColor(baseLight, viewDir, ld)
-        * (gVolLit * volMiePhase(dot(viewDir, ld)) * VOL_STRENGTH * amount * night);
+    return res - volHazeLight(ld) * (gVolDark * volHazePhase(viewDir, ld) * up * cl * cloudVis);
 }
 
 #endif

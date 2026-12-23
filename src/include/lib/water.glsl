@@ -76,6 +76,25 @@ vec3 waterInscatter(vec3 rd, float d, float z0, vec3 sd) {
     return Ss * waterExpInt(WATER_EXT - WATER_KD * rd.y / sw.y, d)
         + Sa * waterExpInt(WATER_EXT - WATER_KD * rd.y / 0.83, d);
 }
+// koefisien sumber hamburan matahari di air (radiansi per meter pada kedalaman 0): S(z) = coef * exp(-KD * z / swY).
+// Sama dengan Ss di waterInscatter; dipakai juga berkas cahaya bawah air supaya warnanya identik dengan fog air.
+vec3 waterSunSource(vec3 rd, vec3 sd, out float swY) {
+    vec2 hz = sd.xz / WATER_IOR;
+    vec3 sw = vec3(hz.x, sqrt(1.0 - dot(hz, hz)), hz.y);
+    float ci = max(sd.y, 0.0);
+    float st = sqrt(1.0 - ci * ci) / WATER_IOR, ct = sqrt(1.0 - st * st);
+    float rs = (ci - WATER_IOR * ct) / (ci + WATER_IOR * ct), rp = (ct - WATER_IOR * ci) / (ct + WATER_IOR * ci);
+    vec3 Es = 10.0 * skySunTrans(sd) * ((1.0 - 0.5 * (rs * rs + rp * rp)) * ci / sw.y) * (1.0 - 0.95 * gWet);
+    float mu = dot(rd, sw);
+    float pm = 0.06225 * (1.0 + 0.835 * mu * mu);
+#if WATER_FOG_MIE
+    float pp = (1.0 - 0.81) / (4.0 * PI * pow(1.81 - 1.8 * mu, 1.5));
+#else
+    float pp = 1.0 / (4.0 * PI);
+#endif
+    swY = sw.y;
+    return (WATER_B * pm + vec3(WATER_BP * pp)) * Es;
+}
 float waterEyeDepth() { return (1.0 - waterEye()) * UW_EYE_DEPTH; }
 
 vec3 waterFogColor(vec3 dir) {

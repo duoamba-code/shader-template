@@ -14,7 +14,6 @@
 #define MIE_HAZE 1.0                  // kepekatan aerosol: berlaku ke langit dan kabut sekaligus
 #define FOG_EXT_BASE 0.00018          // haze / aerosol dekat tanah, cerah (1/m; 0.00018 = jarak pandang ~22 km, 0 = persis HTML tanpa haze).
                                       // MEDIUM YANG SAMA dipakai langit, kabut benda, pantulan, dan berkas cahaya (bayangan di haze ini)
-#define FOG_EXT_RAIN 0.0007           // tetes air tambahan saat hujan penuh (1/m)
 #define FOG_HEIGHT 600.0              // tinggi skala kabut hujan (m)
 #define FOG_G 0.75
 #define SPACE_STEPS 10                // langkah march langit (HTML: 10); 6 - 8 kalau FPS turun
@@ -163,7 +162,7 @@ vec3 atmosMarch(float hKm, vec3 rd, vec3 sd, float tmax, int ns, out vec3 T, out
 }
 
 // hujan: warna hamburan memudar ke abu-abu (sama untuk langit dan kabut)
-vec3 atmRain(vec3 c, float wet) { return mix(c, vec3(luminance(c)) * 0.5, wet); }
+vec3 atmRain(vec3 c, float wet) { return mix(c, vec3(luminance(c)) * RAIN_SKY_DIM, wet); }
 
 // bagian cahaya matahari yang sampai ke udara di depan benda (diisi pass yang punya shadow map)
 float gSunVis = 1.0;

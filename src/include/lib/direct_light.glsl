@@ -104,12 +104,16 @@ vec3 calcDirectionalLightPBR(
     float sssAmount = max(subsurface, noonSide);
 
     // muka yang sejajar sinar: shadow map tidak stabil, jadi piksel SSS dibaca sedikit di luar muka dengan bias searah cahaya
-    bool useSss = sssAmount > 0.01;
-    vec3 shadowPos = useSss ? worldPos + nGeo * SSS_SHADOW_OFFSET : worldPos;
-    vec3 shadowN = noonSide > 0.01 ? normalize(mix(nGeo, lightDir, noonSide)) : nGeo;   // daun memakai bias asli (tanpa garis bertangga)
+    // fix 159: tanpa percabangan. Dulu offset 0.07 blok dan normal bayangan melompat di ambang 0.01 (pita / garis bertangga di tepi
+    // daerah SSS); sekarang naik halus bersama sssAmount. Jumlah sampel shadow map tetap satu.
+    float sssK = smoothstep(0.0, 0.25, sssAmount);
+    vec3 shadowPos = worldPos + nGeo * (SSS_SHADOW_OFFSET * sssK);
+    vec3 shadowN = normalize(mix(nGeo, lightDir, noonSide));
     float thin;
     float shadowMap = calcDirectionalShadow(shadowPos, shadowN, lightDir, skyLightmap, thin);
-    float sssShadow = mix(shadowMap, max(shadowMap, thin), subsurface);
+    // isian sisi blok saat siang ikut memakai ketebalan (thin) sebagian, jadi tepinya memudar mengikuti ketebalan, bukan tepi shadow map yang keras
+    float sssSoft = max(subsurface, noonSide * SSS_FILL_THICK);
+    float sssShadow = mix(shadowMap, max(shadowMap, thin), sssSoft);
     float shadow = mix(shadowMap, sssShadow, SSS_DIRECT_SOFT) * calcReliefBlock(normal, nGeo, lightDir);
 
     float nlG = clamp01(dot(nGeo, lightDir));

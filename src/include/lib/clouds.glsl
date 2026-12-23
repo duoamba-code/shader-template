@@ -4,7 +4,6 @@
 // Cumulus built at run time from the baked 3D Worley volume (layer CLOUD_LAYER of textures/rand.png).
 // Needs common.glsl, atmosphere.glsl (setupAtmosphere already called).
 
-#define CLOUD_ENABLED 1
 #define CLOUD_LAYER 1.0          // 0 = first tile, 1 = second tile
 #define CLOUD_BASE_Y 577.0       // cloud base (world height, blocks)
 // Faster approach: the cloud layer sinks while the player climbs, so it comes to meet the player sooner.
@@ -34,8 +33,6 @@
 #define CLOUD_SUN_PEAK_LOW 2.0     // luminance of the background where the "sun peak" blocking starts ...
 #define CLOUD_SUN_PEAK_HIGH 6.0    // ... and where it is complete (sky ~1 - 3, glare and disc above)
 #define CLOUD_SUN_PEAK_FADE 0.25   // how much of the cloud distance fade the sun peak follows (0 = clouds always hide it)
-#define CLOUD_COVERAGE 0.234
-#define CLOUD_DENSITY 0.15
 #define CLOUD_EXT 0.05
 #define CLOUD_FORWARD 0.752          // brightness towards the sun (silver lining)
 #define CLOUD_BILLOW 0.968          // height of the 3D Worley bumps (0 = off)

@@ -69,9 +69,6 @@ layout(location = 1) in vec2 v_projPos;
 
 out vec4 fragColor;
 
-#define WATER_SURFACE_ALPHA 0.5   // Mirai: opacity air dilihat dari luar
-#define WATER_ALPHA_MAX 0.65      // fix 89: alpha dari atas tidak pernah lebih dari ini. Refleksi air (SSR + probe, DeferredIndirectSpecular) sudah ada di scene
-                                  // saat pass ini menimpa dengan (1 - alpha); alpha mendekati 1 di air dalam menghapusnya sepenuhnya. 1.0 = perilaku lama.
 #define WATER_SHADE_MIN 0.10      // fix 152: share of the body colour left where the sky light is 0
 #define WATER_SHADE_LO 0.25       // sky light (0..1) below which the water is fully in the shade
 #define WATER_SHADE_HI 0.90       // ... and from which it is fully lit

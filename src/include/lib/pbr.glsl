@@ -148,8 +148,9 @@ vec3 calcAmbientSpecular(
     vec3 brdf = envBRDFApprox(f0, roughness, nDotV);
     float occ = specularOcclusion(nDotV, vanillaAOTerm(ao), roughness);
 
-    // fade very rough surfaces out so they do not shimmer
-    float fade = 1.0 - smoothstep(0.35, 0.9, roughness);
+    // fade very rough surfaces out so they do not shimmer. fix 159: logam (F0 tinggi) memantulkan lingkungan walau kasar, jadi hanya dipudarkan sedikit
+    float metalK = smoothstep(0.12, 0.40, max(f0.r, max(f0.g, f0.b)));
+    float fade = mix(1.0 - smoothstep(0.35, 0.9, roughness), 1.0 - 0.4 * smoothstep(0.35, 0.95, roughness), metalK);
     return env * brdf * occ * fade * SPECULAR_INTENSITY;
 }
 

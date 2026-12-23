@@ -12,8 +12,6 @@ SAMPLER2DARRAY(s_CausticsTexture);
 #ifndef WAVE_WORLD_SIGN
 #define WAVE_WORLD_SIGN -1.0
 #endif
-#define WAVE_SPEED 1.0            // water waves AND caustics
-#define WAVE_WIND 0.5236          // wind direction in radians (30 deg)
 
 // Bilinear fetch of one square tile (origin px, size px) of a layer, wrapped inside the tile:
 // no bleeding into the neighbour tile, smooth even if the engine binds the texture with point sampling.
@@ -38,10 +36,6 @@ vec4 atlasBilinear(vec2 uv, int layer, ivec2 origin, int tile) {
 // Fix 114: CALM WATER. One switch for the water waves AND the caustics (and what bends with them: the refraction, the mirror, the Snell window).
 //   WATER_CALM 1: waves are WATER_CALM_WAVES times their height (0 = a flat surface), everything that moves runs at WATER_CALM_SPEED times its speed,
 //   and the caustics focus WATER_CALM_CAUSTIC times as strongly (a soft, slow pattern instead of sharp racing lines). 0 = the full waves as before.
-#define WATER_CALM 1
-#define WATER_CALM_WAVES 0.0
-#define WATER_CALM_SPEED 0.35
-#define WATER_CALM_CAUSTIC 0.45
 #if WATER_CALM
 #define WAVE_AMP_K WATER_CALM_WAVES
 #define WAVE_TIME_K WATER_CALM_SPEED
@@ -52,8 +46,6 @@ vec4 atlasBilinear(vec2 uv, int layer, ivec2 origin, int tile) {
 #define CAUSTIC_Q_K 1.0
 #endif
 #define WAVE_LAYER 0              // layer of the caustics texture that holds the normal tiles
-#define WAVE_HEIGHT 0.7           // wave height (preview slider "Tinggi gelombang", 0.2 .. 1.5)
-#define WAVE_SLOPE 0.32           // slope scale (preview: g *= h * 0.32)
 #define WAVE_FADE_START 70.0      // blocks: waves start to flatten
 #define WAVE_FADE_END 220.0       // blocks: flat water (no mip maps in the atlas, so far waves would sparkle)
 
@@ -94,12 +86,9 @@ vec3 waveNormalSoft(vec2 p, float t, float soft) {
     return normalize(vec3(-g.x, 1.0, -g.y));
 }
 
-#define CAUSTIC_STRENGTH 1.0       // 0 = off
 #define CAUSTIC_DIRECT_SHARE 0.75  // share of the pixel light that comes from the sun (only that part is modulated)
 #define CAUSTIC_MAX 6.0
-#define CAUSTIC_CONTRAST 1.8       // 1 = as the atlas, higher = brighter lines on darker gaps
 
-#define CAUSTIC_INTENSITY 0.6      // overall caustic strength: surfaces, bed and underwater rays
 
 
 // ---- The ONE caustic function (surfaces, bed and the underwater shafts): GERSTNER caustics --------------------------------

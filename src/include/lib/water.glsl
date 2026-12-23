@@ -11,7 +11,6 @@
 #include "lighting.glsl"
 
 // Koefisien dari sky_water.glsl (1/m; 650, 550, 450 nm)
-#define WATER_TURBIDITY 4.0                               // partikel: besar = air lebih keruh
 #define WATER_A (vec3(0.340, 0.0565, 0.0092) + vec3(0.0002 * WATER_TURBIDITY))   // serapan
 #define WATER_B vec3(0.0008, 0.0019, 0.0045)               // hamburan molekul
 #define WATER_BP (0.002 * WATER_TURBIDITY)                 // hamburan partikel
@@ -43,7 +42,6 @@ float waterEye() {
 }
 
 // Fog air = hamburan tunggal baked (sky_water.glsl). dir = arah sinar (kamera -> piksel).
-#define UW_BRIGHT 2.0             // kecerahan warna air
 #define UW_EYE_DEPTH 10.0         // perkiraan kedalaman kamera (m) saat cahaya di mata habis
 #define UW_UP_DEPTH 4.0           // kedalaman minimum untuk sinar ke atas (batas jarak ke permukaan)
 #define UW_NIGHT_FLOOR vec3(0.0006, 0.0025, 0.0050)
@@ -159,11 +157,11 @@ float waterSurfaceAlpha(vec3 n, vec3 dir, float dist) {
 
 // fix 104: Fresnel of the water surface seen from above + sky visibility. SHARED by DeferredWater (alpha) and DeferredIndirectSpecular (the reflection that is
 // added after the SSR pass), so the two passes agree: the water pass makes the body transparent by (1 - F), the specular pass adds F * reflection.
-#define WATER_SURF_F0 0.02             // real water
-#define WATER_REFL_STRENGTH 1.0        // > 1 = stronger reflection AND more opaque water
 float waterReflFresnel(vec3 n, vec3 dir) {
+    // hanya sudut pandang (dipakai sama oleh pass air dan indirect): kaki pemain = lihat ke bawah = pudar, makin jauh = makin penuh
     float nDotV = clamp01(dot(n, -dir));
-    return clamp01((WATER_SURF_F0 + (1.0 - WATER_SURF_F0) * pow(1.0 - nDotV, 5.0)) * WATER_REFL_STRENGTH);
+    float x = pow(clamp01((1.0 - nDotV) * WATER_FRESNEL_FULL), WATER_FRESNEL_POW);
+    return clamp01((WATER_SURF_F0 + (1.0 - WATER_SURF_F0) * x) * WATER_REFL_STRENGTH);
 }
 // fix 106: no dependence on the ray elevation any more (R.y near 0 = far water near the horizon, side of a water column: that gave a reflection of ZERO
 // while the Fresnel was already ~1 = opaque black). Below the horizon the sky is clamped to the horizon colour (analyticReflSky); only the sky light

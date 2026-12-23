@@ -18,6 +18,7 @@
 #define UW_SSR_FOG 0.0               // fix 109: 0 = no distance fade (fix 108 used 0.08)
 #define UW_SSR_GRAZE 2.0             // fix 109: the SSR weight grows towards grazing angles like the Fresnel does: weight * (1 + (1 - elevation of the ray) * this). At the horizon x3, looking up x1.
 #define INDIRECT_SSR_ALPHA_GAIN 2.5   // fix 105: the confidence of the SSR is thin (edge fade x ray fade x facing); water surface only: alpha * gain, so a hit is not beaten by the sky
+#define METAL_REFL_BOOST_MAX 3.0  // fix 159: batas pengangkat pantulan logam / genangan (lihat reflBoost)
 #define INDIRECT_ANALYTIC_SKY 1 // fix 102: 1 = the sky of every reflection (water, PBR blocks) is the pack's own atmosphere in the reflected direction, in the overworld.
                                 // The sky probe of this pack (sky_probe_deferred_shading.glsl) is a single flat colour, so the default reflection had no gradient, no horizon, no sun glow. 0 = old probe
 #define INDIRECT_DEBUG 0        // 2 = shows the SSR image alone (ssr.rgb * ssr.a, no Fresnel): bright where the SSR pass found a hit.
@@ -192,9 +193,13 @@ void main() {
         vec3 f0 = mix(DEFAULT_F0, albedo, metalness);
 
         vec3 normal = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
+        float roughRaw = roughness;
         applyRainDeferred(data, normal, roughness, skyLightmap, worldPos);
         albedo = toLinear(data.rgb);
         f0 = mix(DEFAULT_F0, albedo, metalness);
+        // fix 159: genangan = permukaan kasar yang dibuat mulus oleh air. Fresnel-nya penuh (F0 lebih tinggi), tidak dipotong
+        float puddleK = step(0.35, roughRaw) * smoothstep(0.35, 0.10, roughness);
+        f0 = mix(f0, max(f0, vec3(WET_PUDDLE_F0)), puddleK);
         setupAtmosphere(SunDir.xyz, 1.0 - clamp(SunColor.r, 0.0, 1.0), 0.0);
 
         float exposure = texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r;
@@ -297,6 +302,12 @@ void main() {
                 reflSky,
                 analyticSky
             );
+            // fix 159: indirectSpecular meredupkan pantulan dengan (1 - sqrt(roughness)). Logam asli tidak kehilangan energi karena roughness
+            // (blur, bukan redup) dan genangan memantul penuh: angkat ke target itu. Tanpa sampel tambahan.
+            float riInd = max(1.0 - sqrt(roughness), 0.05);
+            float reflBoost = mix(1.0, (1.0 - 0.5 * roughness) / riInd, metalness);
+            reflBoost = mix(reflBoost, 1.0 / riInd, puddleK);
+            outColor *= clamp(reflBoost, 1.0, METAL_REFL_BOOST_MAX);
             }
             // DeferredWater then draws over the frame with alpha 0.5 .. 0.65: dst * (1 - alpha). The reflection written here (probe + SSR) is part of dst
             // and came out at 35 .. 50 %, "covered" by the water colour. Put back what the water pass takes away.

@@ -6,8 +6,6 @@
 #define WET_PUDDLE_LEVEL 0.55    // kecil = genangan lebih banyak
 #define WET_PUDDLE_ROUGH 0.05    // jangan 0: roughness 0 dianggap air oleh SSR
 #define WET_FILM_ROUGH 0.65      // pengali roughness lapisan basah tipis
-#define WET_FILM_DARK 0.88       // pengali albedo lapisan basah tipis
-#define WET_PUDDLE_DARK 0.80     // tambahan gelap di genangan
 
 // worley dari atlas rand.png (layer 1, slice pertama 64 px): 4 texelFetch, tanpa hitungan noise
 #include "caustics_atlas.glsl"   // s_CausticsTexture + WorldOrigin

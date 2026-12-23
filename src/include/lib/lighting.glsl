@@ -25,6 +25,9 @@
 #define MOON_LIGHT_COLOR vec3(0.076)
 #define NIGHT_AMBIENT_COLOR vec3(0.0012)
 
+// fix 159: hujan = langit tertutup awan tebal. Matahari tidak punya arah lagi (cahaya langsung nyaris hilang, jadi tidak menimpa pantulan
+// genangan / metal), ambient lebih redup dan lebih abu-abu.
+
 void calcBaseLighting(
     vec3 sunDir,
     vec3 moonDir,
@@ -43,8 +46,9 @@ void calcBaseLighting(
         + MOON_LIGHT_COLOR * skySunTrans(-sd) * night;
     vec3 ambC = skyIrradiance(sd) * SKY_AMBIENT_SCALE + NIGHT_AMBIENT_COLOR * night;
 
-    sunC *= 1.0 - 0.8 * wet;
-    ambC = mix(ambC, vec3(dot(ambC, vec3(0.2125, 0.7154, 0.0721))), 0.7 * wet);
+    sunC *= 1.0 - RAIN_SUN_CUT * wet;
+    ambC = mix(ambC, vec3(dot(ambC, vec3(0.2125, 0.7154, 0.0721))), RAIN_AMBIENT_DESAT * wet);
+    ambC *= 1.0 - RAIN_AMBIENT_DIM * wet;
 
     absorbColor = sunC;
     scatterColor = ambC;

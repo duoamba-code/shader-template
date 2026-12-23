@@ -5,6 +5,7 @@
 uniform vec4 WorldOrigin;
 uniform vec4 Time;
 
+#include "common.glsl"
 #include "water_wave.glsl"
 
 #define FORWARD_CAUSTIC 1

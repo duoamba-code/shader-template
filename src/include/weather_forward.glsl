@@ -1,3 +1,4 @@
+
 #include "lib/taau_utils.glsl"
 #include "lib/bgfx_uniforms.glsl"
 
@@ -58,7 +59,8 @@ void main() {
     v_occlusionHeight = (worldPos.y + (ViewPosition.y - 0.5)) / 255.0;
     vec3 absorbColor, scatterColor;
     calcBaseLighting(SunDir.xyz, MoonDir.xyz, SunColor.r, absorbColor, scatterColor);
-    v_absorbColor = absorbColor;
+    // fix 159: saat hujan cahaya langsung nyaris nol (RAIN_SUN_CUT), garis hujan jadi hitam dan tak terlihat. Tetes dilihat lewat cahaya langit
+    v_absorbColor = absorbColor + scatterColor * RAIN_STREAK_SKY;
 #endif //FORWARD_PBR_TRANSPARENT_PASS
 #if MOTION_ONLY_PASS
 #if NO_OCCLUSION__OFF
@@ -126,7 +128,7 @@ void main() {
 #if NO_VARIETY__OFF
     // rain particles
     albedo.rgb = saturation(albedo.rgb, 0.0);
-    albedo.a *= 0.1;
+    albedo.a *= RAIN_STREAK_ALPHA;
 #endif
 
     uvec4 bytes = uvec4(round(texture(s_OcclusionTexture, v_occlusionUV) * 255.0));

@@ -24,13 +24,14 @@ SAMPLER2D(s_AverageLuminance);   // rata-rata luminansi teradaptasi (LuminanceHi
 
 #include "lib/common.glsl"
 
+uniform vec4 SunColor;   // r = 1 cerah, kecil saat hujan (sama dengan pass cahaya). Kalau engine tidak mengisinya di pass ini nilainya 0 atau 1: tidak ada efek
+
 // Sama dengan tone() di Atmosfer_LUT.html: eksposur tetap, ACES (Narkowicz), gamma 2.2
 #define HTML_EXPOSURE 1.32     // ex di HTML (siang = 1). Naikkan kalau gua / interior terlalu gelap
 
 // Auto exposure (fix 154): eksposur = AE_REF_EXP * (AE_REF_LUM / luminansi)^AE_STRENGTH, dikalibrasi ke siang terang
 // AE_STRENGTH: 0 = eksposur tetap, 1 = semua adegan diratakan sama terang
 #define AE_ENABLED 1
-#define AE_BIAS 2.0            // pengali akhir; satu-satunya angka untuk selera terang / gelap
 #define AE_LUM_MIN 0.02
 #define AE_REF_LUM 2.5         // luminansi siang terang: tampilannya sama seperti fix 153
 #define AE_REF_EXP 0.10
@@ -38,6 +39,13 @@ SAMPLER2D(s_AverageLuminance);   // rata-rata luminansi teradaptasi (LuminanceHi
 #define AE_EXP_MAX 1.5         // batas supaya gua / malam tidak jadi terang
 #define AE_LUM_MAX 8.0
 #define AE_METER 0             // 1 = batang debug luminansi
+#define AE_RAIN_START 0.15     // sama dengan RAIN_START di atmosphere.glsl
+
+// 0 = cerah .. 1 = hujan penuh. SunColor.r <= 0.001 = uniform tidak terisi: dianggap cerah
+float rainMood() {
+    float r = 1.0 - clamp(SunColor.r, 0.0, 1.0);
+    return SunColor.r > 0.001 ? smoothstep(AE_RAIN_START, 0.95, r) : 0.0;
+}
 
 float autoExposure(float avg) {
     if (!(avg > 0.0)) return 0.6 * HTML_EXPOSURE * AE_BIAS;   // data kosong: eksposur tetap seperti sebelumnya
@@ -60,9 +68,9 @@ void main() {
     color = unExposeLighting(color, avgLum);   // back to scene-referred light
 #if AE_ENABLED
     float sceneAvg = texture(s_AverageLuminance, vec2(0.5)).r;
-    color = toneHtml(max(color, vec3(0.0)), autoExposure(sceneAvg));
+    color = toneHtml(max(color, vec3(0.0)), autoExposure(sceneAvg) * mix(1.0, AE_RAIN_BIAS, rainMood()));
 #else
-    color = toneHtml(max(color, vec3(0.0)), 0.6 * HTML_EXPOSURE);
+    color = toneHtml(max(color, vec3(0.0)), 0.6 * HTML_EXPOSURE * mix(1.0, AE_RAIN_BIAS, rainMood()));
 #endif
 
     vec4 overlay = texture(s_RasterizedColor, v_texcoord0);

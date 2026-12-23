@@ -21,8 +21,6 @@
 // engine's temporal AA accumulates the frames into smooth shafts. Set VOL_TEMPORAL 0 for a fixed
 // pattern (no flicker, but visible noise without TAA).
 
-#define VOL_ENABLED 1
-#define VOL_ON_SKY 1             // 1 = berkas juga terlihat di langit (hanya mengurangi haze langit di tempat teduh, tidak menambah warna)
 #define VOL_STEPS 8              // sampel dekat (berkas + visibilitas), 4 = ringan, 8 = halus
 #define VOL_FAR_STEPS 3          // sampel jauh, hanya visibilitas matahari
 #define VOL_SUNVIS_MIN_DIST 24.0 // benda lebih dekat dari ini: kabut jaraknya tidak terlihat
@@ -41,7 +39,6 @@
 #define VOL_CORE_G 0.9076          // tight lobe around the sun
 #define VOL_NIGHT_STRENGTH 0.25  // moon shafts relative to the sun shafts
 #define VOL_CORE_WEIGHT 0.015     // lobus Mie matahari (g sama dengan LUT), hanya di volumetric light
-#define VOL_STRENGTH 0.11        // overall brightness of the shafts
 #define VOL_TEMPORAL 1           // 1 = per frame jitter (needs TAA to be smooth)
 
 

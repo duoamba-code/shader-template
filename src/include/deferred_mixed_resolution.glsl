@@ -326,23 +326,25 @@ SAMPLER2DARRAY(s_ScatteringBuffer);
 // karena pass ini pasti mem-bind rand.png.
 #define PBR_CLOUD_REFL 1
 #define PBR_CLOUD_REFL_MAX_ROUGH 0.35   // lebih kasar dari ini: tidak dihitung
-#define WET_REFL_BOOST 2.0              // kekuatan pantulan genangan
+#define METAL_REFL_MAX_ROUGH 0.60       // logam: pantulan benda / awan sampai roughness ini (bukan logam: PBR_CLOUD_REFL_MAX_ROUGH)
 
 // data / n / roughness sudah termasuk efek basah; rawRough = roughness asli G-buffer
 vec3 pbrCloudReflection(vec4 data, vec3 n, float roughness, float rawRough, float skyLight, vec3 worldPos, vec3 viewDir) {
     if (all(lessThan(data, vec4(EPS_4)))) return vec3(0.0);   // permukaan air: sudah di pass air
-    if (roughness >= PBR_CLOUD_REFL_MAX_ROUGH) return vec3(0.0);
+    float metal = unpackMetalness(data.a);
+    if (roughness >= mix(PBR_CLOUD_REFL_MAX_ROUGH, METAL_REFL_MAX_ROUGH, metal)) return vec3(0.0);
     float occluder = linearstep(0.85, 1.0, skyLight);
     if (occluder <= 0.0) return vec3(0.0);
     // genangan: mulus karena basah (pass SSR tidak melihatnya), jadi benda dipantulkan di sini
     bool puddle = rawRough >= PBR_CLOUD_REFL_MAX_ROUGH;
     vec3 R = reflect(viewDir, n);
-    if (R.y <= 0.03) return vec3(0.0);
-    vec3 f0 = mix(DEFAULT_F0, toLinear(data.rgb), unpackMetalness(data.a));
-    float ri = 1.0 - sqrt(roughness);
-    vec3 weight = envBRDFApprox(f0, roughness, clamp01(dot(-viewDir, n)))
-        * (occluder * ri * smoothstep(0.03, 0.15, R.y));
-    if (puddle) weight *= WET_REFL_BOOST;
+    if (R.y <= (puddle ? 0.0 : 0.03)) return vec3(0.0);
+    vec3 f0 = mix(DEFAULT_F0, toLinear(data.rgb), metal);
+    if (puddle) f0 = max(f0, vec3(WET_PUDDLE_F0));
+    // fix 159: Fresnel genangan tidak dibatasi (tanpa pengali (1 - sqrt(roughness)), tanpa potongan sudut landai); logam tidak meredup oleh roughness
+    float ri = puddle ? 1.0 : mix(1.0 - sqrt(roughness), 1.0 - 0.5 * roughness, metal);
+    float horizon = puddle ? smoothstep(0.0, 0.06, R.y) : smoothstep(0.03, 0.15, R.y);
+    vec3 weight = envBRDFApprox(f0, roughness, clamp01(dot(-viewDir, n))) * (occluder * ri * horizon);
     if (max(weight.r, max(weight.g, weight.b)) < 0.01) return vec3(0.0);
     vec2 hitUv;
     float hitDist;
@@ -367,15 +369,14 @@ bool waterBodyAt(vec2 uv) {
 }
 
 // ---- Refraction + blur of the bed seen through the water (the earlier shader, fix 82) -------------------------------------------------
-#define REFRACT_AMOUNT 1.0         // 1 = physical bend (IOR 1.33), 0 = off
 #define REFRACT_TIME 0.45          // wave speed used for the refraction (1 = same as the surface); small = slow sway
 #define REFRACT_STRENGTH 0.2275    // SEUS: refractAmount 0.125 x refractionAmount 1.82. Screen slide (uv) per unit of wave tilt, divided by the depth of the surface
 #define REFRACT_DEPTH 1.0          // water depth (blocks) that gives the full slide; shallower water slides less
 #define REFRACT_NEAR 1.0           // blocks: the depth divisor never goes below this
-#define REFRACT_ABERR 1            // 1 = SEUS chromatic aberration: R / G / B slide by 1.82 / 2.02 / 2.22 (3 fetches per tap)
+#define REFRACT_ABERR 0            // fix 160: 0 = satu sampel.  1 = SEUS chromatic aberration: R / G / B slide by 1.82 / 2.02 / 2.22 (3 fetches per tap)
 #define REFRACT_ABERR_G 1.1099
 #define REFRACT_ABERR_B 1.2198
-#define REFRACT_BLUR 3.0           // pixels of blur at full depth (0 = off)
+#define REFRACT_BLUR 0.0           // fix 160: 0 = satu sampel (dulu 3.0 = 5 tap).  pixels of blur at full depth (0 = off)
 #define REFRACT_BLUR_DENSITY 0.4   // blur = REFRACT_BLUR * (1 - exp(-water path * this))
 #define REFRACT_BELOW 0.4          // blocks below the surface over which the slide is let in (no cut at the waterline of a shore)
 #define REFRACT_EDGE 0.18          // screen border (uv) over which the bend fades to nothing

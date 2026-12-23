@@ -105,16 +105,20 @@ vec4 getReflectedColor(vec4 hit) {
 #define SSR_STATS_MOVE_PX 0.6   // the colour statistics (neighbours) for the clamp of the history are only made when the pixel moves more than this (a still picture needs no clamp)
 #define SSR_STATS_RADIUS 1      // largest kernel radius of those statistics (the engine value can be larger)
 #define SSR_TEMPORAL_NEW 0.28   // weight of the current frame when the picture is STILL (low = stable, the history is clamped to the neighbourhood: no ghost)
-#define SSR_TEMPORAL_NEW_MOVING 0.80   // ... when the camera / the scene moves: almost raw, no smear
-#define SSR_TEMPORAL_MOVE_PX 3.0       // reprojection shift (pixels) at which a pixel counts as moving (full at this, starts at 1 px: the TAA jitter itself is below that)
+#define SSR_TEMPORAL_NEW_MOVING 0.90   // ... when the camera / the scene moves: almost raw, no smear (fix 152: 0.80 -> 0.90)
+#define SSR_TEMPORAL_MOVE_PX 1.5       // reprojection shift (pixels) at which a pixel counts as moving (full at this, starts at 0.4 px; fix 152: 3.0 -> 1.5)
+// Rejection by COLOUR (fix 152): the history is only trusted where it still looks like the current frame. Moving forward the reflected objects shift against the
+// surface (parallax of the mirror image): the reprojection of the SURFACE cannot know it, so the old colour stayed = the ghost. Where history and current frame differ the new frame wins.
+#define SSR_REJECT_LO 0.12             // relative colour difference at which the history starts to lose weight
+#define SSR_REJECT_HI 0.45             // ... and is dropped completely
+#define SSR_REJECT_ALPHA 0.30          // same with the confidence (hit / no hit)
 #define SSR_NOHIT_KEEP 0.6      // a pixel that lost its hit keeps this share of its last reflection (confidence) for a few frames instead of switching off at once
 #define SSR_TEMPORAL_SIGMA 1.0  // the history is clamped to mean +- this many sigma (smaller = less ghosting)
-#define SSR_STEPS_MIN 112        // most coarse steps (the loop stops at the hit or at the screen edge). fix 117: 192 -> 112, the stride grows faster, the reach is about the same
+#define SSR_STEPS_MAX 48         // fix 153: fixed step budget, the stride follows the ray length (as Mirai does)
 #define SSR_REFINE_MIN 5         // binary search steps (fix 117: 8 -> 5; only the last SSR_REFINE_SURFACE of them read the 4 texel surface depth, the first ones one texel)
 #define SSR_REFINE_SURFACE 2
 #define SSR_STRIDE_MAX_PX 1.5    // first stride, in pixels
-#define SSR_STRIDE_GROWTH 0.06   // every stride is this much (of the first) longer than the one before
-#define SSR_STRIDE_CAP 5.0       // longest stride, in first strides (bounded = far objects are not skipped in bands)
+#define SSR_FAR_HIT_MIN 48.0     // fix 153: on a miss, one sample along the ray at infinity; geometry farther than this (blocks) counts as a hit
 #define SSR_MAX_VIEW_DIST 128.0  // blocks: farther pixels get no SSR (a few pixels on the screen, the cost of a whole ray each)
 #define SSR_REACH_MAX 480.0      // strides: longest ray (was 800)
 // STRETCH: instead of a hole where the ray passes behind an object (thin tree, post, edge: the crossing is rejected), the object's colour is STRETCHED over the gap.
@@ -217,8 +221,8 @@ void main() {
     float ty = rayStepSS.y < 0.0 ? abs(tNeg.y) : tPos.y;
     float tz = rayStepSS.z < 0.0 ? abs(tNeg.z) : tPos.z;
     float tExit = clamp(min(min(tx, ty), tz), 0.0, 4096.0);
-    int stepsCount = max(int(SSRRayMarchingParams.x), SSR_STEPS_MIN);
     float tEnd = max(min(tExit, SSR_REACH_MAX), 1.0);   // end fade stays inside the march
+    float stride = max(1.0, tEnd / float(SSR_STEPS_MAX));
     // linear search; a crossing is refined at once and REJECTED if the ray only passed behind an object, then the march goes on
     float thickness = max(SSRFadingParamsAndThickness.w, SSR_THICKNESS_MIN);
     bool found = false;
@@ -237,8 +241,7 @@ void main() {
     float candT = 0.0;
     float candRatio = 1.0;
     vec3 candCoord = vec3(0.0);
-    for (int i = 1; i <= stepsCount; i++) {
-        float stride = min(1.0 + SSR_STRIDE_GROWTH * float(i), SSR_STRIDE_CAP);
+    for (int i = 1; i <= SSR_STEPS_MAX + 1; i++) {
         t += stride;
         float ts = min(t + (jitter - 1.0) * stride, tEnd);    // jitter as wide as the stride, near and far
         vec3 posSS = rayStartSS + rayStepSS * ts;
@@ -296,6 +299,18 @@ void main() {
         stretchK = mix(1.0, SSR_STRETCH_CONF, smoothstep(0.0, SSR_STRETCH_RATIO, candRatio));
     }
 #endif
+    // fix 153: distant mountains. The march missed: look ONCE where the ray ends up at infinity; far geometry there is the reflection.
+    if (!found && reflectedView.z * viewPos.z > 0.0 && (u_invView * vec4(reflectedView, 0.0)).y > 0.0) {
+        vec2 farUv = (viewToProj(reflectedView * 10000.0, u_proj) * vpScale).xy;
+        if (all(greaterThan(farUv, vec2(0.0))) && all(lessThan(farUv, vpScale.xy))) {
+            float farDepth = sampleDepth(s_GbufferDepth, farUv);
+            if (farDepth < 1.0 && abs(projToLinearDepth(farDepth)) > SSR_FAR_HIT_MIN) {
+                found = true;
+                hitT = 0.0;
+                foundCoord = vec3(farUv, farDepth);
+            }
+        }
+    }
     if (!found) return;
 
     // confidence = min(screen edge fade, end of ray fade, facing of the hit, roughness fade)
@@ -366,7 +381,9 @@ void main() {
             float d0 = sampleDepth(s_GbufferDepth, v_texcoord0);
             vec2 pUV = getPreviousUV(vec3(v_texcoord0 * 2.0 - 1.0, d0));
             vec4 pv = texture(s_PreviousReflectionBuffer, pUV * ViewportScale.zw);
-            if (pv.a > 0.02 && all(greaterThan(pUV, vec2(0.0))) && all(lessThan(pUV, vec2(1.0)))) fragData0 = vec4(pv.rgb, pv.a * SSR_NOHIT_KEEP);
+            // only when the picture is STILL: while moving the old reflection is a ghost, not a hysteresis
+            float mv = length((pUV - v_texcoord0) * ScreenSize.xy);
+            if (mv < 0.4 && pv.a > 0.02 && all(greaterThan(pUV, vec2(0.0))) && all(lessThan(pUV, vec2(1.0)))) fragData0 = vec4(pv.rgb, pv.a * SSR_NOHIT_KEEP);
         }
 #endif
         return;
@@ -374,11 +391,18 @@ void main() {
 
 #if SSR_TEMPORAL_ENABLED
     // reprojection shift of this pixel (pixels): decides about the weight of the new frame AND whether the neighbour statistics are needed at all
-    vec2 prevUV = getPreviousUV(vec3(v_texcoord0 * 2.0 - 1.0, hitData.z * 2.0 - 1.0));
+    // The history lives at the SURFACE point of this pixel (the reflection buffer is one value per surface pixel). It was reprojected with the depth of the HIT
+    // (hitData.z) before: a different point, different shift = the smear when the camera moved. Same convention as getReflectedColor.
+    float d0 = sampleDepth(s_GbufferDepth, v_texcoord0);
+    vec2 prevUV = getPreviousUV(vec3(v_texcoord0 * 2.0 - 1.0, d0));
     float movePx = length((prevUV - v_texcoord0) * ScreenSize.xy);
+    bool prevInside = all(greaterThan(prevUV, vec2(0.002))) && all(lessThan(prevUV, vec2(0.998)));
+    float reject = 0.0;
     if (SSRTemporalAccumulationParams.x > 0.0) {
         vec4 prev = texture(s_PreviousReflectionBuffer, prevUV * ViewportScale.zw);
-        history = prev.a > 0.0 ? prev : reflColor;
+        history = (prev.a > 0.0 && prevInside) ? prev : reflColor;
+        float dCol = length(history.rgb - reflColor.rgb) / (max(length(reflColor.rgb), length(history.rgb)) + 0.08);
+        reject = max(smoothstep(SSR_REJECT_LO, SSR_REJECT_HI, dCol), smoothstep(0.5 * SSR_REJECT_ALPHA, SSR_REJECT_ALPHA * 2.0, abs(history.a - reflColor.a)));
         if (movePx > SSR_STATS_MOVE_PX) {
             // statistics of the reflected colour around this pixel (Welford). ONLY neighbours that have a hit count (black for the others made sigma huge at every edge).
             // A still picture has no ghost to clamp: this loop (9 taps, each a depth fetch and a reprojection) only runs where the pixel moves.
@@ -404,8 +428,9 @@ void main() {
         }
     }
     // still picture: mostly history (stable); moving: mostly the new frame (no smear). The shift of the reprojection says which.
-    float newW = mix(SSR_TEMPORAL_NEW, SSR_TEMPORAL_NEW_MOVING, smoothstep(1.0, SSR_TEMPORAL_MOVE_PX, movePx));
-    fragData0 = mix(history, reflColor, max(newW, SSRTemporalAccumulationParams.w));
+    float newW = mix(SSR_TEMPORAL_NEW, SSR_TEMPORAL_NEW_MOVING, smoothstep(0.4, SSR_TEMPORAL_MOVE_PX, movePx));
+    newW = mix(max(newW, SSRTemporalAccumulationParams.w), 1.0, reject);
+    fragData0 = mix(history, reflColor, newW);
 #else
     // fix 112: no history at all. The picture is the raw result of this frame (hit colour of the previous frame colour buffer at the hit, nothing blended
     // with the previous reflection buffer): what you see is what the march finds, with no smear and no ghost while moving.

@@ -72,6 +72,9 @@ out vec4 fragColor;
 #define WATER_SURFACE_ALPHA 0.5   // Mirai: opacity air dilihat dari luar
 #define WATER_ALPHA_MAX 0.65      // fix 89: alpha dari atas tidak pernah lebih dari ini. Refleksi air (SSR + probe, DeferredIndirectSpecular) sudah ada di scene
                                   // saat pass ini menimpa dengan (1 - alpha); alpha mendekati 1 di air dalam menghapusnya sepenuhnya. 1.0 = perilaku lama.
+#define WATER_SHADE_MIN 0.10      // fix 152: share of the body colour left where the sky light is 0
+#define WATER_SHADE_LO 0.25       // sky light (0..1) below which the water is fully in the shade
+#define WATER_SHADE_HI 0.90       // ... and from which it is fully lit
 #define WATER_CLOUD_SSR_MASK 1    // fix 116: 1 = no clouds where the mirror ray hits the scene (the SSR reflection of trees / shore is NOT painted over by clouds). 0 = old
 #define WATER_CLOUD_HIT_LO 0.05   // march confidence below this = no hit, above HI = clear hit
 #define WATER_CLOUD_HIT_HI 0.35
@@ -122,6 +125,11 @@ void main() {
             rayLen = distance(projToWorld(vec3(v_projPos, depth), u_invViewProj), pos);
             alpha = min(mix(WATER_SURFACE_ALPHA, 1.0, 1.0 - luminance(waterTransmittance(rayLen))), WATER_ALPHA_MAX);
         }
+        // fix 152: the body colour of the water seen from above came from the sun / sky of the CAMERA and ignored where the water is: in the shade of a roof / trees /
+        // an overhang it stayed bright blue, while diving there the water is dark. The sky light of the water pixel (the same value that already hides the sky reflection)
+        // dims it. WATER_SHADE_MIN = what is left in the deepest shade (cave).
+        float skyLmBody = float(texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(gl_FragCoord.xy), 0).a & 0xFFu) / 255.0;
+        color *= mix(WATER_SHADE_MIN, 1.0, smoothstep(WATER_SHADE_LO, WATER_SHADE_HI, skyLmBody));
         color = applyAerial(color, dir, dist) * alpha;
 
         // fix 104: from above, A = F + (1 - F) * alpha: the stronger the Fresnel reflection, the less of the water body / bed shows. The reflection itself

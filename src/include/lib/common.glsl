@@ -20,7 +20,7 @@
 // ---- PBR tunables -------------------------------------------------------
 #define SPECULAR_INTENSITY 1.0       // multiplier for all specular (direct + ambient)
 #define MIN_ROUGHNESS 0.2            // lower = sharper but flickers more with TAA
-#define SPECULAR_MAX 6.0             // hard cap per light, kills TAA fireflies
+#define SPECULAR_MAX 24.0            // hard cap per light, kills TAA fireflies
 
 // ---- Normal-map relief / lighting tunables ------------------------------
 #define NORMAL_STRENGTH 0.90         // >1 exaggerates normal / height maps
@@ -34,7 +34,7 @@
 #define NORMAL_DIRECT_MIX 0.75       // porsi normal map pada cahaya langsung (1 = penuh, 0 = muka rata)
 #define NORMAL_DIRECT_BOOST 1.30     // texel tidak boleh lebih terang dari muka blok x ini ...
 #define NORMAL_DIRECT_HEADROOM 0.10  // ... ditambah ini (menahan garis terang di sisi blok)
-#define DIRECT_SPEC_MAX 1.5          // batas kilau matahari pada blok
+#define DIRECT_SPEC_MAX 8.0          // batas kilau matahari pada blok
 
 // ---- Subsurface ----------------------------------------------------------------------------
 #define FOLIAGE_SUBSURFACE 0.85      // nilai minimum untuk geometri alpha-test (daun, rumput, tanaman)

@@ -117,7 +117,7 @@ vec3 calcDirectionalLightPBR(
     lambert = min(lambert, nlG * NORMAL_DIRECT_BOOST + NORMAL_DIRECT_HEADROOM);
 
     vec3 diffuse = diffuseColor * lambert;
-    vec3 spec = min(specularGGX(normal, viewDir, lightDir, pbrRoughness(roughness), f0), vec3(DIRECT_SPEC_MAX))
+    vec3 spec = hdrLimit(specularGGX(normal, viewDir, lightDir, pbrRoughness(roughness), f0), DIRECT_SPEC_MAX)   // warna logam tidak berubah jadi putih
         * smoothstep(0.0, 0.25, nlG);
 
     // cahaya tembus

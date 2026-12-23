@@ -94,6 +94,12 @@ USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 #include "lib/water.glsl"
 #if SKY_REFL_ATLAS
 #include "lib/sky_view.glsl"
+#include "lib/pbr.glsl"
+
+// kilau matahari / bulan di air (GGX memanjang)
+#define WATER_GLINT_STRENGTH 1.0   // 0 = mati
+#define WATER_GLINT_ROUGH 0.22     // kecil = titik tajam, besar = jalur lebar
+#define WATER_GLINT_MAX 20.0
 #endif
 
 layout(location = 0) in vec2 v_texcoord0;
@@ -259,7 +265,16 @@ void main() {
                 float wVis = waterReflVis(wR, skyLightmap);
                 vec3 wSky = analyticReflSky(wR, wn, 0.0) * wVis;
                 float wSSR = clamp(ssr.a * INDIRECT_SSR_ALPHA_GAIN, 0.0, 1.0);
-                outColor = wF * mix(wSky, ssr.rgb, wSSR) * (1.0 - atmEdge(worldPos, FogAndDistanceControl.z));
+                outColor = wF * mix(wSky, ssr.rgb, wSSR);
+                // tidak ada shadow map di pass ini: dibatasi skylight dan hilang di tempat yang memantulkan benda
+                vec3 sunC, ambC;
+                calcBaseLighting(SunDir.xyz, -SunDir.xyz, SunColor.r, sunC, ambC);
+                vec3 L = gLig.y > 0.0 ? gLig : -gLig;
+                float stretch = mix(3.0, 1.0, smoothstep(0.0, 0.5, L.y));
+                outColor += specularGGXStretched(wn, -worldDir, L, WATER_GLINT_ROUGH, vec3(0.02),
+                        stretch, 0.015, 0.5, WATER_GLINT_MAX)
+                    * sunC * (WATER_GLINT_STRENGTH * occluder * (1.0 - wSSR) * smoothstep(0.0, 0.05, L.y));
+                outColor *= 1.0 - atmEdge(worldPos, FogAndDistanceControl.z);
             } else
             if (!(isWaterSurface && INDIRECT_WATER_ABOVE == 0)) {
             bool analyticSky = INDIRECT_ANALYTIC_SKY == 1 && isOverworld(FogSkyBlend.g);

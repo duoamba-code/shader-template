@@ -242,7 +242,8 @@ void main() {
         vec3 skyColor = vec3(0.0);
         float skyForSpec = 0.0;
         if (isOverworld(FogSkyBlend.g)) {
-            skyColor = v_scatterColor;
+            // pantulan langit sudah ditambahkan DeferredIndirectSpecular (skylight > 0.85): di sini hanya sisanya, supaya tidak dobel
+            skyColor = v_scatterColor * (1.0 - linearstep(0.85, 1.0, skyLightmap));
             skyForSpec = skyLightmap;
         }
         ambientLight += calcAmbientSpecular(

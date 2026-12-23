@@ -20,14 +20,30 @@ void main() {
 SAMPLER2D(s_ColorTexture);
 SAMPLER2D(s_PreExposureLuminance);
 SAMPLER2D(s_RasterizedColor);
+SAMPLER2D(s_AverageLuminance);   // rata-rata luminansi teradaptasi (LuminanceHistogram vanilla)
 
 #include "lib/common.glsl"
 
 // Sama dengan tone() di Atmosfer_LUT.html: eksposur tetap, ACES (Narkowicz), gamma 2.2
 #define HTML_EXPOSURE 1.32     // ex di HTML (siang = 1). Naikkan kalau gua / interior terlalu gelap
 
-vec3 toneHtml(vec3 c) {
-    c *= 0.6 * HTML_EXPOSURE;
+// Auto exposure: key value Krawczyk (2005), sama dengan kurva kompensasi mode 1 vanilla.
+// Terang sedang jadi lebih terang dari gelap (siang > interior > malam), tidak semuanya diratakan jadi abu-abu.
+#define AE_ENABLED 1
+#define AE_BIAS 1.0            // pengali akhir; satu-satunya angka untuk selera terang / gelap
+#define AE_LUM_MIN 0.02        // di bawah ini eksposur tidak naik lagi (gua tetap gelap)
+#define AE_LUM_MAX 8.0
+#define AE_METER 1             // batang kiri atas: hijau = luminansi terbaca, merah = tidak ada data. 0 = mati
+
+float autoExposure(float avg) {
+    if (!(avg > 0.0)) return 0.6 * HTML_EXPOSURE;   // data kosong: eksposur tetap seperti sebelumnya
+    float l = clamp(avg, AE_LUM_MIN, AE_LUM_MAX);
+    float key = 1.03 - 2.0 / (2.0 + 0.4342945 * log(l + 1.0));
+    return key / l * AE_BIAS;
+}
+
+vec3 toneHtml(vec3 c, float exposure) {
+    c *= exposure;
     c = clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
     return pow(c, vec3(1.0 / 2.2));
 }
@@ -39,10 +55,26 @@ void main() {
     vec3 color = texture(s_ColorTexture, v_texcoord0).rgb;
     float avgLum = texture(s_PreExposureLuminance, vec2(0.5)).r;
     color = unExposeLighting(color, avgLum);   // back to scene-referred light
-    color = toneHtml(max(color, vec3(0.0)));
+#if AE_ENABLED
+    float sceneAvg = texture(s_AverageLuminance, vec2(0.5)).r;
+    color = toneHtml(max(color, vec3(0.0)), autoExposure(sceneAvg));
+#else
+    color = toneHtml(max(color, vec3(0.0)), 0.6 * HTML_EXPOSURE);
+#endif
 
     vec4 overlay = texture(s_RasterizedColor, v_texcoord0);
     color = mix(color, overlay.rgb, overlay.a);
+
+#if AE_ENABLED && AE_METER
+    // panjang batang: log2 luminansi dari -8 (kiri) sampai +4 (ujung), garis putih = 1.0
+    vec2 m = vec2(v_texcoord0.x, v_texcoord0.y);
+    if (m.x < 0.3 && m.y < 0.015) {
+        float v = m.x / 0.3;
+        float len = sceneAvg > 0.0 ? clamp((log2(sceneAvg) + 8.0) / 12.0, 0.01, 1.0) : 1.0;
+        color = v < len ? (sceneAvg > 0.0 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)) : vec3(0.0);
+        if (abs(v - 8.0 / 12.0) < 0.004) color = vec3(1.0);
+    }
+#endif
 
     fragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
 }

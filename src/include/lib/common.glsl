@@ -59,20 +59,20 @@
 #define CLOUD_DENSITY 0.15                 // Tebalnya awan
 #define VOL_ENABLED 1                      // 1 = berkas cahaya hidup, 0 = mati
 #define VOL_ON_SKY 1                       // 1 = berkas juga terlihat di langit
-#define VOL_STRENGTH 0.41                  // Terang berkas cahaya
+#define VOL_STRENGTH 0.11                  // Terang berkas cahaya
 
 // ---------------- HUJAN dan GENANGAN ----------------
 #define RAIN_SUN_CUT 0.96                  // Cahaya matahari yang hilang saat hujan (0..1)
 #define RAIN_AMBIENT_DIM 0.38              // Cahaya langit yang hilang saat hujan (0..1)
 #define RAIN_AMBIENT_DESAT 0.85            // Seberapa abu-abu saat hujan
 #define RAIN_SKY_DIM 0.40                  // Terang langit saat hujan
-#define FOG_EXT_RAIN 0.014                // Tebal kabut hujan
-#define AE_RAIN_BIAS 0.40                  // Terang gambar saat hujan
+#define FOG_EXT_RAIN 0.0014                // Tebal kabut hujan
+#define AE_RAIN_BIAS 0.60                  // Terang gambar saat hujan
 #define RAIN_STREAK_SKY 2.2                // Terang garis hujan
 #define RAIN_STREAK_ALPHA 0.55             // Jelasnya garis hujan
 #define WET_FILM_DARK 0.78                 // Gelapnya tanah basah (1 = tidak gelap)
 #define WET_PUDDLE_DARK 0.45               // Gelapnya genangan
-#define WET_PUDDLE_F0 0.2                 // Pantulan genangan
+#define WET_PUDDLE_F0 0.08                 // Pantulan genangan
 
 // ---------------- BLOK: PBR dan relief ----------------
 #define POM_ENABLED 0                      // 1 = relief 3D (parallax) hidup

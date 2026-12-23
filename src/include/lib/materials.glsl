@@ -6,8 +6,8 @@
 #endif
 
 // ---- Parallax occlusion mapping (terrain prepass, textures that have a heightmap) ----------
-#ifndef POM_ENABLED
-#endif
+// POM_ENABLED and POM_DEPTH are set in common.glsl (forward passes need it from here).
+#include "lib/common.glsl"
 #define POM_MIN_STEPS 6         // ray-march layers when the shift is tiny (the binary refine makes the hit exact)
 #define POM_MAX_STEPS 24        // ray-march layers at grazing angles
 #define POM_STEPS_PER_TEXEL 0.47 // layers per texel of parallax shift (more shift in texels = more layers)

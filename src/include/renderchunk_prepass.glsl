@@ -248,6 +248,7 @@ void main() {
 
 #if GEOMETRY_PREPASS_ALPHA_TEST_PASS
     if (albedo.a < 0.5) discard;
+    if (mers.r < 0.01) mers.a = max(mers.a, FOLIAGE_SUBSURFACE);   // daun / tanaman: subsurface terus
 #if ALPHA_FACING_DEBUG
     albedo.rgb = gl_FrontFacing ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
 #endif

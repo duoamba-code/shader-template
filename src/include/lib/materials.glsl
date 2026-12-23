@@ -2,17 +2,17 @@
 #define MATERIALS_INCLUDED
 
 #ifndef NORMAL_STRENGTH
-#define NORMAL_STRENGTH 1.25
+#define NORMAL_STRENGTH 0.90
 #endif
 
 // ---- Parallax occlusion mapping (terrain prepass, textures that have a heightmap) ----------
 #ifndef POM_ENABLED
 #define POM_ENABLED 1
 #endif
-#define POM_DEPTH 0.10          // depth of the surface in blocks (1.0 = a full block)
+#define POM_DEPTH 0.15          // depth of the surface in blocks (1.0 = a full block)
 #define POM_MIN_STEPS 6         // ray-march layers when the shift is tiny (the binary refine makes the hit exact)
 #define POM_MAX_STEPS 40        // ray-march layers at grazing angles
-#define POM_STEPS_PER_TEXEL 0.7 // layers per texel of parallax shift (more shift in texels = more layers)
+#define POM_STEPS_PER_TEXEL 0.47 // layers per texel of parallax shift (more shift in texels = more layers)
 #define POM_HIRES_BLUR 0.5      // blur of the height lookups on 64x+ textures (mip bias per doubling above 32px)
 #define POM_REFINE_STEPS 5      // binary search steps after the linear search (exact hit, no banding)
 #define POM_FADE_START 16.0     // blocks: full effect up to here
@@ -66,7 +66,7 @@
 #define POM_SHADOW_STEPS_NORMAL 5  // same for normal-only textures (every step costs DIRS*SAMPLES taps)
 #define POM_SHADOW_SOFT 7.0        // penumbra: higher = harder edge, lower = softer
 #define POM_SHADOW_STRENGTH 1.0    // 0 = off .. 1 = shadowed texels get no direct light
-#define POM_SHADOW_NORMAL_TILT 1.4 // how far the normal of a shadowed texel is turned away from the light
+#define POM_SHADOW_NORMAL_TILT 1.0 // how far the normal of a shadowed texel is turned away from the light
 
 #define POM_NORMAL_ONLY 1       // 1 = also fake depth for textures that only have an RGB normal map
 #define POM_NORMAL_ONLY_DEPTH 1.0 // depth multiplier (x POM_DEPTH) for those textures
@@ -103,7 +103,7 @@
 // so the lighting pass shades the sides of the relief that face away from the sun. Needs no light direction in the prepass.
 #define POM_RELIEF 1
 #define POM_RELIEF_MAX_PX 64.0        // tiles up to this size
-#define POM_RELIEF_STRENGTH 0.8
+#define POM_RELIEF_STRENGTH 0.45
 #define POM_RELIEF_ENC 0.4            // weight when the pack already has edge encoded normals (they carry the edges too)
 #define POM_RELIEF_OTHER 0.7          // weight for heightmap / RGB normal sources
 #define POM_DEBUG_SHADOW 0            // 1 = show the POM self shadow factor (white = lit, dark = shadowed)
@@ -157,6 +157,10 @@ float packMetalnessSubsurface(float metalness, float subsurface) {
 
 float unpackMetalness(float metalnessSubsurface) {
     return clamp(255.0 / 127.0 * (metalnessSubsurface - 128.0 / 255.0), 0.0, 1.0);
+}
+
+float unpackSubsurface(float metalnessSubsurface) {
+    return clamp(255.0 / 127.0 * (127.0 / 255.0 - metalnessSubsurface), 0.0, 1.0);
 }
 
 vec3 calcNormalFromHeightmap(sampler2D heightmapTex, vec2 heightmapUV) {
@@ -840,7 +844,7 @@ vec2 pomParallax(
     int maxSteps = fromNormal ? POM_NORMAL_MAX_STEPS : (fromEnc ? POM_ENC_MAX_STEPS : POM_MAX_STEPS);
     // low-res tiles: a layer never moves more than one texel (1-texel features of pixel art must not be skipped);
     // fewer layers with distance, the binary search below makes the hit exact anyway
-    float spt = tile.tilePx.x <= 32.0 ? 1.0 : POM_STEPS_PER_TEXEL;
+    float spt = tile.tilePx.x <= 32.0 ? 0.67 : POM_STEPS_PER_TEXEL;
     float distK = 1.0 - 0.25 * smoothstep(8.0, POM_FADE_END, dist);
     int steps = int(clamp((shiftPx * spt + 0.5) * distK, float(POM_MIN_STEPS), float(maxSteps)));
     float layer = 1.0 / float(steps);

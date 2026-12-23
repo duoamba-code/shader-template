@@ -23,13 +23,27 @@
 #define SPECULAR_MAX 6.0             // hard cap per light, kills TAA fireflies
 
 // ---- Normal-map relief / lighting tunables ------------------------------
-#define NORMAL_STRENGTH 1.25         // >1 exaggerates normal / height maps
+#define NORMAL_STRENGTH 0.90         // >1 exaggerates normal / height maps
 #define USE_VANILLA_AO 0             // 0 = vanilla AO removed (ambient + specular occlusion)
 #define DIRECT_DIFFUSE_LAMBERT 1     // 1 = true Lambert on the normal-mapped normal, 0 = soft wrap
-#define RELIEF_BLOCK_STRENGTH 0.85   // how strongly bumps facing away from the light block it
+#define RELIEF_BLOCK_STRENGTH 0.45   // how strongly bumps facing away from the light block it
 #define SHADOW_LAMBERT_STRENGTH 0.55 // sky ambient inside shadow is multiplied by Lambert (0 = off)
 #define SHADOW_SKY_KEEP 0.60         // share of the sky ambient that is left INSIDE shadow (0.60 = shadows 40% darker; 1 = unchanged)
 #define HEMI_AMBIENT_STRENGTH 0.90   // normal-based sky ambient (replaces vanilla face shading)
+
+#define NORMAL_DIRECT_MIX 0.75       // porsi normal map pada cahaya langsung (1 = penuh, 0 = muka rata)
+#define NORMAL_DIRECT_BOOST 1.30     // texel tidak boleh lebih terang dari muka blok x ini ...
+#define NORMAL_DIRECT_HEADROOM 0.10  // ... ditambah ini (menahan garis terang di sisi blok)
+#define DIRECT_SPEC_MAX 1.5          // batas kilau matahari pada blok
+
+// ---- Subsurface ----------------------------------------------------------------------------
+#define FOLIAGE_SUBSURFACE 0.85      // nilai minimum untuk geometri alpha-test (daun, rumput, tanaman)
+#define FOLIAGE_SSS_WRAP 0.38        // cahaya tembus pada daun, berlaku sepanjang hari
+#define FOLIAGE_SSS_BACK 0.45        // tambahan saat melihat daun membelakangi matahari
+#define NOON_SIDE_SSS 0.30           // isian sisi samping blok saat matahari di atas (0 = mati)
+#define NOON_SUN_Y0 0.65             // mulai berlaku pada tinggi matahari ini ...
+#define NOON_SUN_Y1 0.92             // ... penuh pada tinggi ini
+#define SSS_SHADOW_OFFSET 0.07       // blok: geser titik baca bayangan keluar dari muka
 
 // ---- Light balance / exposure / look ------------------------------------
 // Scene-referred (HDR) light levels. The sun is ~10x stronger than the sky ambient, so shadows are
@@ -47,10 +61,10 @@
 #define EXPOSURE_TARGET 0.35         // luminance that is left unchanged (higher = darker image)
 #define EXPOSURE_ADAPT 0.55          // 0 = off, 1 = full normalisation
 #define EXPOSURE_MIN 0.6
-#define EXPOSURE_MAX 1.5
+#define EXPOSURE_MAX 1.30
 
 // Tonemap: Uncharted-2 (Hable) filmic curve, warm white balance.
-#define TONEMAP_EXPOSURE_BIAS 2.0    // image brightness
+#define TONEMAP_EXPOSURE_BIAS 1.85    // image brightness
 #define TONEMAP_SATURATION 1.06
 #define WARM_WHITE_BALANCE vec3(1.05, 1.0, 0.90)
 

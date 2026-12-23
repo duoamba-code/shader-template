@@ -59,6 +59,7 @@ vec3 applyForwardShading(
             DirectionalLightSourceWorldSpaceDirection.xyz,
             absorbColor,
             lightmap.g,
+            mers.a,
             shadowOut,
             lambertOut
         );

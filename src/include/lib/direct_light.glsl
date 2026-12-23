@@ -90,20 +90,43 @@ vec3 calcDirectionalLightPBR(
     vec3 lightDir,
     vec3 absorbColor,
     float skyLightmap,
+    float subsurface,
     out float shadowOut,
     out float lambertOut
 ) {
-    float shadowMap = calcDirectionalShadow(worldPos, nGeo, lightDir, skyLightmap);
+    // subsurface: daun selalu; sisi samping blok hanya saat matahari (bukan bulan) tinggi
+    float noon = smoothstep(NOON_SUN_Y0, NOON_SUN_Y1, lightDir.y) * smoothstep(0.2, 1.0, luminance(absorbColor));
+    float side = (1.0 - smoothstep(0.2, 0.6, abs(nGeo.y))) * (1.0 - subsurface);
+    float noonSide = noon * side;
+    float sssAmount = max(subsurface, noonSide);
+
+    // muka yang sejajar sinar: shadow map tidak stabil, jadi piksel SSS dibaca sedikit di luar muka dengan bias searah cahaya
+    bool useSss = sssAmount > 0.01;
+    vec3 shadowPos = useSss ? worldPos + nGeo * SSS_SHADOW_OFFSET : worldPos;
+    vec3 shadowN = useSss ? normalize(mix(nGeo, lightDir, sssAmount)) : nGeo;
+    float shadowMap = calcDirectionalShadow(shadowPos, shadowN, lightDir, skyLightmap);
     float shadow = shadowMap * calcReliefBlock(normal, nGeo, lightDir);
-    float lambert = diffuseDirect(normal, lightDir);
+
+    float nlG = clamp01(dot(nGeo, lightDir));
+    float lambert = mix(nlG, diffuseDirect(normal, lightDir), NORMAL_DIRECT_MIX);
+    lambert = min(lambert, nlG * NORMAL_DIRECT_BOOST + NORMAL_DIRECT_HEADROOM);
 
     vec3 diffuse = diffuseColor * lambert;
-    vec3 spec = specularGGX(normal, viewDir, lightDir, pbrRoughness(roughness), f0);
+    vec3 spec = min(specularGGX(normal, viewDir, lightDir, pbrRoughness(roughness), f0), vec3(DIRECT_SPEC_MAX))
+        * smoothstep(0.0, 0.25, nlG);
 
-    shadowOut = shadow;
-    lambertOut = lambert;
+    // cahaya tembus
+    float back = clamp01(dot(-viewDir, lightDir));
+    back *= back;
+    back *= back;
+    float leaf = subsurface * (FOLIAGE_SSS_WRAP * (1.0 - 0.6 * lambert) + FOLIAGE_SSS_BACK * back);
+    float fill = noonSide * NOON_SIDE_SSS * mix(0.6, 1.0, clamp01(dot(normal, nGeo)));
+    vec3 sss = diffuseColor * ((leaf + fill) * shadowMap);
 
-    return absorbColor * (diffuse + spec) * shadow
+    shadowOut = shadowMap;
+    lambertOut = max(lambert, sssAmount * 0.7);   // ambient di dalam bayangan juga tidak jatuh gelap
+
+    return absorbColor * ((diffuse + spec) * shadow + sss)
         + diffuseColor * calcPenumbraBand(lambert, shadow, absorbColor);
 }
 

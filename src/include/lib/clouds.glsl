@@ -6,16 +6,16 @@
 
 #define CLOUD_ENABLED 1
 #define CLOUD_LAYER 1.0          // 0 = first tile, 1 = second tile
-#define CLOUD_BASE_Y 320.0       // cloud base (world height, blocks)
+#define CLOUD_BASE_Y 440.0       // cloud base (world height, blocks)
 // Faster approach: the cloud layer sinks while the player climbs, so it comes to meet the player sooner.
 //   at CLOUD_REF_Y (ground level) the layer is exactly where CLOUD_BASE_Y says, nothing changes;
 //   at CLOUD_REACH_Y the cloud base is level with the player (the clouds sit around you).
 // Set CLOUD_REACH_Y = CLOUD_BASE_Y to turn it off. The whole layer moves, so it stays consistent for every ray.
 #define CLOUD_REF_Y 64.0
-#define CLOUD_REACH_Y 200.0
+#define CLOUD_REACH_Y 360.0
 #define CLOUD_SINK_MAX 500.0      // blocks the layer can sink at most
 #define CLOUD_UNITS 2.0          // cloud units per block: lower = bigger clouds
-#define CLOUD_THICK 1120.0       // thickness in cloud units (/ CLOUD_UNITS = blocks)
+#define CLOUD_THICK 1064.0       // thickness in cloud units (/ CLOUD_UNITS = blocks)
 #define CLOUD_DETAIL 0.16        // fbm erosion of the edges
 #define CLOUD_TEXTURE 0.08       // fbm light / dark variation on the cloud body (0 = flat)
 #define CLOUD_SHAFT_STRENGTH 0.05 // light beams between clouds (0 = off)
@@ -30,7 +30,7 @@
 #define CLOUD_REFL_STEPS 16      // cheaper march for reflections
 #define CLOUD_REFL_LSTEPS 2
 #define CLOUD_RAY_BLOCK 0.9      // how strongly clouds block the light shafts (0..1)
-#define CLOUD_MAXDIST 8000.0
+#define CLOUD_MAXDIST 9500.0
 #define CLOUD_SUN_PEAK_LOW 2.0     // luminance of the background where the "sun peak" blocking starts ...
 #define CLOUD_SUN_PEAK_HIGH 6.0    // ... and where it is complete (sky ~1 - 3, glare and disc above)
 #define CLOUD_SUN_PEAK_FADE 0.25   // how much of the cloud distance fade the sun peak follows (0 = clouds always hide it)
@@ -41,19 +41,32 @@
 #define CLOUD_BILLOW 0.45          // height of the 3D Worley bumps (0 = off)
 #define CLOUD_BILLOW_SIZE 0.34     // size of the bumps (smaller = finer)
 #define CLOUD_BILLOW_SHADE 0.5     // darker creases between the bumps
-#define CLOUD_SUN 2.6              // sunlight on the clouds (scene units)
+#define CLOUD_SUN 2.7              // sunlight on the clouds (scene units)
 #define CLOUD_AMBIENT 1.0
+#define CLOUD_MS1 0.35             // cahaya hamburan ganda (dulu 0.55): kecil = sisi teduh lebih gelap
+#define CLOUD_MS2 0.08             // lantai cahaya paling dalam (dulu 0.25)
+#define CLOUD_AMB_BOTTOM 0.34      // ambient di dasar awan (dulu 0.5)
+#define CLOUD_AMB_TOP 0.78         // ambient di puncak awan (dulu 1.0)
+#define CLOUD_SKY_BLEND 0.16       // porsi warna langit di belakang yang menyatu ke awan (0 = mati)
+#define CLOUD_WHITE_KNEE 1.8       // terang awan di atas ini ditekan halus (lebih kecil = putih lebih terkontrol)
+#define CLOUD_SHAFT_PLANE 0.2      // ketinggian (0..1 dalam lapisan) yang dipakai berkas untuk membaca celah awan
+#define CLOUD_SHAFT_MAXDIST 1800.0 // blok: panjang maksimum sampel berkas
 #define CLOUD_SKY_AMBIENT 0.35   // irradiance langit baked -> ambient awan
+#define CLOUD_LOW_Y0 0.10          // matahari di bawah tinggi ini: cahaya awan penuh mengikuti area Mie (sunrise / sunset)
+#define CLOUD_LOW_Y1 0.45          // di atas ini: pencahayaan siang biasa
+#define CLOUD_LOW_AWAY 0.07        // cahaya matahari pada awan yang jauh dari matahari saat rendah (kecil = tidak bocor)
+#define CLOUD_LOW_NEAR 0.45        // ... pada awan di sekitar matahari
+#define CLOUD_PHASE_MAX 1.9        // batas silver lining supaya tidak silau
 #define CLOUD_AMBIENT_NIGHT vec3(0.012, 0.016, 0.028)
-#define CLOUD_SHADOW 2.2           // self shadow strength: higher = darker shaded side
-#define CLOUD_AIR 0.000045         // fade into the sky with distance
+#define CLOUD_SHADOW 3.0           // self shadow strength: higher = darker shaded side
+#define CLOUD_AIR 0.000049         // fade into the sky with distance
 #define CLOUD_WIND vec2(24.0, 9.0)   // unit / s (2 unit = 1 blok)
 #define CLOUD_CHURN 5.0             // speed of the noise moving inside the clouds
 #define CLOUD_POS_MODE 0            // camera xz source: 0 = WorldOrigin, 1 = CameraPosition
 #define CLOUD_EVO 30.5             // T4_WL_EVO
 #define CLOUD_EVO_SCALE 0.5       // speed of the shape change (higher = faster)
 #define CLOUD_DEBUG_GRID 0         // 1 = 64 block grid on the cloud base: it must stay still while you walk
-#define CLOUD_BOUNCE 0.35
+#define CLOUD_BOUNCE 0.20
 #define CLOUD_WARP 260.0           // domain warp strength (cloud units)
 #define CLOUD_COVERAGE_RAIN 0.85   // coverage in full rain
 
@@ -222,20 +235,25 @@ float cloudShafts(vec3 rd, vec3 ld, vec2 fragCoord, vec2 jitter, float maxDist) 
     float glow = c * c * c * c;
     glow = max(glow - 0.05, 0.0) / 0.95;    // jauh dari matahari: tidak dihitung, tanpa garis batas
     if (CLOUD_SHAFT_STRENGTH <= 0.0 || glow <= 0.0 || ld.y < 0.01) return 0.0;
+    // Sampel dibentang dari kamera sampai titik sinar pandang MENEMBUS lapisan awan. Diproyeksikan ke arah matahari,
+    // ujung-ujungnya = bayangan awan di kamera dan awan yang terlihat di piksel ini, jadi berkas sejajar dengan celahnya.
+    float planeY = CLOUD_THICK * CLOUD_SHAFT_PLANE;
+    float below = planeY - clLocal(vec3(0.0)).y;            // unit awan dari kamera ke bidang
+    if (below <= 0.0) return 0.0;                           // kamera di atas lapisan
+    float tPlane = rd.y > 1e-3 ? below / (rd.y * CLOUD_UNITS) : CLOUD_SHAFT_MAXDIST;
+    float tEnd = min(min(tPlane, maxDist), CLOUD_SHAFT_MAXDIST);
+    float seg = tEnd / 4.0;
     float rnd = clBlue(fragCoord, jitter);
     float lit = 0.0;
     for (int i = 0; i < 4; i++) {
-        float t = 40.0 + 165.0 * (float(i) + rnd);
-        float open = clamp((maxDist - t) / 165.0, 0.0, 1.0);   // nothing is lit behind a surface
-        if (open <= 0.0) break;
-        vec3 p = clLocal(rd * t);
-        // where the sun ray from this point crosses the cloud layer (the field wraps, so long distances are fine)
-        vec2 q = p.xz + ld.xz * (max(CLOUD_THICK * 0.2 - p.y, 0.0) / max(ld.y, 0.05));
-        vec3 w = vec3(q.x, CLOUD_THICK * 0.2, q.y);
-        float cover = clamp(clShape(w, 0.2, 0.0) / CLOUD_DENSITY * 2.0, 0.0, 1.0);
-        lit += open * (1.0 - cover);
+        vec3 p = clLocal(rd * (seg * (float(i) + rnd)));
+        vec2 q = p.xz + ld.xz * (max(planeY - p.y, 0.0) / max(ld.y, 0.05));
+        float cover = clamp(clShape(vec3(q.x, planeY, q.y), CLOUD_SHAFT_PLANE, 0.0) / CLOUD_DENSITY * 2.0, 0.0, 1.0);
+        lit += 1.0 - cover;
     }
-    return glow * lit / 4.0 * CLOUD_SHAFT_STRENGTH;
+    float nearFade = smoothstep(0.0, 500.0, tEnd);          // benda dekat menutup hampir seluruh berkas
+    float horizon = smoothstep(0.0, 0.12, below / CLOUD_THICK);
+    return glow * lit / 4.0 * nearFade * horizon * CLOUD_SHAFT_STRENGTH;
 }
 
 // How much of what lies behind stays visible through the clouds of the last applyClouds() ray (1 = no cloud).
@@ -266,6 +284,13 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
     float c = dot(rd, ld);
     float phase = mix(0.96 / (12.566 * pow(1.04 + 0.4 * c, 1.5)),
                       0.36 / (12.566 * pow(1.64 - 1.6 * c, 1.5)), 0.7);
+
+    // sunrise / sunset: warna matahari hanya kuat di area Mie sekitar matahari
+    float lowSun = 1.0 - smoothstep(CLOUD_LOW_Y0, CLOUD_LOW_Y1, ld.y);
+    float mieArea = smoothstep(-0.1, 1.0, c);
+    mieArea *= mieArea;
+    float sunWeight = mix(0.3, mix(CLOUD_LOW_AWAY, CLOUD_LOW_NEAR, mieArea), lowSun)
+        + min(CLOUD_FORWARD * phase, CLOUD_PHASE_MAX);
 
     float rnd = clBlue(fragCoord, jitter);
     vec3 sum = vec3(0.0);
@@ -323,9 +348,9 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
         }
         od *= CLOUD_SHADOW;
         // direct light + a weak, deeper reaching multiple scattering term
-        float lt = 1.1 * exp(-od) + 0.55 * exp(-od * 0.35) + 0.25 * exp(-od * 0.1);
+        float lt = 1.1 * exp(-od) + CLOUD_MS1 * exp(-od * 0.35) + CLOUD_MS2 * exp(-od * 0.1);
 
-        vec3 rad = lt * sunCol * (0.3 + CLOUD_FORWARD * phase) + mix(0.5, 1.0, smoothstep(0.0, 0.7, hf)) * amb
+        vec3 rad = lt * sunCol * sunWeight + mix(CLOUD_AMB_BOTTOM, CLOUD_AMB_TOP, smoothstep(0.0, 0.7, hf)) * amb
             + bounced * clamp01(1.0 - lt) * CLOUD_BOUNCE * dens * 1.5;
         rad *= vec3(0.95, 0.97, 1.0) * tex;
         float st = exp(-dens * CLOUD_EXT * stride);
@@ -340,6 +365,13 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
     trans = 1.0 - opacity;
     if (opacity <= 0.001) return back;
     float dC = dSum / opacity;
+    // putih ditekan halus, lalu sedikit warna langit di belakangnya supaya awan menyatu
+    float cloudLum = luminance(sum) / opacity;
+    if (cloudLum > CLOUD_WHITE_KNEE) {
+        float over = cloudLum - CLOUD_WHITE_KNEE;
+        sum *= (CLOUD_WHITE_KNEE + over / (1.0 + over / CLOUD_WHITE_KNEE)) / cloudLum;
+    }
+    sum = mix(sum, min(back, vec3(1.5)) * opacity, CLOUD_SKY_BLEND);
     float fade = max(1.0 - exp(-dC * CLOUD_AIR), smoothstep(0.65, 1.0, dC / CLOUD_MAXDIST));
     gCloudViewT = mix(trans, 1.0, fade);
     // The sun / moon disc and its glare are 10 - 30x brighter than the sky, so the thin cloud edges (trans 0.2 - 0.6) and the

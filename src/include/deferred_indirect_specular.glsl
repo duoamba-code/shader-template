@@ -87,6 +87,7 @@ SAMPLER2D(s_SceneDepth);
 SAMPLER2D(s_SSRTexture);
 USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 
+#define ATMOS_TEXTURE 1
 #include "lib/materials.glsl"
 #include "lib/ibl.glsl"
 #include "lib/space_transf.glsl"
@@ -245,7 +246,7 @@ void main() {
                 float wVis = waterReflVis(wR, skyLightmap);
                 vec3 wSky = analyticReflSky(wR, wn, 0.0) * wVis;
                 float wSSR = clamp(ssr.a * INDIRECT_SSR_ALPHA_GAIN, 0.0, 1.0);
-                outColor = wF * mix(wSky, ssr.rgb, wSSR);
+                outColor = wF * mix(wSky, ssr.rgb, wSSR) * (1.0 - atmEdge(worldPos, FogAndDistanceControl.z));
             } else
             if (!(isWaterSurface && INDIRECT_WATER_ABOVE == 0)) {
             bool analyticSky = INDIRECT_ANALYTIC_SKY == 1 && isOverworld(FogSkyBlend.g);

@@ -285,6 +285,7 @@ SAMPLER2D(s_Normal);
 USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 uniform vec4 FogSkyBlend;
 
+#define ATMOS_TEXTURE 1
 #include "lib/common.glsl"
 #include "lib/space_transf.glsl"
 #include "lib/lighting.glsl"
@@ -416,6 +417,10 @@ void main() {
         outColor = calcSkyOrFogColor(viewDir);
     } else if (!waterBody) {
         outColor = applyAerial(outColor, viewDir, dist);
+        if (isOverworld(FogSkyBlend.g)) {
+            float edge = atmEdge(worldPos, FogAndDistanceControl.z);
+            if (edge > 0.0) outColor = mix(outColor, calcSkyColor(viewDir), edge);
+        }
     }
     // dasar air dilihat dari luar: extinction = pass WaterExtinction, fog = pass DeferredWater
 

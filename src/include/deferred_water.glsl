@@ -52,6 +52,7 @@ SAMPLER2D(s_Normal);
 SAMPLER2D(s_ColorMetalnessSubsurface);
 USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 
+#define ATMOS_TEXTURE 1
 #include "lib/common.glsl"
 #include "lib/space_transf.glsl"
 #include "lib/sky_view.glsl"
@@ -156,6 +157,13 @@ void main() {
         }
 #endif
         alpha = F + (1.0 - F) * alpha;
+        if (isOverworld(FogSkyBlend.g)) {
+            float edge = atmEdge(pos, FogAndDistanceControl.z);
+            if (edge > 0.0) {
+                color = mix(color, calcSkyColor(dir), edge);
+                alpha = mix(alpha, 1.0, edge);
+            }
+        }
     }
 
     // Under water the final pass already adds the shafts to EVERY pixel (water surface seen from below included): adding them here as well doubled them.

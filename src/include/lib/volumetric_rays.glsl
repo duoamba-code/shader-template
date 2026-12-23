@@ -22,7 +22,7 @@
 // pattern (no flicker, but visible noise without TAA).
 
 #define VOL_ENABLED 1
-#define VOL_ON_SKY 0             // 0 = langit murni seperti HTML, 1 = volumetric light juga ditambahkan ke langit
+#define VOL_ON_SKY 1             // 0 = langit murni seperti HTML, 1 = volumetric light juga ditambahkan ke langit
 #define VOL_STEPS 12             // shadow map lookups per pixel (8 = fast, 16 = clean)
 #define VOL_MAX_DIST 48.0        // blocks: how far the haze is marched (sky pixels march this far)
 #define VOL_DENSITY 0.012        // haze density per block
@@ -38,12 +38,7 @@
 #define VOL_STRENGTH 0.11        // overall brightness of the shafts
 #define VOL_TEMPORAL 1           // 1 = per frame jitter (needs TAA to be smooth)
 
-// sky tint of the air shafts by day = hue of the baked sky irradiance
-#define VOL_SKY_MIX 0.65                      // 0 = sun colour only, 1 = zenith colour only
 
-#define VOL_SUN_WHITE 0.75       // shafts around the sun: 0 = sun colour, 1 = white
-#define VOL_SUN_CONE_LOW 0.55    // cos(angle to the light) where the white starts ...
-#define VOL_SUN_CONE_HIGH 0.95   // ... and where it is complete. Outside: the haze colour (sky tint)
 // shafts appear gradually with the height of the body that casts them (SunDir.y)
 #define VOL_SUN_FADE_START 0.02
 #define VOL_SUN_FADE_END 0.28
@@ -51,15 +46,10 @@
 #define VOL_MOON_FADE_END 0.60
 #define VOL_CLOUD_VIEW_MIN 0.05  // share of the shafts that stays visible over an opaque cloud
 
+// warna berkas = cahaya matahari setelah melewati atmosfer (transmitansi); bulan memakai warna cahayanya
 vec3 volLightColor(vec3 light, vec3 viewDir, vec3 lightDir) {
-    float day = smoothstep(0.02, 0.5, gLig.y);
-    float lum = luminance(light);
-    vec3 irr = skyIrradiance(gLig);
-    vec3 haze = mix(light, irr * (lum / max(luminance(irr), 1e-4)), VOL_SKY_MIX * day);
-    vec3 nearSun = mix(light, vec3(lum), VOL_SUN_WHITE * smoothstep(0.02, 0.25, gLig.y));
-    float w = smoothstep(VOL_SUN_CONE_LOW, VOL_SUN_CONE_HIGH, dot(viewDir, lightDir))
-        * step(0.0, dot(lightDir, gLig));   // the moon keeps its colour
-    return mix(haze, nearSun, w);
+    if (dot(lightDir, gLig) < 0.0) return light;
+    return atmSunT(max(gCamAlt, 1.0) * 0.001, gLig.y) * SUN_INTENSITY;
 }
 
 float volCelestialFade(vec3 lightDir) {

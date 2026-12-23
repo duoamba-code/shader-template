@@ -9,14 +9,15 @@
 
 #define SKY_ALTITUDE 50.0             // ketinggian kamera (m)
 #define SKY_BRIGHT 1.0                // skala radiansi langit + kabut ke scene (1 = fisik, matahari = 10)
-// Skala sama dengan HTML: 1 voxel = 24 m (B = 24), slider fog = 4
+// Skala HTML: 1 blok = 24 m, dipakai untuk ketinggian DAN jarak (langit dan kabut memakai satu march)
 #define BLOCK_METERS 24.0
-#define FOG_DENSITY 4.0               // pengali jarak udara; turunkan ke 1 - 2 kalau terlalu berkabut
-// Lapisan kabut tetes air (terpisah dari udara), dalam 1/m
-#define FOG_EXT_CLEAR 0.0             // cerah: 0 = hanya udara, seperti HTML
-#define FOG_EXT_RAIN 0.00012          // hujan penuh
-#define FOG_HEIGHT 600.0              // tinggi skala kabut (m)
-#define FOG_G 0.75                    // hamburan maju tetes air
+#define MIE_HAZE 1.0                  // kepekatan aerosol: berlaku ke langit dan kabut sekaligus
+#define FOG_EXT_RAIN 0.00012          // tetes air saat hujan penuh (1/m)
+#define FOG_HEIGHT 600.0              // tinggi skala kabut hujan (m)
+#define FOG_G 0.75
+#define SPACE_STEPS 10                // langkah march langit (HTML: 10); 6 - 8 kalau FPS turun
+#define AERIAL_STEPS 5                // langkah march kabut benda (HTML: 5)
+#define ATM_AIRGLOW vec3(0.0015, 0.0024, 0.0042)
 #define ATM_MOON_TINT vec3(1.0)
 
 // arah matahari (y < 0 = malam), hujan 0..1, bawah air 0/1
@@ -25,12 +26,65 @@ float gWet;
 float gUw;
 float gCamAlt = SKY_ALTITUDE;         // m; diisi pass yang tahu ketinggian kamera (kabut menipis di ketinggian)
 
+// ---- Transmitansi ke matahari. Pass yang mem-bind rand.png memakai tabel HTML (tinggi + sudut) -----------------------------
+#ifndef ATMOS_TEXTURE
+#define ATMOS_TEXTURE 0
+#endif
+#if ATMOS_TEXTURE
+#include "caustics_atlas.glsl"
+#define SKY_LAYER 3
+// bilinear manual: tidak bergantung pada sampler state tekstur
+vec3 skyTexel(vec2 px) {
+    vec2 p = px - 0.5;
+    vec2 f = fract(p);
+    ivec2 a = clamp(ivec2(floor(p)), ivec2(0), ivec2(511));
+    ivec2 b = min(a + 1, ivec2(511));
+    vec3 c00 = texelFetch(s_CausticsTexture, ivec3(a, SKY_LAYER), 0).rgb;
+    vec3 c10 = texelFetch(s_CausticsTexture, ivec3(b.x, a.y, SKY_LAYER), 0).rgb;
+    vec3 c01 = texelFetch(s_CausticsTexture, ivec3(a.x, b.y, SKY_LAYER), 0).rgb;
+    vec3 c11 = texelFetch(s_CausticsTexture, ivec3(b, SKY_LAYER), 0).rgb;
+    return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+}
+vec3 spaceTrans(float h, float mu) {
+    vec3 t = skyTexel(vec2(384.5 + clamp((mu + 0.4) / 1.4, 0.0, 1.0) * 127.0, sqrt(clamp(h / 100.0, 0.0, 1.0)) * 63.0 + 0.5));
+    return t * t * t;
+}
+
+#define SKY_SPACE 1
+#define SEA_LEVEL_Y 62.0
+#define SPACE_START_Y 320.0          // di atas Y ini 1 blok = 100 m
+#define SPACE_METERS_PER_BLOCK 100.0
+#define SPACE_MAX_KM 1000.0
+float skyAltKm() {
+    float h = SKY_ALTITUDE;
+#if SKY_SPACE
+    float y = -WorldOrigin.y;
+    h = max(h, (min(y, SPACE_START_Y) - SEA_LEVEL_Y) * BLOCK_METERS)
+        + max(y - SPACE_START_Y, 0.0) * SPACE_METERS_PER_BLOCK;
+#endif
+    return min(h * 0.001, SPACE_MAX_KM);
+}
+float skySpaceness(float hKm) { return smoothstep(12.0, 80.0, hKm); }
+#endif
+
+vec3 atmSunT(float h, float mu) {
+#if ATMOS_TEXTURE
+    return spaceTrans(h, mu);
+#else
+    return skySunTrans(vec3(sqrt(max(1.0 - mu * mu, 0.0)), mu, 0.0));
+#endif
+}
+
+
 #define RAIN_START 0.15       // nilai hujan di bawah ini dianggap cerah
 
 void setupAtmosphere(vec3 sunDir, float wet, float underwater) {
     gLig = normalize(sunDir);
     gWet = smoothstep(RAIN_START, 0.95, wet);
     gUw = underwater;
+#if ATMOS_TEXTURE
+    gCamAlt = skyAltKm() * 1000.0;
+#endif
 }
 
 float sunFade(vec3 s) { return smoothstep(-0.30, -0.19, s.y); }
@@ -43,45 +97,82 @@ float atmPhaseMie(float g, float c, float c2) {
     return 1.5 * (1.0 - g2) * (1.0 + c2) / ((2.0 + g2) * d * sqrt(d));
 }
 
-float skyColumn(float h0, float dy, float d, float H) {
-    float k = clamp(dy * d / H, -20.0, 20.0);
-    float f = abs(k) < 1e-3 ? 1.0 - 0.5 * k : (1.0 - exp(-k)) / k;
-    return d * exp(-h0 / H) * f;
+vec2 camSphere(float h, float rdy, float H) {
+    float b = (6360.0 + h) * rdy, d = b * b - (h - H) * (12720.0 + h + H);
+    if (d < 0.0) return vec2(1e9, -1e9);
+    d = sqrt(d);
+    return vec2(-b - d, -b + d);
 }
 
-// Physically based fog: Beer-Lambert + hamburan tunggal, kolom kerapatan eksponensial (Rayleigh, Mie, kabut).
-// T = transmitansi, hasil = cahaya terhambur. warnaAkhir = warna * T + hasil. dist dalam meter.
-vec3 aerialPerspective(vec3 rd, float dist, vec3 sunDir, float camAlt, out vec3 T) {
-    float h0 = max(camAlt, 0.0);
-    vec3 bR = vec3(36.888, 85.86, 210.516) / 6360000.0 * skyColumn(h0, rd.y, dist, 8000.0);
-    float colM = skyColumn(h0, rd.y, dist, 1836.0);
-    float bMs = 133.56 / 6360000.0 * colM, bMe = 146.916 / 6360000.0 * colM;
-    float bF = mix(FOG_EXT_CLEAR, FOG_EXT_RAIN, gWet) * skyColumn(h0, rd.y, dist, FOG_HEIGHT);
-    vec3 tau = bR + vec3(bMe + bF);
-    T = exp(-tau);
-    float mu = dot(rd, sunDir);
+// atmosMarch() HTML: hamburan tunggal di planet bulat, satuan km. Dipakai langit (tmax 1e9) DAN kabut (tmax = jarak).
+// Tambahan: lapisan tetes air saat hujan. ground = jarak kena permukaan laut (-1 = tidak kena).
+vec3 atmosMarch(float hKm, vec3 rd, vec3 sd, float tmax, int ns, out vec3 T, out float ground) {
+    T = vec3(1.0);
+    ground = -1.0;
+    vec3 ro = vec3(0.0, 6360.0 + hKm, 0.0);
+    vec2 a = camSphere(hKm, rd.y, 100.0), g = camSphere(hKm, rd.y, 0.0);
+    float t0 = max(a.x, 0.0), t1 = a.y;
+    if (g.x > 0.0 && g.x < g.y) { ground = g.x; t1 = g.x; }
+    if (ground > tmax) ground = -1.0;
+    t1 = min(t1, tmax);
+    if (t1 <= t0) return vec3(0.0);
+    float tc = clamp(-dot(ro, rd), t0, t1);
+    float fogExt = FOG_EXT_RAIN * 1000.0 * gWet;
+    vec3 sR = vec3(0.0), sM = vec3(0.0), sF = vec3(0.0), sA = vec3(0.0);
+    for (int s = 0; s < 2; s++) {
+        float end = s == 0 ? t0 : t1, len = end - tc;
+        if (abs(len) < 1e-4) continue;
+        vec3 part = vec3(1.0), pr = vec3(0.0), pm = vec3(0.0), pf = vec3(0.0), pa = vec3(0.0);
+        for (int i = 0; i < ns; i++) {
+            int k = s == 0 ? ns - 1 - i : i;
+            float f0 = float(k) / float(ns), f1 = float(k + 1) / float(ns);
+            float ta = tc + len * 0.5 * (f0 * f0 + f1 * f1), dt = abs(len) * (f1 * f1 - f0 * f0);
+            vec3 p = ro + rd * ta;
+            float r = length(p), h = max(r - 6360.0, 0.0);
+            float dR = exp(-h / 8.0), dM = exp(-h / 1.836) * MIE_HAZE, dO = max(0.0, 1.0 - abs(h - 25.0) / 15.0);
+            float dF = fogExt * exp(-h / (FOG_HEIGHT * 0.001));
+            vec3 e = (vec3(36.888, 85.86, 210.516) * dR + vec3(146.916 * dM) + vec3(4.134, 11.96316, 0.5406) * dO) / 6360.0 + vec3(dF);
+            vec3 st = exp(-e * dt), w0 = part * (1.0 - st) / max(e, vec3(1e-7)), w = w0 * atmSunT(h, dot(p, sd) / r);
+            pr += w * dR;
+            pm += w * dM;
+            pf += w * dF;
+            pa += w0 * dF;
+            part *= st;
+        }
+        if (s == 0) { sR += pr; sM += pm; sF += pf; sA += pa; T = part; }
+        else { sR += T * pr; sM += T * pm; sF += T * pf; sA += T * pa; T *= part; }
+    }
+    float mu = dot(rd, sd), g2 = 0.9076 * 0.9076;
     float pR = 3.0 / (16.0 * PI) * (1.0 + mu * mu);
-    float g2 = 0.9076 * 0.9076;
-    float pM = (1.0 - g2) / (4.0 * PI * pow(1.0 + g2 - 1.8152 * mu, 1.5));
+    float pM = (1.0 - g2) / (4.0 * PI * pow(1.0 + g2 - 2.0 * 0.9076 * mu, 1.5));
     float pF = (1.0 - FOG_G * FOG_G) / (4.0 * PI * pow(1.0 + FOG_G * FOG_G - 2.0 * FOG_G * mu, 1.5));
-    vec3 sunE = 10.0 * skySunTrans(sunDir);
-    vec3 S = sunE * (bR * pR + vec3(bMs * pM + bF * pF * (1.0 - 0.9 * gWet)));
-    S += skyIrradiance(sunDir) * (bF / (2.0 * PI));   // cahaya langit ke tetes kabut
-    return S * (1.0 - T) / max(tau, vec3(1e-7));
+    return 10.0 * (sR * vec3(36.888, 85.86, 210.516) * pR + sM * 133.56 * pM) / 6360.0
+        + 10.0 * sF * pF * (1.0 - 0.9 * gWet) + sA * skyIrradiance(sd) / (2.0 * PI);
 }
+
+// hujan: warna hamburan memudar ke abu-abu (sama untuk langit dan kabut)
+vec3 atmRain(vec3 c, float wet) { return mix(c, vec3(luminance(c)) * 0.5, wet); }
 
 // permukaan sejauh `dist` blok, dilihat ke arah rd
 vec3 atmAerial(vec3 color, vec3 rd, float dist) {
-    float d = dist * BLOCK_METERS * FOG_DENSITY;
-    vec3 T;
-    vec3 S = sunFade(gLig) * aerialPerspective(rd, d, gLig, gCamAlt, T);
+    float h = max(gCamAlt, 1.0) * 0.001, d = dist * BLOCK_METERS * 0.001;
+    vec3 T; float tg;
+    vec3 S = atmosMarch(h, rd, gLig, d, AERIAL_STEPS, T, tg);
     float m = moonWeight(gLig);
     if (m > 0.0) {
         vec3 Tm;
-        S += m * aerialPerspective(rd, d, -gLig, gCamAlt, Tm);
+        S += m * ATM_MOON_TINT * atmosMarch(h, rd, -gLig, d, AERIAL_STEPS, Tm, tg);
     }
-    S = mix(S, vec3(luminance(S)) * 0.7, gWet);
-    return color * T + S * SKY_BRIGHT;
+    S += ATM_AIRGLOW * exp(-h / 20.0) * (vec3(1.0) - T);
+    return color * T + atmRain(S, gWet) * SKY_BRIGHT;
+}
+
+// 0 -> 1 di tepi jarak render: benda dilebur ke langit / laut virtual, supaya ujung chunk tidak terpotong
+#define EDGE_FADE_START 0.78
+#define EDGE_FADE_END 0.96
+float atmEdge(vec3 relPos, float renderDist) {
+    if (renderDist < 16.0) return 0.0;
+    return smoothstep(EDGE_FADE_START, EDGE_FADE_END, length(relPos.xz) / renderDist);
 }
 
 #endif

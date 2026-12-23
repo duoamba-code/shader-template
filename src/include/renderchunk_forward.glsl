@@ -102,6 +102,7 @@ uniform vec4 MoonDir;
 SAMPLER2D(s_MatTexture);
 SAMPLER2D(s_PreviousFrameAverageLuminance);
 
+#define ATMOS_TEXTURE 1
 #include "lib/materials.glsl"
 #include "lib/forward_shading.glsl"
 #include "lib/sky_view.glsl"

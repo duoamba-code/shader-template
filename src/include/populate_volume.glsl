@@ -29,10 +29,18 @@ void main() {
     vec3 uvw = (vec3(id) + 0.5) / VolumeDimensions.xyz;
     vec3 rel = volumeToWorld(VolumeNearFar.xy, uvw, u_invViewProj, u_proj);
     float dist = length(rel);
-    float lit = clamp(imageLoad(s_CascadedShadowBuffer, id).r, 0.0, 1.0);
+    // rata-rata dengan tetangga (layar + kedalaman) supaya froxel kasar tidak berkedip
+    ivec3 last = ivec3(VolumeDimensions.xyz) - 1;
+    float lit = imageLoad(s_CascadedShadowBuffer, id).r * 2.0;
+    for (int i = 0; i < 6; i++) {
+        ivec3 o = ivec3(0);
+        o[i >> 1] = (i & 1) == 0 ? -1 : 1;
+        lit += imageLoad(s_CascadedShadowBuffer, clamp(id + o, ivec3(0), last)).r;
+    }
+    lit = clamp(lit / 8.0, 0.0, 1.0);
 
     // jarak berkas: lebih panjang saat matahari rendah
-    float rayDist = mix(72.0, 48.0, smoothstep(0.0, 0.3, abs(DirectionalLightSourceWorldSpaceDirection.y)));
+    float rayDist = mix(192.0, 128.0, smoothstep(0.0, 0.3, abs(DirectionalLightSourceWorldSpaceDirection.y)));
     float dark = (1.0 - lit) * (1.0 - smoothstep(rayDist * 0.7, rayDist, dist));
 
     imageStore(s_ScatteringBufferOut, id, vec4(dark, 0.0, 0.0, 0.0));

@@ -123,8 +123,8 @@ vec2 calcCascadeShadow(int cascadeIdx, vec3 worldPos, float nDotSd) {
 // solid quads there while the same plant close by casts its real shape. There is no way to read the alpha of the caster,
 // so the shadow strength fades with distance instead: from SHADOW_FAR_START to SHADOW_FAR_END blocks it goes down to
 // SHADOW_FAR_STRENGTH (1 = off). Distance based, not cascade based, so no seam appears where a cascade ends.
-#define SHADOW_FAR_START 20.0
-#define SHADOW_FAR_END 56.0
+#define SHADOW_FAR_START 64.0
+#define SHADOW_FAR_END 144.0
 #define SHADOW_FAR_STRENGTH 0.45
 float shadowFarStrength(vec3 worldPos) {
     return mix(1.0, SHADOW_FAR_STRENGTH, smoothstep(SHADOW_FAR_START, SHADOW_FAR_END, length(worldPos)));

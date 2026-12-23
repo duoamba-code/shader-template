@@ -221,7 +221,7 @@ vec3 volSceneRays(vec3 viewDir, float shaftDist, vec3 baseLight, float cloudVis,
     if (gVolDark <= 0.0) return res;
     float cl = 1.0;
 #if CLOUD_ENABLED
-    cl = cloudSunTransmittance(vec3(0.0), ld);
+    cl = 1.0;   // sama dengan kabut: tanpa peredupan awan di kamera
 #endif
     return res - volHazeLight(ld) * (gVolDark * volHazePhase(viewDir, ld, shaftDist) * up * cl * cloudVis);
 }

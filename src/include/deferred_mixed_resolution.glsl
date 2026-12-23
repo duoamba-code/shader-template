@@ -483,7 +483,7 @@ void main() {
         if (isOverworld(FogSkyBlend.g)) {
             gSunVis = 1.0;   // bayangan di haze = volSceneRays; di sini hanya awan
 #if CLOUD_ENABLED
-            gSunVis *= cloudSunTransmittance(vec3(0.0), gLig);
+            // TIDAK dikali transmitansi awan di kamera: 5 sampel itu berubah tiap gerak dan mengedipkan seluruh kabut
 #endif
         }
 #if CLOUD_ENABLED && PBR_CLOUD_REFL

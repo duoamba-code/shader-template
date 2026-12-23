@@ -18,7 +18,7 @@
 #define CLOUD_THICK 914.0       // thickness in cloud units (/ CLOUD_UNITS = blocks)
 #define CLOUD_DETAIL 0.16        // fbm erosion of the edges
 #define CLOUD_TEXTURE 0.08       // fbm light / dark variation on the cloud body (0 = flat)
-#define CLOUD_SHAFT_STRENGTH 0.05 // light beams between clouds (0 = off)
+#define CLOUD_SHAFT_STRENGTH 0.0  // light beams between clouds (0 = off)
 #define CLOUD_EMPTY_SKIP 3.0       // pengali langkah di kolom tanpa awan (1 = mati)
 #define CLOUD_LIGHT_CHEAP_T 0.12   // di balik awan setebal ini cukup 1 sampel cahaya
 #define CLOUD_STEPS 72           // safety limit only, the step count follows the ray length

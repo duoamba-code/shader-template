@@ -36,7 +36,18 @@ vec3 calcSkyColor(vec3 dir) {
     // di bawah SKY_FLOOR_Y warna diambil dari pita itu; di atas SKY_FLOOR_Y + 0.02 persis seperti semula
     float lo = SKY_FLOOR_Y - dip, d = clamp(n.y - lo + 0.02, 0.0, 0.04);
     float liftY = n.y - lo >= 0.02 ? n.y : lo + d * d / 0.08;
-    vec3 m3 = normalize(vec3(n.x, mix(liftY, n.y, space), n.z) + vec3(1e-5, 0.0, 0.0));
+    // Di bawah horizon: arah mendatar dinormalkan, dan makin ke bawah pengaruh azimut matahari dihilangkan,
+    // supaya warna horizon tidak memancar jadi kerucut dari titik di bawah kaki.
+    vec2 hz = n.xz / max(length(n.xz), 1e-5);
+    vec2 sz = gLig.xz / max(length(gLig.xz), 1e-5);
+    float fade = smoothstep(0.0, 0.5, lo - n.y) * (1.0 - space);
+    float ca = clamp(dot(hz, sz), -1.0, 1.0) * (1.0 - fade);
+    vec2 side = vec2(-sz.y, sz.x);
+    if (dot(hz, side) < 0.0) side = -side;
+    hz = sz * ca + side * sqrt(max(1.0 - ca * ca, 0.0));
+    float my = mix(liftY, n.y, space);
+    vec3 m3 = vec3(hz.x * sqrt(max(1.0 - my * my, 0.0)), my, hz.y * sqrt(max(1.0 - my * my, 0.0)));
+    gPhaseRd = n;    // cahaya Mie mengikuti sudut asli ke matahari (bulat, tidak tertarik ke bawah)
     vec3 c = atmosMarch(h, m3, gLig, 1e9, SPACE_STEPS, T, tg);
     if (tg >= 0.0) c += T * atmGround(m3, gLig) * (1.0 - space);
     float m = moonWeight(gLig);
@@ -46,6 +57,7 @@ vec3 calcSkyColor(vec3 dir) {
         if (tg >= 0.0) cm += Tm * atmGround(n, -gLig) * (1.0 - space);
         c += m * cm * ATM_MOON_TINT;
     }
+    gPhaseRd = vec3(0.0);
     c += ATM_AIRGLOW * exp(-h / 20.0);
     c = atmMist(c, n, 1e9, h * 1000.0, 1.0);
 #if ATM_STARS

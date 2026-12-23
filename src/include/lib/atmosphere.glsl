@@ -106,6 +106,15 @@ vec2 camSphere(float h, float rdy, float H) {
     return vec2(-b - d, -b + d);
 }
 
+// arah untuk fase Mie (nol = pakai arah march); diisi calcSkyColor untuk arah di bawah horizon
+vec3 gPhaseRd = vec3(0.0);
+
+// udara di DEPAN benda yang searah matahari ada di bayangan benda itu: puncak Mie dibatasi (jauh: kembali penuh)
+#define ATM_GEO_MU 0.8
+float atmGeoMu(float mu, float distKm) {
+    return min(mu, mix(ATM_GEO_MU, 1.0, smoothstep(2.0, 6.0, distKm)));
+}
+
 // atmosMarch() HTML: hamburan tunggal di planet bulat, satuan km. Dipakai langit (tmax 1e9) DAN kabut (tmax = jarak).
 // Tambahan: lapisan tetes air saat hujan. ground = jarak kena permukaan laut (-1 = tidak kena).
 vec3 atmosMarch(float hKm, vec3 rd, vec3 sd, float tmax, int ns, out vec3 T, out float ground) {
@@ -144,7 +153,8 @@ vec3 atmosMarch(float hKm, vec3 rd, vec3 sd, float tmax, int ns, out vec3 T, out
         if (s == 0) { sR += pr; sM += pm; sF += pf; sA += pa; T = part; }
         else { sR += T * pr; sM += T * pm; sF += T * pf; sA += T * pa; T *= part; }
     }
-    float mu = dot(rd, sd), g2 = 0.9076 * 0.9076;
+    float mu = dot(dot(gPhaseRd, gPhaseRd) > 0.5 ? gPhaseRd : rd, sd), g2 = 0.9076 * 0.9076;
+    if (tmax < 1e8) mu = atmGeoMu(mu, tmax);
     float pR = 3.0 / (16.0 * PI) * (1.0 + mu * mu);
     float pM = (1.0 - g2) / (4.0 * PI * pow(1.0 + g2 - 2.0 * 0.9076 * mu, 1.5));
     float pF = (1.0 - FOG_G * FOG_G) / (4.0 * PI * pow(1.0 + FOG_G * FOG_G - 2.0 * FOG_G * mu, 1.5));

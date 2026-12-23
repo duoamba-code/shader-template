@@ -11,12 +11,12 @@
 #endif
 #define POM_DEPTH 0.15          // depth of the surface in blocks (1.0 = a full block)
 #define POM_MIN_STEPS 6         // ray-march layers when the shift is tiny (the binary refine makes the hit exact)
-#define POM_MAX_STEPS 40        // ray-march layers at grazing angles
+#define POM_MAX_STEPS 24        // ray-march layers at grazing angles
 #define POM_STEPS_PER_TEXEL 0.47 // layers per texel of parallax shift (more shift in texels = more layers)
 #define POM_HIRES_BLUR 0.5      // blur of the height lookups on 64x+ textures (mip bias per doubling above 32px)
 #define POM_REFINE_STEPS 5      // binary search steps after the linear search (exact hit, no banding)
-#define POM_FADE_START 16.0     // blocks: full effect up to here
-#define POM_FADE_END 30.0       // blocks: off beyond here
+#define POM_FADE_START 12.0     // blocks: full effect up to here
+#define POM_FADE_END 24.0       // blocks: off beyond here
 #define POM_MAX_SHIFT 0.60      // max parallax shift in tiles (only reached at very grazing angles; a lower value bent the lines, see below)
 #define POM_MIN_VN 0.06         // no parallax below this cos(view, normal)
 #define POM_GRAZE_VN 0.22       // between POM_MIN_VN and this the depth fades in. The shift depth * V.xy / V.n of a flat face is a projective map (lines stay
@@ -74,7 +74,7 @@
                                 //   (5 pebbles per block -> 0.12, 3 per block -> 0.20, 8 per block -> 0.08)
 #define POM_NORMAL_DIRS 6       // rays per height lookup (4 = fast, 6 = default, 8 = best)
 #define POM_NORMAL_SAMPLES 3    // slope samples per ray
-#define POM_NORMAL_MAX_STEPS 20 // ray-march layers cap for these textures (each layer costs DIRS*SAMPLES taps)
+#define POM_NORMAL_MAX_STEPS 14 // ray-march layers cap for these textures (each layer costs DIRS*SAMPLES taps)
 #define POM_NORMAL_GAIN 30.0    // height -> depth contrast. Higher = deeper gaps / more relief
                                 //   (weak normal map -> raise it, very strong normal map -> lower it)
 #define POM_NORMAL_FLIP_Y 0     // 1 if the green channel of your normal maps points the other way
@@ -86,7 +86,7 @@
 // contours. textureGather + our own weights give true bilinear heights whatever the sampler state is.
 #define POM_SMOOTH 1                 // 1 = hand made bilinear on the height / brightness / normal lookups of POM
 #define POM_SMOOTH_MAX_PX 96.0       // tiles up to this size (texels) use it; bigger tiles keep the old mip blurred lookup
-#define POM_SMOOTH_NORMAL 1          // also for the RGB-normal height (2 gathers per tap instead of 1 fetch: heavier)
+#define POM_SMOOTH_NORMAL 0          // also for the RGB-normal height (2 gathers per tap instead of 1 fetch: heavier)
 // ---- Auto relief for low-res tiles: look at what the tile really holds ----------------------------------------
 // 16x packs differ a lot in how much relief their height / encoded-normal / normal data holds (a weak map gave a flat,
 // invisible POM; a map with nothing in it gave none at all). Once per pixel the shader reads GRID x GRID texels of the

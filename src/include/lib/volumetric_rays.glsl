@@ -155,8 +155,9 @@ vec3 volHazeLight(vec3 ld) {
     return 10.0 * moonWeight(gLig) * ATM_MOON_TINT * atmSunT(camKm, -gLig.y);
 }
 
-float volHazePhase(vec3 viewDir, vec3 ld) {
-    return atmHG(dot(viewDir, ld), FOG_G) * (1.0 - 0.9 * gWet);   // sama dengan pF di atmosMarch
+float volHazePhase(vec3 viewDir, vec3 ld, float surfDist) {
+    // batas yang sama dengan atmosMarch, supaya pengurangan bayangan tidak melebihi kabutnya
+    return atmHG(atmGeoMu(dot(viewDir, ld), surfDist * BLOCK_METERS * 0.001), FOG_G) * (1.0 - 0.9 * gWet);   // sama dengan pF di atmosMarch
 }
 
 float volMarch(vec3 rayDir, float surfDist, vec3 lightDir, bool wantRays, bool wantVis,
@@ -195,7 +196,7 @@ float volPrepare(vec3 viewDir, float surfDist, bool hasGeo, vec3 baseLight, floa
     bool wantRays = false;
     if (raysAllowed && up > 0.0) {
         // batas atas sumbangan; kalau tidak akan terlihat, jangan baca shadow map
-        float bound = luminance(volHazeLight(ld)) * volHazePhase(viewDir, ld) * up
+        float bound = luminance(volHazeLight(ld)) * volHazePhase(viewDir, ld, surfDist) * up
             * volHazeDensity(vec3(0.0)) * min(surfDist, VOL_MAX_DIST);
         wantRays = bound > VOL_SKIP * max(sceneLum, 0.02);
     }
@@ -221,7 +222,7 @@ vec3 volSceneRays(vec3 viewDir, float shaftDist, vec3 baseLight, float cloudVis,
 #if CLOUD_ENABLED
     cl = cloudSunTransmittance(vec3(0.0), ld);
 #endif
-    return res - volHazeLight(ld) * (gVolDark * volHazePhase(viewDir, ld) * up * cl * cloudVis);
+    return res - volHazeLight(ld) * (gVolDark * volHazePhase(viewDir, ld, shaftDist) * up * cl * cloudVis);
 }
 
 #endif

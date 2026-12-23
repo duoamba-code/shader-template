@@ -159,7 +159,8 @@ vec2 calcShadowMap(vec3 worldPos, vec3 normal) {
 
     vec2 shadowMap = calcTShadow(biasedWPos, nDotSd);
     float fpShadow = calcFPShadow(worldPos, nDotSd);
-    shadowMap.r = min(shadowMap.r, fpShadow);
+    // bayangan player memotong cahaya langsung (r) DAN cahaya tembus daun / rumput (g)
+    shadowMap = min(shadowMap, vec2(fpShadow));
     return shadowMap;
 }
 

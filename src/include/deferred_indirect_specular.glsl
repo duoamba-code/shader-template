@@ -89,6 +89,7 @@ USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 
 #define ATMOS_TEXTURE 1
 #include "lib/materials.glsl"
+#include "lib/rain_wet.glsl"
 #include "lib/ibl.glsl"
 #include "lib/space_transf.glsl"
 #include "lib/water.glsl"
@@ -190,6 +191,9 @@ void main() {
         vec3 f0 = mix(DEFAULT_F0, albedo, metalness);
 
         vec3 normal = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
+        applyRainDeferred(data, normal, roughness, skyLightmap, worldPos);
+        albedo = toLinear(data.rgb);
+        f0 = mix(DEFAULT_F0, albedo, metalness);
         setupAtmosphere(SunDir.xyz, 1.0 - clamp(SunColor.r, 0.0, 1.0), 0.0);
 
         float exposure = texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r;

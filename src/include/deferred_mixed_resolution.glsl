@@ -91,6 +91,7 @@ SAMPLER2D(s_CausticsMultiplier);
 USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 
 #include "lib/materials.glsl"
+#include "lib/rain_wet.glsl"
 #include "lib/space_transf.glsl"
 #include "lib/direct_light.glsl"
 #include "lib/ambient.glsl"
@@ -118,6 +119,9 @@ void main() {
     float metalness = unpackMetalness(data.a);
 
     vec3 normal = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
+    float wetRough = float(data16.r >> 8) / 255.0;
+    applyRainDeferred(data, normal, wetRough, skyLightmap, worldPos);
+    albedo = toLinear(data.rgb);
 
     // derivatives: computed before any branch
     vec3 viewDir = normalize(-worldPos);
@@ -134,7 +138,7 @@ void main() {
         fragData0 = vec4(alwaysLit, 1.0);
 
         if (isOverworld(FogSkyBlend.g)) {
-            float roughness = float(data16.r >> 8) / 255.0;
+            float roughness = wetRough;
             vec3 f0 = mix(DEFAULT_F0, albedo, metalness);
             vec3 diffuseColor = albedo * (1.0 - metalness);
             vec3 lightDir = DirectionalLightSourceWorldSpaceDirection.xyz;
@@ -191,6 +195,7 @@ SAMPLER2D(s_SceneDepth);
 USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 
 #include "lib/materials.glsl"
+#include "lib/rain_wet.glsl"
 #include "lib/space_transf.glsl"
 #include "lib/ambient.glsl"
 #include "lib/pbr.glsl"
@@ -220,6 +225,10 @@ void main() {
     vec4 albedo = vec4(toLinear(data.rgb) * (1.0 - metalness), vanillaAO);
 
     vec3 normal = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
+    float wetRough = float(data16.r >> 8) / 255.0;
+    vec3 wetPos = projToWorld(vec3(v_projPos, sampleDepth(s_SceneDepth, v_texcoord0)), u_invViewProj);
+    applyRainDeferred(data, normal, wetRough, skyLightmap, wetPos);
+    albedo.rgb = toLinear(data.rgb) * (1.0 - metalness);
     vec3 ambientLight = vec3(0.0);
 
     if (isOverworld(FogSkyBlend.g)) {
@@ -236,7 +245,7 @@ void main() {
     if (depth < 1.0) {
         vec3 worldPos = projToWorld(vec3(v_projPos, depth), u_invViewProj);
         vec3 viewDir = normalize(-worldPos);
-        float roughness = pbrRoughness(float(data16.r >> 8) / 255.0);
+        float roughness = pbrRoughness(wetRough);
         vec3 f0 = mix(DEFAULT_F0, toLinear(data.rgb), metalness);
 
         vec3 skyColor = vec3(0.0);

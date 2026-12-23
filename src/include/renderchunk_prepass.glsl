@@ -142,10 +142,7 @@ SAMPLER2D(s_SeasonsTexture);
 
 #include "lib/common.glsl"
 #include "lib/materials.glsl"
-#include "lib/rain_wet.glsl"
 
-uniform vec4 SunColor;
-uniform vec4 WorldOrigin;
 
 layout(location = 0) flat in int v_pbrTextureId;
 layout(location = 1) in vec4 v_color0;
@@ -302,16 +299,6 @@ void main() {
             normal = normalize(normal - Ls * (c * (1.0 - pomShadow) * POM_SHADOW_NORMAL_TILT));
         }
     }
-#endif
-
-#if RAIN_WET_ENABLED
-#if GEOMETRY_PREPASS_ALPHA_TEST_PASS
-    bool puddles = false;   // daun / tanaman: basah saja
-#else
-    bool puddles = true;
-#endif
-    applyRainWetness(1.0 - clamp(SunColor.r, 0.0, 1.0), v_lightmapUV.y, fNormal,
-        v_worldPos.xz - WorldOrigin.xz, puddles, albedo.rgb, normal, mers.b, mers.r);
 #endif
 
     uvec2 packedLight = packLight(swLightColor(v_lightColor, v_lightmapUV.r));

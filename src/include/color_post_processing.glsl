@@ -25,7 +25,7 @@ SAMPLER2D(s_AverageLuminance);   // rata-rata luminansi teradaptasi (LuminanceHi
 #include "lib/common.glsl"
 
 // Sama dengan tone() di Atmosfer_LUT.html: eksposur tetap, ACES (Narkowicz), gamma 2.2
-#define HTML_EXPOSURE 1.32     // ex di HTML (siang = 1). Naikkan kalau gua / interior terlalu gelap
+#define HTML_EXPOSURE 1.62     // ex di HTML (siang = 1). Naikkan kalau gua / interior terlalu gelap
 
 // Auto exposure (fix 154): eksposur = AE_REF_EXP * (AE_REF_LUM / luminansi)^AE_STRENGTH, dikalibrasi ke siang terang
 // AE_STRENGTH: 0 = eksposur tetap, 1 = semua adegan diratakan sama terang

@@ -1,6 +1,7 @@
 // fix 155: permukaan basah saat hujan. Hanya mengubah G-buffer (albedo, roughness, normal);
 // SSR dan pantulan PBR di pass berikutnya otomatis mengikutinya.
 #define RAIN_WET_ENABLED 1
+#define RAIN_WET_DEBUG 0         // 1 = area yang terdeteksi basah diwarnai biru (untuk tes)
 #define WET_PUDDLE_TILE 28.0     // blok per satu petak worley (besar = genangan lebih lebar)
 #define WET_PUDDLE_LEVEL 0.55    // kecil = genangan lebih banyak
 #define WET_PUDDLE_ROUGH 0.05    // jangan 0: roughness 0 dianggap air oleh SSR
@@ -9,7 +10,9 @@
 #define WET_PUDDLE_DARK 0.80     // tambahan gelap di genangan
 
 // worley dari atlas rand.png (layer 1, slice pertama 64 px): 4 texelFetch, tanpa hitungan noise
-SAMPLER2DARRAY(s_CausticsTexture);
+#include "caustics_atlas.glsl"   // s_CausticsTexture + WorldOrigin
+uniform vec4 SunColor;
+
 
 float wetPuddle(vec2 worldXZ) {
     if (textureSize(s_CausticsTexture, 0).x < 512) return 0.0;   // tekstur tidak di-bind engine: tanpa genangan
@@ -38,4 +41,21 @@ void applyRainWetness(float rainRaw, float skyLight, vec3 faceNormal, vec2 world
     albedo *= mix(1.0, WET_PUDDLE_DARK, pud * (1.0 - metalness));
     roughness = mix(roughness, WET_PUDDLE_ROUGH, pud);
     normal = normalize(mix(normal, faceNormal, pud));   // air meratakan relief
+}
+
+// Dipanggil di pass deferred (di sana SunColor terisi; di prepass G-buffer tidak). Harus di alur seragam (dFdx).
+void applyRainDeferred(inout vec4 data, inout vec3 normal, inout float roughness, float skyLight, vec3 worldPos) {
+#if RAIN_WET_ENABLED
+    vec3 faceN = cross(dFdx(worldPos), dFdy(worldPos));
+    faceN /= max(length(faceN), 1e-8);
+    if (dot(faceN, worldPos) > 0.0) faceN = -faceN;
+    if (all(lessThan(data, vec4(EPS_4)))) return;                       // permukaan air
+    float rain = 1.0 - clamp(SunColor.r, 0.0, 1.0);
+    bool foliage = (127.0 / 255.0 - data.a) * (255.0 / 127.0) > 0.5;    // daun / tanaman: basah saja
+    applyRainWetness(rain, skyLight, faceN, worldPos.xz - WorldOrigin.xz, !foliage,
+        data.rgb, normal, roughness, unpackMetalness(data.a));
+#if RAIN_WET_DEBUG
+    data.rgb = mix(data.rgb, vec3(0.0, 0.3, 1.0), smoothstep(0.15, 0.95, rain) * smoothstep(0.90, 0.97, skyLight));
+#endif
+#endif
 }

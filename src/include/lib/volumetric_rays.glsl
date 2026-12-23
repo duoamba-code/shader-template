@@ -23,7 +23,7 @@
 
 #define VOL_ENABLED 1
 #define VOL_ON_SKY 1             // 1 = berkas juga terlihat di langit (hanya mengurangi haze langit di tempat teduh, tidak menambah warna)
-#define VOL_STEPS 6              // sampel dekat (berkas + visibilitas), 4 = ringan, 8 = halus
+#define VOL_STEPS 8              // sampel dekat (berkas + visibilitas), 4 = ringan, 8 = halus
 #define VOL_FAR_STEPS 3          // sampel jauh, hanya visibilitas matahari
 #define VOL_SUNVIS_MIN_DIST 24.0 // benda lebih dekat dari ini: kabut jaraknya tidak terlihat
 #define VOL_SKIP 0.004           // berkas di bawah porsi terang layar ini tidak dihitung

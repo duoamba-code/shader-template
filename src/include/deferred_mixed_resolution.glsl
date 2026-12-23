@@ -298,10 +298,11 @@ uniform vec4 FogSkyBlend;
 #include "lib/ssr.glsl"
 #include "lib/volumetric_rays.glsl"
 // froxel dari PopulateVolume (diintegrasi VolumeScattering vanilla): r = panjang jalur teduh
+#define VOL_MARCH_STRENGTH 2.0     // sama, untuk berkas dari march per piksel
 #define VOL_FROXEL_STRENGTH 2.0    // kejelasan berkas di LANGIT (1 = setara haze fisik)
 #define VOL_BLOCK_STRENGTH 1.2     // seberapa kuat benda memblokir kabut di terrain (0 = mati)
 #define VOL_BLOCK_FLOOR 0.15       // sisa kabut di tempat yang teduh penuh
-#define VOL_DEBUG 1                // 1 = putih: jalur kena matahari, hitam: terblokir, merah: froxel mati
+#define VOL_DEBUG 0                // 1 = putih: jalur kena matahari, hitam: terblokir, merah: froxel mati
 uniform vec4 VolumeDimensions;
 uniform vec4 VolumeNearFar;
 uniform vec4 VolumeScatteringEnabledAndPointLightVolumetricsEnabled;
@@ -463,7 +464,9 @@ void main() {
     // satu march shadow map: visibilitas matahari (kabut jarak) + berkas cahaya
     float sunVis = 1.0;
     if (!wetGeo) {
-        bool raysAllowed = false;   // berkas hanya dari PopulateVolume, tidak ada ray march per piksel
+        // engine tidak selalu mengisi data froxel (tekstur pengganti 1x1x2): kalau begitu march shadow map sendiri
+        bool froxelOn = VolumeScatteringEnabledAndPointLightVolumetricsEnabled.x > 0.5 && VolumeDimensions.z > 1.0;
+        bool raysAllowed = VOL_ENABLED == 1 && !froxelOn && !uwCam && (hasGeo || VOL_ON_SKY == 1);
         float sceneLum = hasGeo ? luminance(outColor) : luminance(skyIrradiance(gLig)) * INV_PI;
         sunVis = volPrepare(viewDir, hasGeo ? dist : 1e6, hasGeo, v_absorbColor, sceneLum,
             raysAllowed, gl_FragCoord.xy, SubPixelOffset);
@@ -482,13 +485,14 @@ void main() {
 #if VOL_DEBUG
     float dbgDark = gVolDark;
 #endif
-    if (hasGeo && !wetGeo && !uwCam && froxelData && isOverworld(FogSkyBlend.g)) {
+    if (hasGeo && !wetGeo && !uwCam && gVolDark > 0.0 && isOverworld(FogSkyBlend.g)) {
         // bagian jalur pandang yang teduh: memblokir SELURUH hamburan matahari (Rayleigh, Mie, haze), bukan haze saja
-        float len = clamp(dist, 1.0, 128.0);
-        float darkLen = gVolDark / max(volHazeDensity(vec3(0.0)) * VOL_FROXEL_STRENGTH, 1e-6);
+        float len = clamp(dist, 1.0, froxelData ? 128.0 : VOL_MAX_DIST);
+        float darkLen = gVolDark / max(volHazeDensity(vec3(0.0)) * (froxelData ? VOL_FROXEL_STRENGTH : 1.0), 1e-6);
         froxelVis = mix(1.0, VOL_BLOCK_FLOOR, clamp01(darkLen / len * VOL_BLOCK_STRENGTH));
         gVolDark = 0.0;   // sudah dipakai di sini, jangan dikurangi dua kali
     }
+    if (!froxelData) gVolDark *= VOL_MARCH_STRENGTH;   // langit: kejelasan berkas, setara VOL_FROXEL_STRENGTH
 
     float skyEdge = 0.0;
     if (uwWater) {
@@ -551,12 +555,17 @@ void main() {
     }
 
 #if VOL_DEBUG
+    // 5 kolom dari kiri ke kanan, hijau = ada, merah = kosong:
+    // 1 FogAndDistanceControl (pembanding) | 2 VolumeDimensions | 3 VolumeNearFar | 4 flag volumetrik | 5 tekstur froxel
+    float col = floor(clamp01(v_projPos.x * 0.5 + 0.5) * 4.999);
+    bool ok = col < 0.5 ? FogAndDistanceControl.z > 0.0
+        : col < 1.5 ? VolumeDimensions.z > 1.0
+        : col < 2.5 ? VolumeNearFar.y > 0.0
+        : col < 3.5 ? VolumeScatteringEnabledAndPointLightVolumetricsEnabled.x != 0.0
+        : textureSize(s_ScatteringBuffer, 0).z > 1;
     // * 0.001: warna asli tetap "dipakai" supaya vertex / fragment tetap bisa di-link
-    // merah = volumetrik dimatikan engine (flag), kuning = VolumeDimensions kosong
-    vec3 dbg = VolumeScatteringEnabledAndPointLightVolumetricsEnabled.x <= 0.5 ? vec3(1.0, 0.0, 0.0)
-        : VolumeDimensions.z <= 1.0 ? vec3(1.0, 1.0, 0.0)
-        : vec3(hasGeo ? froxelVis : 1.0 - clamp01(dbgDark * 20.0));
-    outColor = dbg + outColor * 0.001;
+    outColor = (ok ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)) + outColor * 0.001;
+    if (froxelData) outColor += vec3(0.0, 0.0, hasGeo ? froxelVis : dbgDark) * 0.3;
 #endif
 
     outColor = preExposeLighting(outColor,

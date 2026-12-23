@@ -18,7 +18,7 @@
 #define CLOUD_THICK 914.0       // thickness in cloud units (/ CLOUD_UNITS = blocks)
 #define CLOUD_DETAIL 0.16        // fbm erosion of the edges
 #define CLOUD_TEXTURE 0.08       // fbm light / dark variation on the cloud body (0 = flat)
-#define CLOUD_SHAFT_STRENGTH 0.0  // light beams between clouds (0 = off)
+#define CLOUD_SHAFT_STRENGTH 0.05 // light beams between clouds (0 = off)
 #define CLOUD_EMPTY_SKIP 3.0       // pengali langkah di kolom tanpa awan (1 = mati)
 #define CLOUD_LIGHT_CHEAP_T 0.12   // di balik awan setebal ini cukup 1 sampel cahaya
 #define CLOUD_STEPS 72           // safety limit only, the step count follows the ray length
@@ -204,26 +204,28 @@ vec3 clLocal(vec3 relPos) {
 }
 
 // Fraction of the sun / moon light that gets through the clouds, seen from relPos.
+#define CLOUD_SUNVIS_STEPS 8
+#define CLOUD_SUNVIS_SOFT 0.25     // tepi dilebarkan supaya nilai berubah halus saat bergerak
 float cloudSunTransmittanceRaw(vec3 relPos, vec3 ld) {
     vec3 p = clLocal(relPos);
     float t0 = max(-p.y / ld.y, 0.0);
     float t1 = min((CLOUD_THICK - p.y) / ld.y, t0 + 3000.0);
     if (t1 <= t0) return 1.0;
-    float dt = (t1 - t0) / 5.0;
-    vec3 warp = clWarp(p + ld * (t0 + t1) * 0.5);
+    float dt = (t1 - t0) / float(CLOUD_SUNVIS_STEPS);
     float od = 0.0;
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < CLOUD_SUNVIS_STEPS; i++) {
         vec3 q = p + ld * (t0 + dt * (float(i) + 0.5));
-        float hf = q.y / CLOUD_THICK;
-        od += clBody(q + warp, hf, CLOUD_SOFT, 0.0) * CLOUD_EXT * dt;
+        // warp per sampel, seperti applyClouds (dulu satu warp dari tengah jalur: bayangan bergeser dari awannya)
+        od += clBody(q + clWarp(q), q.y / CLOUD_THICK, CLOUD_SOFT + CLOUD_SUNVIS_SOFT, 0.0) * CLOUD_EXT * dt;
     }
-    return mix(1.0, exp(-od), CLOUD_RAY_BLOCK);
+    float r = mix(1.0, exp(-od), CLOUD_RAY_BLOCK);
+    return mix(1.0, r, smoothstep(0.02, 0.12, ld.y));   // matahari rendah: masuk halus, tidak meloncat
 }
 
 // nilai di kamera sama untuk seluruh sinar: hitung sekali per piksel
 vec4 gCloudSunCache = vec4(0.0);   // xyz = arah, w = hasil
 float cloudSunTransmittance(vec3 relPos, vec3 ld) {
-    if (ld.y < 0.02) return 1.0;
+    if (ld.y <= 0.02) return 1.0;
     bool atCamera = dot(relPos, relPos) == 0.0;
     if (atCamera && distance(gCloudSunCache.xyz, ld) < 0.01) return gCloudSunCache.w;
     float r = cloudSunTransmittanceRaw(relPos, ld);
@@ -244,18 +246,22 @@ float cloudShafts(vec3 rd, vec3 ld, vec2 fragCoord, vec2 jitter, float maxDist) 
     if (below <= 0.0) return 0.0;                           // kamera di atas lapisan
     float tPlane = rd.y > 1e-3 ? below / (rd.y * CLOUD_UNITS) : CLOUD_SHAFT_MAXDIST;
     float tEnd = min(min(tPlane, maxDist), CLOUD_SHAFT_MAXDIST);
-    float seg = tEnd / 4.0;
-    float rnd = clBlue(fragCoord, jitter);
+    float seg = tEnd / 6.0;
     float lit = 0.0;
-    for (int i = 0; i < 4; i++) {
-        vec3 p = clLocal(rd * (seg * (float(i) + rnd)));
-        vec2 q = p.xz + ld.xz * (max(planeY - p.y, 0.0) / max(ld.y, 0.05));
-        float cover = clamp(clShape(vec3(q.x, planeY, q.y), CLOUD_SHAFT_PLANE, 0.0) / CLOUD_DENSITY * 2.0, 0.0, 1.0);
-        lit += 1.0 - cover;
+    for (int i = 0; i < 6; i++) {
+        // sampel tetap (tanpa noise per frame): tidak berkedip
+        vec3 p = clLocal(rd * (seg * (float(i) + 0.5)));
+        float cover = 0.0;
+        for (int k = 0; k < 2; k++) {   // dua ketinggian dalam lapisan, sepanjang arah matahari
+            float h = CLOUD_THICK * (k == 0 ? CLOUD_SHAFT_PLANE : 0.5);
+            vec3 q = p + ld * (max(h - p.y, 0.0) / max(ld.y, 0.05));
+            cover = max(cover, clBody(q + clWarp(q), q.y / CLOUD_THICK, CLOUD_SOFT + 0.25, 0.0) / CLOUD_DENSITY * 2.0);
+        }
+        lit += 1.0 - clamp(cover, 0.0, 1.0);
     }
-    float nearFade = smoothstep(0.0, 500.0, tEnd);          // benda dekat menutup hampir seluruh berkas
+    float nearFade = smoothstep(0.0, 500.0, tEnd) * smoothstep(0.01, 0.10, ld.y);          // benda dekat menutup hampir seluruh berkas
     float horizon = smoothstep(0.0, 0.12, below / CLOUD_THICK);
-    return glow * lit / 4.0 * nearFade * horizon * CLOUD_SHAFT_STRENGTH;
+    return glow * lit / 6.0 * nearFade * horizon * CLOUD_SHAFT_STRENGTH;
 }
 
 // How much of what lies behind stays visible through the clouds of the last applyClouds() ray (1 = no cloud).

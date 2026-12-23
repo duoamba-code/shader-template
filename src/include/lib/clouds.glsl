@@ -19,6 +19,8 @@
 #define CLOUD_DETAIL 0.16        // fbm erosion of the edges
 #define CLOUD_TEXTURE 0.08       // fbm light / dark variation on the cloud body (0 = flat)
 #define CLOUD_SHAFT_STRENGTH 0.05 // light beams between clouds (0 = off)
+#define CLOUD_EMPTY_SKIP 3.0       // pengali langkah di kolom tanpa awan (1 = mati)
+#define CLOUD_LIGHT_CHEAP_T 0.35   // di balik awan setebal ini cukup 1 sampel cahaya
 #define CLOUD_STEPS 72           // safety limit only, the step count follows the ray length
 #define CLOUD_LSTEPS 2
 #define CLOUD_CLOCK_DEBUG 0        // 1 = two squares at the left of the screen: ViewPositionAndTime | Time (flashing = engine feeds it)
@@ -45,8 +47,8 @@
 #define CLOUD_AMBIENT_NIGHT vec3(0.012, 0.016, 0.028)
 #define CLOUD_SHADOW 2.2           // self shadow strength: higher = darker shaded side
 #define CLOUD_AIR 0.000045         // fade into the sky with distance
-#define CLOUD_WIND vec2(7.0, 2.6)   // drift of the cloud positions, units / s (keep below walking = 8.6 so they can be reached)
-#define CLOUD_CHURN 1.6             // speed of the noise moving inside the clouds
+#define CLOUD_WIND vec2(24.0, 9.0)   // unit / s (2 unit = 1 blok)
+#define CLOUD_CHURN 5.0             // speed of the noise moving inside the clouds
 #define CLOUD_POS_MODE 0            // camera xz source: 0 = WorldOrigin, 1 = CameraPosition
 #define CLOUD_EVO 30.5             // T4_WL_EVO
 #define CLOUD_EVO_SCALE 0.5       // speed of the shape change (higher = faster)
@@ -87,11 +89,12 @@ vec3 clWorley(vec3 q, float sc) {
 uniform vec4 Time;
 
 // real time in seconds. A clock that the engine does not feed to this pass reads 0, so the sum is the fed one.
+// jam bebas (detik): ViewPositionAndTime.w, kalau tidak diisi pakai Time.x
 float clTime() {
-    return ViewPositionAndTime.w + Time.x;
+    return ViewPositionAndTime.w > 0.0 ? ViewPositionAndTime.w : Time.x;
 }
 
-// same clock as the water waves (ViewPositionAndTime.w), so caustics and waves run together
+// same clock as the water waves, so caustics and waves run together
 float waterTime() {
     return ViewPositionAndTime.w > 0.0 ? ViewPositionAndTime.w : Time.x;
 }
@@ -115,14 +118,16 @@ uniform vec4 CameraPosition;   // engine camera position (uniform override in th
 // blue noise from the atlas; a new value every frame through the TAA sub pixel offset
 float clBlue(vec2 fragCoord, vec2 jitter) {
     float n = texelFetch(s_CausticsTexture, ivec3(ivec2(fragCoord) & 511, BLUENOISE_LAYER), 0).r;
-    return fract(n + fract(dot(jitter, vec2(12.9898, 78.233))));
+    return fract(n + fract(dot(jitter, vec2(12.9898, 78.233))) + fract(clTime() * 37.0));   // butiran ikut bergerak
 }
 
 float gClBump = 0.0;
+bool gClEmpty = false;   // sampel terakhir berada di kolom tanpa awan (semua ketinggian)
 float gClFbm = 0.5;   // fbm value of the last detailed sample, used for shading
 
 // q = warped position, hf = height in the layer (0..1), soft = edge width
 float clBody(vec3 q, float hf, float soft, float detail) {
+    gClEmpty = false;
     if (hf <= 0.0 || hf >= 1.0) return 0.0;
     float t = clEvo();
     vec3 m = clWorley(vec3(q.x, t * 0.6, q.z), CL_S * 2.0);
@@ -130,7 +135,7 @@ float clBody(vec3 q, float hf, float soft, float detail) {
     float ov = clOvercast();
     float cov = mix(CLOUD_COVERAGE, CLOUD_COVERAGE_RAIN, ov);
     float cover = smoothstep(0.75 - cov, 1.1 - cov, cv);
-    if (cover <= 0.0) return 0.0;
+    if (cover <= 0.0) { gClEmpty = true; return 0.0; }
     float top = mix(mix(0.2, 1.0, cover), 1.0, ov * 0.8);
     float prof = smoothstep(0.0, 0.14, hf) * (1.0 - smoothstep(top * 0.4, top, hf));
     if (prof <= 0.0) return 0.0;
@@ -184,8 +189,7 @@ vec3 clLocal(vec3 relPos) {
 }
 
 // Fraction of the sun / moon light that gets through the clouds, seen from relPos.
-float cloudSunTransmittance(vec3 relPos, vec3 ld) {
-    if (ld.y < 0.02) return 1.0;
+float cloudSunTransmittanceRaw(vec3 relPos, vec3 ld) {
     vec3 p = clLocal(relPos);
     float t0 = max(-p.y / ld.y, 0.0);
     float t1 = min((CLOUD_THICK - p.y) / ld.y, t0 + 3000.0);
@@ -201,16 +205,28 @@ float cloudSunTransmittance(vec3 relPos, vec3 ld) {
     return mix(1.0, exp(-od), CLOUD_RAY_BLOCK);
 }
 
+// nilai di kamera sama untuk seluruh sinar: hitung sekali per piksel
+vec4 gCloudSunCache = vec4(0.0);   // xyz = arah, w = hasil
+float cloudSunTransmittance(vec3 relPos, vec3 ld) {
+    if (ld.y < 0.02) return 1.0;
+    bool atCamera = dot(relPos, relPos) == 0.0;
+    if (atCamera && distance(gCloudSunCache.xyz, ld) < 0.01) return gCloudSunCache.w;
+    float r = cloudSunTransmittanceRaw(relPos, ld);
+    if (atCamera) gCloudSunCache = vec4(ld, r);
+    return r;
+}
+
 // Beams in the haze: 6 points along the view ray look towards the light and check the cloud coverage there.
 float cloudShafts(vec3 rd, vec3 ld, vec2 fragCoord, vec2 jitter, float maxDist) {
     float c = max(dot(rd, ld), 0.0);
     float glow = c * c * c * c;
-    if (CLOUD_SHAFT_STRENGTH <= 0.0 || glow < 0.02 || ld.y < 0.01) return 0.0;
+    glow = max(glow - 0.05, 0.0) / 0.95;    // jauh dari matahari: tidak dihitung, tanpa garis batas
+    if (CLOUD_SHAFT_STRENGTH <= 0.0 || glow <= 0.0 || ld.y < 0.01) return 0.0;
     float rnd = clBlue(fragCoord, jitter);
     float lit = 0.0;
-    for (int i = 0; i < 6; i++) {
-        float t = 40.0 + 110.0 * (float(i) + rnd);
-        float open = clamp((maxDist - t) / 110.0, 0.0, 1.0);   // nothing is lit behind a surface
+    for (int i = 0; i < 4; i++) {
+        float t = 40.0 + 165.0 * (float(i) + rnd);
+        float open = clamp((maxDist - t) / 165.0, 0.0, 1.0);   // nothing is lit behind a surface
         if (open <= 0.0) break;
         vec3 p = clLocal(rd * t);
         // where the sun ray from this point crosses the cloud layer (the field wraps, so long distances are fine)
@@ -219,7 +235,7 @@ float cloudShafts(vec3 rd, vec3 ld, vec2 fragCoord, vec2 jitter, float maxDist) 
         float cover = clamp(clShape(w, 0.2, 0.0) / CLOUD_DENSITY * 2.0, 0.0, 1.0);
         lit += open * (1.0 - cover);
     }
-    return glow * lit / 6.0 * CLOUD_SHAFT_STRENGTH;
+    return glow * lit / 4.0 * CLOUD_SHAFT_STRENGTH;
 }
 
 // How much of what lies behind stays visible through the clouds of the last applyClouds() ray (1 = no cloud).
@@ -260,11 +276,14 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
     float wT0 = -1e6, wT1 = -1e6;
     vec3 w0 = vec3(0.0), w1 = vec3(0.0);
 
+    float fineUntil = t0;   // jangan melompat lagi sebelum titik ini
+    float skip = 1.0;
+
     for (int i = 0; i < steps; i++) {
         if (t >= t1) break;
         // fine near the camera, coarser far away; never stops short of t1
         float dt = max(max(minStep, t * CLOUD_STEP_GROW), (t1 - t) / float(steps - i));
-        float stride = min(dt, t1 - t);
+        float stride = min(dt * skip, t1 - t);
         float ts = t + stride * rnd;
         vec3 p = ro + rd * ts;
         float hf = p.y / CLOUD_THICK;
@@ -280,13 +299,21 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
         float soft = CLOUD_SOFT + min(dt * 0.00025, 0.08);
         float dens = clBody(p + warp, hf, soft, 1.0 - smoothstep(4000.0, 7500.0, ts));
         float tex = clamp(1.0 + CLOUD_TEXTURE * (gClFbm - 0.5) * 3.0 + CLOUD_BILLOW_SHADE * gClBump, 0.45, 1.5);
+        // lompatan mengenai kolom berawan: jangan maju, ulangi interval ini dengan langkah halus
+        if (skip > 1.0 && !gClEmpty) {
+            fineUntil = t + stride;
+            skip = 1.0;
+            continue;
+        }
         t += stride;
+        skip = (gClEmpty && t >= fineUntil) ? CLOUD_EMPTY_SKIP : 1.0;
         if (dens <= 0.001) continue;
 
         float od = 0.0;
         float sl = 110.0;
         float dist = 0.0;
-        for (int j = 0; j < lsteps; j++) {
+        int ls = trans < CLOUD_LIGHT_CHEAP_T ? 1 : lsteps;
+        for (int j = 0; j < ls; j++) {
             vec3 lp = p + ld * (dist + sl * (0.25 + 0.5 * rnd));
             float h = lp.y / CLOUD_THICK;
             if (h > 1.0) break;

@@ -413,10 +413,33 @@ void main() {
 
     if (uwWater) {
         outColor = hasGeo ? waterFog(outColor, dist, viewDir) : waterFogColor(viewDir);
+    }
+
+    // satu march shadow map: visibilitas matahari (kabut jarak) + berkas cahaya
+    float sunVis = 1.0;
+    if (!wetGeo) {
+        bool raysAllowed = VOL_ENABLED == 1 && !uwCam && (hasGeo || VOL_ON_SKY == 1);
+        float sceneLum = hasGeo ? luminance(outColor) : luminance(skyIrradiance(gLig)) * INV_PI;
+        sunVis = volPrepare(viewDir, hasGeo ? dist : 1e6, hasGeo, v_absorbColor, sceneLum,
+            raysAllowed, gl_FragCoord.xy, SubPixelOffset);
+    }
+
+    if (uwWater) {
+        // sudah diberi kabut air di atas
     } else if (!hasGeo) {
         outColor = calcSkyOrFogColor(viewDir);
     } else if (!waterBody) {
+        if (isOverworld(FogSkyBlend.g)) {
+            gSunVis = sunVis;
+#if CLOUD_ENABLED
+            gSunVis *= cloudSunTransmittance(vec3(0.0), gLig);
+#endif
+            // menuju tepi jarak render, kabut benda disamakan dengan langit (langit tidak memakai bayangan)
+            float farW = smoothstep(0.35, 0.75, length(worldPos.xz) / max(FogAndDistanceControl.z, 16.0));
+            gSunVis = mix(gSunVis, 1.0, farW);
+        }
         outColor = applyAerial(outColor, viewDir, dist);
+        gSunVis = 1.0;
         if (isOverworld(FogSkyBlend.g)) {
             float edge = atmEdge(worldPos, FogAndDistanceControl.z);
             if (edge > 0.0) outColor = mix(outColor, calcSkyColor(viewDir), edge);
@@ -443,8 +466,7 @@ void main() {
 #if CLOUD_ENABLED
             cloudVis = mix(VOL_CLOUD_VIEW_MIN, 1.0, gCloudViewT);
 #endif
-            float len = hasGeo ? dist : VOL_MAX_DIST;
-            outColor += volSceneRays(viewDir, len, hasGeo ? dist : 1e6, v_absorbColor, cloudVis,
+            outColor += volSceneRays(viewDir, hasGeo ? dist : 1e6, v_absorbColor, cloudVis,
                 gl_FragCoord.xy, SubPixelOffset);
         }
 #endif

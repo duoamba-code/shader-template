@@ -18,15 +18,12 @@ float skyStars(vec3 rd) {
 }
 
 // Radiansi langit (scene linear) untuk satu arah: matahari + bulan + airglow + bintang.
-// Laut virtual di luar jarak render (permukaan planet setinggi laut): pantulan langit (Fresnel air) + warna dalam
-#define OCEAN_ALBEDO vec3(0.006, 0.025, 0.045)
+// Permukaan bumi di luar jarak render: Lambert biasa (tanpa pantulan cermin), diterangi matahari + langit
+#define GROUND_ALBEDO 0.10           // rata-rata permukaan bumi; 0 = seperti HTML
 
 vec3 atmGround(vec3 n, vec3 sd) {
-    float cosV = clamp(-n.y, 0.0, 1.0), F = 0.02 + 0.98 * pow(1.0 - cosV, 5.0);
-    vec3 T; float tg;
-    vec3 refl = atmosMarch(0.002, vec3(n.x, abs(n.y), n.z), sd, 1e9, 5, T, tg);
     vec3 E = 10.0 * atmSunT(0.0, sd.y) * max(sd.y, 0.0) + skyIrradiance(sd);
-    return F * refl + (1.0 - F) * OCEAN_ALBEDO / PI * E;
+    return GROUND_ALBEDO / PI * E;
 }
 
 vec3 calcSkyColor(vec3 dir) {
@@ -45,12 +42,14 @@ vec3 calcSkyColor(vec3 dir) {
         c += m * cm * ATM_MOON_TINT;
     }
     c += ATM_AIRGLOW * exp(-h / 20.0);
+    // urutan sama dengan atmAerial(): hujan dulu, baru mist (mist sudah punya atmRain sendiri)
+    c = atmRain(c, gWet * (1.0 - space));
+    c = atmMist(c, n, 1e9, h * 1000.0, 1.0);
 #if ATM_STARS
     float aboveHorizon = smoothstep(0.0, 0.15, n.y + dip);
     float starVis = max(clamp(-gLig.y * 10.0, 0.0, 1.0), space);
-    c += vec3(skyStars(n) * 0.5 * aboveHorizon * starVis);
+    c += vec3(skyStars(n) * 0.5 * aboveHorizon * starVis * (1.0 - gWet * (1.0 - space)));
 #endif
-    c = atmRain(c, gWet * (1.0 - space));
     return c * SKY_BRIGHT;
 }
 
@@ -66,7 +65,7 @@ vec3 calcOpenSkyColor(vec3 viewDir) {
     float moonVis = max(clamp(-gLig.y * 10.0, 0.0, 1.0), space);
     vec3 disc = sunT * SUN_DISC_BRIGHT * sunMask
         + ATM_MOON_TINT * MOON_DISC_BRIGHT * (c < 0.0 ? 1.0 - smoothstep(0.0074, 0.0086, length(cross(viewDir, gLig))) : 0.0) * moonVis;
-    return calcSkyColor(viewDir) + disc * above * (1.0 - gWet * (1.0 - space));
+    return calcSkyColor(viewDir) + disc * atmMistPath(viewDir, 1e9, h * 1000.0).x * above * (1.0 - gWet * (1.0 - space));
 }
 
 vec3 calcSkyOrFogColor(vec3 viewDir) {

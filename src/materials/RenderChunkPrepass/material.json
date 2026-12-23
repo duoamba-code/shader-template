@@ -3,6 +3,7 @@
     "name": "RenderChunkPrepass",
     "parent": "",
     "buffers": [
+        "CausticsTexture",
         "MatTexture",
         "PBRData",
         "SeasonsTexture"

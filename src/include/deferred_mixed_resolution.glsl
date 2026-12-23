@@ -508,7 +508,7 @@ void main() {
 #endif
         }
 #if CLOUD_ENABLED && PBR_CLOUD_REFL
-        if (!uwCam && isOverworld(FogSkyBlend.g)) outColor += pbrCloudReflection(uv, worldPos, viewDir);
+        if (!uwCam && gWet < 0.5 && isOverworld(FogSkyBlend.g)) outColor += pbrCloudReflection(uv, worldPos, viewDir);
 #endif
         outColor = applyAerial(outColor, viewDir, dist);
         gSunVis = 1.0;

@@ -7,6 +7,7 @@
 #include "caustics_atlas.glsl"
 #include "fog.glsl"
 
+#define SKY_FLOOR_Y 0.025        // hanya gradasi paling bawah yang diangkat ke tinggi ini (-1 = mati)
 #define ATM_STARS 1              // 0 = tanpa bintang prosedural
 #define SUN_DISC_BRIGHT 100.0
 #define MOON_DISC_BRIGHT 0.72
@@ -32,12 +33,16 @@ vec3 calcSkyColor(vec3 dir) {
     float dip = sqrt(h * (12720.0 + h)) / (6360.0 + h);
     // march yang sama dengan kabut jarak (atmAerial), sampai tak hingga
     vec3 T; float tg;
-    vec3 c = atmosMarch(h, n, gLig, 1e9, SPACE_STEPS, T, tg);
-    if (tg >= 0.0) c += T * atmGround(n, gLig) * (1.0 - space);
+    // di bawah SKY_FLOOR_Y warna diambil dari pita itu; di atas SKY_FLOOR_Y + 0.02 persis seperti semula
+    float lo = SKY_FLOOR_Y - dip, d = clamp(n.y - lo + 0.02, 0.0, 0.04);
+    float liftY = n.y - lo >= 0.02 ? n.y : lo + d * d / 0.08;
+    vec3 m3 = normalize(vec3(n.x, mix(liftY, n.y, space), n.z) + vec3(1e-5, 0.0, 0.0));
+    vec3 c = atmosMarch(h, m3, gLig, 1e9, SPACE_STEPS, T, tg);
+    if (tg >= 0.0) c += T * atmGround(m3, gLig) * (1.0 - space);
     float m = moonWeight(gLig);
     if (m > 0.0) {
         vec3 Tm;
-        vec3 cm = atmosMarch(h, n, -gLig, 1e9, SPACE_STEPS, Tm, tg);
+        vec3 cm = atmosMarch(h, m3, -gLig, 1e9, SPACE_STEPS, Tm, tg);
         if (tg >= 0.0) cm += Tm * atmGround(n, -gLig) * (1.0 - space);
         c += m * cm * ATM_MOON_TINT;
     }

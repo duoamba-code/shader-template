@@ -30,7 +30,7 @@ float calcReliefBlock(vec3 nMap, vec3 nGeo, vec3 lightDir) {
 
 // Shadow term shared by diffuse and specular. `normal` should be the GEOMETRIC normal so that
 // the normal map does not disturb the shadow map bias / offset.
-float calcDirectionalShadow(vec3 worldPos, vec3 normal, vec3 lightDir, float skyLightmap) {
+float calcDirectionalShadow(vec3 worldPos, vec3 normal, vec3 lightDir, float skyLightmap, out float thinOut) {
     float shadowRange = ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.y;
     float shadowDistFade = linearstep(
         shadowRange,
@@ -38,7 +38,8 @@ float calcDirectionalShadow(vec3 worldPos, vec3 normal, vec3 lightDir, float sky
         length(worldPos)
     );
 
-    float shadow = calcShadowMap(worldPos, normal).r;
+    vec2 shadowTsm = calcShadowMap(worldPos, normal);
+    float shadow = shadowTsm.r;
     // soft sky-light gate (was a steep 0.9..1.0 ramp on an 8-bit value, which shimmers)
     float skyGate = smoothstep(0.55, 0.95, skyLightmap);
     shadow = mix(min(skyGate, shadow), shadow, shadowDistFade);
@@ -53,6 +54,8 @@ float calcDirectionalShadow(vec3 worldPos, vec3 normal, vec3 lightDir, float sky
     shadow = mix(min(skyExposure, shadow), shadow, facing);
     // no sky exposure (Nether / End / deep caves far from the shadow map) -> no sun/moon light
     shadow *= smoothstep(0.02, 0.25, skyLightmap);
+    // cahaya tembus: meredup halus menurut tebal penghalang, bukan 0 / 1 per texel shadow map
+    thinOut = pow(clamp01(shadowTsm.g), SSS_THICK_SOFT) * smoothstep(0.30, 0.94, skyLightmap);
     return shadow;
 }
 
@@ -103,9 +106,11 @@ vec3 calcDirectionalLightPBR(
     // muka yang sejajar sinar: shadow map tidak stabil, jadi piksel SSS dibaca sedikit di luar muka dengan bias searah cahaya
     bool useSss = sssAmount > 0.01;
     vec3 shadowPos = useSss ? worldPos + nGeo * SSS_SHADOW_OFFSET : worldPos;
-    vec3 shadowN = useSss ? normalize(mix(nGeo, lightDir, sssAmount)) : nGeo;
-    float shadowMap = calcDirectionalShadow(shadowPos, shadowN, lightDir, skyLightmap);
-    float shadow = shadowMap * calcReliefBlock(normal, nGeo, lightDir);
+    vec3 shadowN = noonSide > 0.01 ? normalize(mix(nGeo, lightDir, noonSide)) : nGeo;   // daun memakai bias asli (tanpa garis bertangga)
+    float thin;
+    float shadowMap = calcDirectionalShadow(shadowPos, shadowN, lightDir, skyLightmap, thin);
+    float sssShadow = mix(shadowMap, max(shadowMap, thin), subsurface);
+    float shadow = mix(shadowMap, sssShadow, SSS_DIRECT_SOFT) * calcReliefBlock(normal, nGeo, lightDir);
 
     float nlG = clamp01(dot(nGeo, lightDir));
     float lambert = mix(nlG, diffuseDirect(normal, lightDir), NORMAL_DIRECT_MIX);
@@ -121,7 +126,7 @@ vec3 calcDirectionalLightPBR(
     back *= back;
     float leaf = subsurface * (FOLIAGE_SSS_WRAP * (1.0 - 0.6 * lambert) + FOLIAGE_SSS_BACK * back);
     float fill = noonSide * NOON_SIDE_SSS * mix(0.6, 1.0, clamp01(dot(normal, nGeo)));
-    vec3 sss = diffuseColor * ((leaf + fill) * shadowMap);
+    vec3 sss = diffuseColor * ((leaf + fill) * sssShadow);
 
     shadowOut = shadowMap;
     lambertOut = max(lambert, sssAmount * 0.7);   // ambient di dalam bayangan juga tidak jatuh gelap

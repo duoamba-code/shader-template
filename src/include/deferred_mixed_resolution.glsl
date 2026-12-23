@@ -459,6 +459,7 @@ void main() {
             raysAllowed, gl_FragCoord.xy, SubPixelOffset);
     }
 
+    float skyEdge = 0.0;
     if (uwWater) {
         // sudah diberi kabut air di atas
     } else if (!hasGeo) {
@@ -478,6 +479,7 @@ void main() {
         if (isOverworld(FogSkyBlend.g)) {
             float edge = atmEdge(worldPos, FogAndDistanceControl.z);
             if (edge > 0.0) outColor = mix(outColor, calcSkyColor(viewDir), edge);
+            skyEdge = edge;
         }
     }
     // dasar air dilihat dari luar: extinction = pass WaterExtinction, fog = pass DeferredWater
@@ -485,8 +487,16 @@ void main() {
 #if CLOUD_ENABLED
     // permukaan air menutup awan: hanya piksel udara
     if (isOverworld(FogSkyBlend.g) && !uwWater && !(wetGeo && !uwCam)) {
-        outColor = applyClouds(outColor, vec3(0.0), viewDir, hasGeo ? dist : 1e6,
+        // medan yang memudar jadi langit: awan di belakangnya ikut tampil sebanyak porsi pudarnya
+        // (hanya kalau kamera dan medan di bawah lapisan, jadi tidak ada awan di depannya)
+        bool edgeSky = skyEdge > 0.0 && clLocal(vec3(0.0)).y < 0.0 && clLocal(worldPos).y < 0.0;
+        vec3 under = outColor;
+        outColor = applyClouds(outColor, vec3(0.0), viewDir, hasGeo && !edgeSky ? dist : 1e6,
             gl_FragCoord.xy, SubPixelOffset.xy, CLOUD_STEPS, CLOUD_LSTEPS);
+        if (edgeSky) {
+            outColor = mix(under, outColor, skyEdge);
+            gCloudViewT = mix(1.0, gCloudViewT, skyEdge);
+        }
     }
 #endif
 

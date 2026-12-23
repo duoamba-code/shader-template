@@ -43,6 +43,8 @@
 #define NOON_SIDE_SSS 0.30           // isian sisi samping blok saat matahari di atas (0 = mati)
 #define NOON_SUN_Y0 0.65             // mulai berlaku pada tinggi matahari ini ...
 #define NOON_SUN_Y1 0.92             // ... penuh pada tinggi ini
+#define SSS_THICK_SOFT 0.35          // kecil = cahaya tembus lebih dalam dan lebih halus
+#define SSS_DIRECT_SOFT 0.7          // porsi bayangan halus pada cahaya langsung daun
 #define SSS_SHADOW_OFFSET 0.07       // blok: geser titik baca bayangan keluar dari muka
 
 // ---- Light balance / exposure / look ------------------------------------

@@ -291,10 +291,44 @@ uniform vec4 FogSkyBlend;
 #include "lib/lighting.glsl"
 #include "lib/sky_view.glsl"
 #include "lib/materials.glsl"
+#include "lib/pbr.glsl"
+#define SSR_STEPS 16           // hanya untuk mask awan di refleksi: apakah sinar pantul kena benda
+#define SSR_REFINE_STEPS 2
 #include "lib/ssr.glsl"
 #include "lib/volumetric_rays.glsl"
 #include "lib/clouds.glsl"
 #include "lib/water_light.glsl"
+
+// Refleksi awan pada blok PBR. Langitnya ditambahkan DeferredIndirectSpecular; di sini hanya selisih awan,
+// karena pass ini pasti mem-bind rand.png.
+#define PBR_CLOUD_REFL 1
+#define PBR_CLOUD_REFL_MAX_ROUGH 0.35   // lebih kasar dari ini: tidak dihitung
+
+vec3 pbrCloudReflection(vec2 uv, vec3 worldPos, vec3 viewDir) {
+    vec4 data = texture(s_ColorMetalnessSubsurface, uv);
+    if (all(lessThan(data, vec4(EPS_4)))) return vec3(0.0);   // permukaan air: sudah di pass air
+    uvec4 data16 = texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(gl_FragCoord.xy), 0) & 0xFFFFu;
+    float roughness = float(data16.r >> 8) / 255.0;
+    if (roughness >= PBR_CLOUD_REFL_MAX_ROUGH) return vec3(0.0);
+    float occluder = linearstep(0.85, 1.0, float(data16.a & 0xFFu) / 255.0);
+    if (occluder <= 0.0) return vec3(0.0);
+    vec3 n = octToNdirSnorm(texture(s_Normal, uv).rg);
+    vec3 R = reflect(viewDir, n);
+    if (R.y <= 0.03) return vec3(0.0);
+    vec3 f0 = mix(DEFAULT_F0, toLinear(data.rgb), unpackMetalness(data.a));
+    float ri = 1.0 - sqrt(roughness);
+    vec3 weight = envBRDFApprox(f0, roughness, clamp01(dot(-viewDir, n)))
+        * (occluder * ri * smoothstep(0.03, 0.15, R.y));
+    if (max(weight.r, max(weight.g, weight.b)) < 0.01) return vec3(0.0);
+    vec2 hitUv;
+    float hitDist;
+    float hit = clamp01(traceSSR(s_SceneDepth, s_Normal, worldPos + n * 0.03, R, hitUv, hitDist));
+    if (hit > 0.95) return vec3(0.0);   // memantulkan benda, bukan langit
+    vec3 sky = calcAerialColor(R);
+    vec3 withClouds = applyClouds(sky, worldPos, R, 1e6, gl_FragCoord.xy, SubPixelOffset.xy,
+        CLOUD_REFL_STEPS, CLOUD_REFL_LSTEPS);
+    return max(withClouds - sky, vec3(0.0)) * weight * (1.0 - hit);
+}
 
 layout(location = 2) flat in vec3 v_absorbColor;   // colour of the light, computed once per vertex
 layout(location = 3) in vec2 v_projPos;
@@ -438,6 +472,9 @@ void main() {
             float farW = smoothstep(0.35, 0.75, length(worldPos.xz) / max(FogAndDistanceControl.z, 16.0));
             gSunVis = mix(gSunVis, 1.0, farW);
         }
+#if CLOUD_ENABLED && PBR_CLOUD_REFL
+        if (!uwCam && isOverworld(FogSkyBlend.g)) outColor += pbrCloudReflection(uv, worldPos, viewDir);
+#endif
         outColor = applyAerial(outColor, viewDir, dist);
         gSunVis = 1.0;
         if (isOverworld(FogSkyBlend.g)) {

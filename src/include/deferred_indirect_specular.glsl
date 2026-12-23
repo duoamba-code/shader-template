@@ -135,12 +135,25 @@ vec4 fetchSSRUpsampled(vec2 uv, float depthC, float slope) {
 
 // fix 102: sky radiance for a reflection ray. Rough surfaces look at a direction pulled towards the normal (a cheap blur of a smooth sky).
 // Below the horizon the sky is the horizon colour, fading darker (a reflected ground).
+// gradasi horizon -> zenit + pendar matahari dari tabel konstanta (sky_data.glsl)
+vec3 fallbackReflSky(vec3 d) {
+    vec3 irr = skyIrradiance(gLig) * (INV_PI * SKY_BRIGHT);
+    float h = 1.0 - clamp(d.y, 0.0, 1.0);
+    vec3 sky = mix(irr * vec3(0.7, 0.85, 1.15), irr * 1.5, h * h * h);
+    float mu = max(dot(d, gLig), 0.0);
+    sky += skySunTrans(gLig) * (pow(mu, 8.0) * 0.6 * SKY_BRIGHT);
+    return atmRain(sky, gWet);
+}
+
 vec3 analyticReflSky(vec3 R, vec3 normal, float roughness) {
     vec3 d = normalize(mix(R, normal, roughness * roughness));
     float below = smoothstep(0.05, -0.30, d.y);
     d.y = max(d.y, 0.0);
 #if SKY_REFL_ATLAS
-    vec3 sky = calcSkyColor(d);
+    // engine belum tentu mem-bind rand.png di pass ini: kalau tidak, pakai langit cadangan tanpa tekstur
+    ivec3 ts = textureSize(s_CausticsTexture, 0);
+    bool atlasOk = ts.x == 512 && ts.y == 512 && ts.z >= 4;
+    vec3 sky = atlasOk ? calcSkyColor(d) : fallbackReflSky(d);
 #else
     vec3 sky = skyIrradiance(gLig) * (INV_PI * SKY_BRIGHT);
 #endif

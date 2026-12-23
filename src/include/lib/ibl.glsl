@@ -3,6 +3,7 @@
 
 #include "common.glsl"
 
+#define INDIRECT_SKY_POWER 1.0   // peredupan langit menurut roughness: 2.0 = cara lama (lebih redup)
 #define IBL_SCALE 1.0    // Mirai uses 0.25. Here the reflection is F * the reflected colour (F from the BRDF LUT), so 1.0 is the physical value; 0.25 made the
                          // reflection of water / non metals (F 0.04 - 0.14) a few percent of the picture = invisible
 
@@ -59,7 +60,7 @@ vec3 indirectSpecular(
         );
 
         float reflIntensity = 1.0 - sqrt(roughness);
-        ilight = mix(ilight, skyProbe * occluder * reflIntensity, reflIntensity);
+        ilight = skyProbe * occluder * pow(max(reflIntensity, 0.0), useAnalyticSky ? INDIRECT_SKY_POWER : 2.0);
     }
     // Mirai has this line inside the gate above: with the IBL off (iblParams.r == 0) there was no reflection at all. The SSR of this
     // pack is its own pass, so it applies on its own.

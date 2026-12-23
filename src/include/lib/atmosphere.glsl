@@ -78,6 +78,17 @@ vec3 atmSunT(float h, float mu) {
 
 #define RAIN_START 0.15       // nilai hujan di bawah ini dianggap cerah
 
+// ---- Kabut permukaan (mist): lapisan eksponensial di atas laut. Rumus yang SAMA untuk langit dan benda, jadi menyatu -----
+#define MIST_DENSITY 0.00014          // 1/m di permukaan laut (0 = mati, langit persis HTML)
+#define MIST_HEIGHT 480.0             // tinggi skala (m); 24 m = 1 blok
+#define MIST_MAXDIST 8000.0           // panjang jalur terjauh (m), dipakai langit di horizon
+#define MIST_RAIN 2.5                 // pengali tambahan saat hujan penuh
+#define MIST_MORNING 2.0              // tambahan kabut pagi (0 = mati)
+#define MIST_EVENING 0.5
+#define MIST_NIGHT 0.5
+
+float gMistTod = 1.0;                 // diisi setupAtmosphere()
+
 void setupAtmosphere(vec3 sunDir, float wet, float underwater) {
     gLig = normalize(sunDir);
     gWet = smoothstep(RAIN_START, 0.95, wet);
@@ -160,16 +171,6 @@ vec3 atmRain(vec3 c, float wet) { return mix(c, vec3(luminance(c)) * 0.5, wet); 
 // bagian cahaya matahari yang sampai ke udara di depan benda (diisi pass yang punya shadow map)
 float gSunVis = 1.0;
 
-// ---- Kabut permukaan (mist): lapisan eksponensial di atas laut. Rumus yang SAMA untuk langit dan benda, jadi menyatu -----
-#define MIST_DENSITY 0.00014          // 1/m di permukaan laut (0 = mati, langit persis HTML)
-#define MIST_HEIGHT 480.0             // tinggi skala (m); 24 m = 1 blok
-#define MIST_MAXDIST 8000.0           // panjang jalur terjauh (m), dipakai langit di horizon
-#define MIST_RAIN 2.5                 // pengali tambahan saat hujan penuh
-#define MIST_MORNING 2.0              // tambahan kabut pagi (0 = mati)
-#define MIST_EVENING 0.5
-#define MIST_NIGHT 0.5
-
-float gMistTod = 1.0;                 // diisi setupAtmosphere()
 
 vec2 atmMistPath(vec3 rd, float d, float camAlt) {   // x = transmitansi, y = panjang jalur
     float h0 = max(camAlt, 0.0);

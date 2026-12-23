@@ -30,7 +30,7 @@ SAMPLER2D(s_AverageLuminance);   // rata-rata luminansi teradaptasi (LuminanceHi
 // Auto exposure (fix 154): eksposur = AE_REF_EXP * (AE_REF_LUM / luminansi)^AE_STRENGTH, dikalibrasi ke siang terang
 // AE_STRENGTH: 0 = eksposur tetap, 1 = semua adegan diratakan sama terang
 #define AE_ENABLED 1
-#define AE_BIAS 1.0            // pengali akhir; satu-satunya angka untuk selera terang / gelap
+#define AE_BIAS 2.0            // pengali akhir; satu-satunya angka untuk selera terang / gelap
 #define AE_LUM_MIN 0.02
 #define AE_REF_LUM 2.5         // luminansi siang terang: tampilannya sama seperti fix 153
 #define AE_REF_EXP 0.10
@@ -40,7 +40,7 @@ SAMPLER2D(s_AverageLuminance);   // rata-rata luminansi teradaptasi (LuminanceHi
 #define AE_METER 0             // 1 = batang debug luminansi
 
 float autoExposure(float avg) {
-    if (!(avg > 0.0)) return 0.6 * HTML_EXPOSURE;   // data kosong: eksposur tetap seperti sebelumnya
+    if (!(avg > 0.0)) return 0.6 * HTML_EXPOSURE * AE_BIAS;   // data kosong: eksposur tetap seperti sebelumnya
     float l = clamp(avg, AE_LUM_MIN, AE_LUM_MAX);
     return min(AE_REF_EXP * pow(AE_REF_LUM / l, AE_STRENGTH), AE_EXP_MAX) * AE_BIAS;
 }

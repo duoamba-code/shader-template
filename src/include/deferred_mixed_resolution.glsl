@@ -282,6 +282,7 @@ uniform vec4 RenderChunkFogAlpha;
 uniform vec4 SunDir;
 uniform vec4 MoonDir;
 uniform vec4 SunColor;
+#define SUNCOLOR_DECLARED 1
 uniform vec4 DirectionalLightSourceWorldSpaceDirection;
 uniform vec4 SubPixelOffset;
 
@@ -319,36 +320,41 @@ SAMPLER2DARRAY(s_ScatteringBuffer);
 #include "lib/froxel_utils.glsl"
 #include "lib/clouds.glsl"
 #include "lib/water_light.glsl"
+#include "lib/rain_wet.glsl"
 
 // Refleksi awan pada blok PBR. Langitnya ditambahkan DeferredIndirectSpecular; di sini hanya selisih awan,
 // karena pass ini pasti mem-bind rand.png.
 #define PBR_CLOUD_REFL 1
 #define PBR_CLOUD_REFL_MAX_ROUGH 0.35   // lebih kasar dari ini: tidak dihitung
+#define WET_REFL_BOOST 2.0              // kekuatan pantulan genangan
 
-vec3 pbrCloudReflection(vec2 uv, vec3 worldPos, vec3 viewDir) {
-    vec4 data = texture(s_ColorMetalnessSubsurface, uv);
+// data / n / roughness sudah termasuk efek basah; rawRough = roughness asli G-buffer
+vec3 pbrCloudReflection(vec4 data, vec3 n, float roughness, float rawRough, float skyLight, vec3 worldPos, vec3 viewDir) {
     if (all(lessThan(data, vec4(EPS_4)))) return vec3(0.0);   // permukaan air: sudah di pass air
-    uvec4 data16 = texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(gl_FragCoord.xy), 0) & 0xFFFFu;
-    float roughness = float(data16.r >> 8) / 255.0;
     if (roughness >= PBR_CLOUD_REFL_MAX_ROUGH) return vec3(0.0);
-    float occluder = linearstep(0.85, 1.0, float(data16.a & 0xFFu) / 255.0);
+    float occluder = linearstep(0.85, 1.0, skyLight);
     if (occluder <= 0.0) return vec3(0.0);
-    vec3 n = octToNdirSnorm(texture(s_Normal, uv).rg);
+    // genangan: mulus karena basah (pass SSR tidak melihatnya), jadi benda dipantulkan di sini
+    bool puddle = rawRough >= PBR_CLOUD_REFL_MAX_ROUGH;
     vec3 R = reflect(viewDir, n);
     if (R.y <= 0.03) return vec3(0.0);
     vec3 f0 = mix(DEFAULT_F0, toLinear(data.rgb), unpackMetalness(data.a));
     float ri = 1.0 - sqrt(roughness);
     vec3 weight = envBRDFApprox(f0, roughness, clamp01(dot(-viewDir, n)))
         * (occluder * ri * smoothstep(0.03, 0.15, R.y));
+    if (puddle) weight *= WET_REFL_BOOST;
     if (max(weight.r, max(weight.g, weight.b)) < 0.01) return vec3(0.0);
     vec2 hitUv;
     float hitDist;
     float hit = clamp01(traceSSR(s_SceneDepth, s_Normal, worldPos + n * 0.03, R, hitUv, hitDist));
-    if (hit > 0.95) return vec3(0.0);   // memantulkan benda, bukan langit
+    if (!puddle && hit > 0.95) return vec3(0.0);   // memantulkan benda, bukan langit
     vec3 sky = calcAerialColor(R);
     vec3 withClouds = applyClouds(sky, worldPos, R, 1e6, gl_FragCoord.xy, SubPixelOffset.xy,
         CLOUD_REFL_STEPS, CLOUD_REFL_LSTEPS);
-    return max(withClouds - sky, vec3(0.0)) * weight * (1.0 - hit);
+    vec3 refl = max(withClouds - sky, vec3(0.0)) * (1.0 - hit);
+    // warna benda dari titik kena traceSSR yang sama (tanpa trace tambahan)
+    if (puddle && hit > 0.0) refl += (max(san(textureLod(s_DiffuseLighting, hitUv, 0.0).rgb), vec3(0.0)) - sky) * hit;
+    return refl * weight;
 }
 
 layout(location = 2) flat in vec3 v_absorbColor;   // colour of the light, computed once per vertex
@@ -412,6 +418,17 @@ void main() {
     float dist = length(worldPos);
     vec3 viewDir = worldPos / max(dist, EPS_4);
     bool hasGeo = depth < 1.0;
+
+#if CLOUD_ENABLED && PBR_CLOUD_REFL
+    // di awal main: applyRainDeferred memakai dFdx, harus di alur seragam
+    uvec4 data16 = texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(gl_FragCoord.xy), 0) & 0xFFFFu;
+    float rawRough = float(data16.r >> 8) / 255.0;
+    float skyLight = float(data16.a & 0xFFu) / 255.0;
+    vec4 matData = texture(s_ColorMetalnessSubsurface, uv);
+    vec3 matNormal = octToNdirSnorm(texture(s_Normal, uv).rg);
+    float matRough = rawRough;
+    applyRainDeferred(matData, matNormal, matRough, skyLight, worldPos);
+#endif
 
     bool waterBody = waterBodyAt(uv);
     bool uwWater = uwCam && waterBody;
@@ -516,7 +533,8 @@ void main() {
 #endif
         }
 #if CLOUD_ENABLED && PBR_CLOUD_REFL
-        if (!uwCam && gWet < 0.5 && isOverworld(FogSkyBlend.g)) outColor += pbrCloudReflection(uv, worldPos, viewDir);
+        if (!uwCam && isOverworld(FogSkyBlend.g))
+            outColor = max(outColor + pbrCloudReflection(matData, matNormal, matRough, rawRough, skyLight, worldPos, viewDir), vec3(0.0));
 #endif
         outColor = applyAerial(outColor, viewDir, dist);
         gSunVis = 1.0;

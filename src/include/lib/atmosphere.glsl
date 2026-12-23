@@ -14,7 +14,7 @@
 #define MIE_HAZE 1.0                  // kepekatan aerosol: berlaku ke langit dan kabut sekaligus
 #define FOG_EXT_BASE 0.00018          // haze / aerosol dekat tanah, cerah (1/m; 0.00018 = jarak pandang ~22 km, 0 = persis HTML tanpa haze).
                                       // MEDIUM YANG SAMA dipakai langit, kabut benda, pantulan, dan berkas cahaya (bayangan di haze ini)
-#define FOG_EXT_RAIN 0.00012          // tetes air tambahan saat hujan penuh (1/m)
+#define FOG_EXT_RAIN 0.0007           // tetes air tambahan saat hujan penuh (1/m)
 #define FOG_HEIGHT 600.0              // tinggi skala kabut hujan (m)
 #define FOG_G 0.75
 #define SPACE_STEPS 10                // langkah march langit (HTML: 10); 6 - 8 kalau FPS turun

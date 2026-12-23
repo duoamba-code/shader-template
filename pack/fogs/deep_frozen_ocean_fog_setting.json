@@ -27,15 +27,23 @@
     "volumetric": {
       "density": {
         "air": {
-          "max_density": 0.0,
+          "max_density": 0.05,
           "zero_density_height": 320.0,
-          "max_density_height": 320.0
+          "max_density_height": 64.0
         }
       },
       "media_coefficients": {
         "air": {
-          "scattering": [ 0.0, 0.0, 0.0 ],
-          "absorption": [ 0.0, 0.0, 0.0 ]
+          "scattering": [
+            0.04,
+            0.04,
+            0.04
+          ],
+          "absorption": [
+            0.0,
+            0.0,
+            0.0
+          ]
         }
       },
       "henyey_greenstein_g": {

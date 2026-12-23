@@ -552,7 +552,9 @@ void main() {
 
 #if VOL_DEBUG
     // * 0.001: warna asli tetap "dipakai" supaya vertex / fragment tetap bisa di-link
-    vec3 dbg = !froxelData ? vec3(1.0, 0.0, 0.0)
+    // merah = volumetrik dimatikan engine (flag), kuning = VolumeDimensions kosong
+    vec3 dbg = VolumeScatteringEnabledAndPointLightVolumetricsEnabled.x <= 0.5 ? vec3(1.0, 0.0, 0.0)
+        : VolumeDimensions.z <= 1.0 ? vec3(1.0, 1.0, 0.0)
         : vec3(hasGeo ? froxelVis : 1.0 - clamp01(dbgDark * 20.0));
     outColor = dbg + outColor * 0.001;
 #endif

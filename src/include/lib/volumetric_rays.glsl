@@ -58,10 +58,11 @@ vec3 volLightColor(vec3 light, vec3 viewDir, vec3 lightDir) {
     return atmSunT(max(gCamAlt, 1.0) * 0.001, gLig.y) * SUN_INTENSITY;
 }
 
+// Matahari / bulan rendah: berkas TIDAK dimatikan, hanya opasitas dikurangi. Fade ke 0 cuma saat benar-benar terbenam.
+#define VOL_LOW_OPACITY 0.7
 float volCelestialFade(vec3 lightDir) {
-    return dot(lightDir, gLig) > 0.0
-        ? smoothstep(VOL_SUN_FADE_START, VOL_SUN_FADE_END, gLig.y)
-        : smoothstep(VOL_MOON_FADE_START, VOL_MOON_FADE_END, -gLig.y);
+    float y = dot(lightDir, gLig) > 0.0 ? gLig.y : -gLig.y;
+    return mix(VOL_LOW_OPACITY, 1.0, smoothstep(0.0, 0.3, y)) * smoothstep(-0.03, 0.01, y);
 }
 
 // Henyey-Greenstein without the 1/4pi (VOL_STRENGTH absorbs it). c = dot(view ray, direction to the light).
@@ -165,7 +166,7 @@ float volMarch(vec3 rayDir, float surfDist, vec3 lightDir, bool wantRays, bool w
     gVolDark = 0.0;
     if (!wantRays) return 1.0;
     float shadowRange = ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.y;
-    float nearLen = min(surfDist, VOL_MAX_DIST);
+    float nearLen = min(surfDist, VOL_MAX_DIST * mix(1.35, 1.0, smoothstep(0.0, 0.3, lightDir.y)));
     if (nearLen < 0.5) return 1.0;
     float jitter = volJitter(fragCoord, subPixelOffset);
     int nSteps = min(VOL_STEPS, 3 + int(nearLen * 0.15));
@@ -192,7 +193,7 @@ float volPrepare(vec3 viewDir, float surfDist, bool hasGeo, vec3 baseLight, floa
     float len = length(ld);
     if (!isOverworld(FogSkyBlend.g) || len < 0.5) return 1.0;
     ld /= len;
-    float up = smoothstep(0.0, 0.07, ld.y) * volCelestialFade(ld);
+    float up = volCelestialFade(ld);
     bool wantRays = false;
     if (raysAllowed && up > 0.0) {
         // batas atas sumbangan; kalau tidak akan terlihat, jangan baca shadow map
@@ -210,7 +211,7 @@ vec3 volSceneRays(vec3 viewDir, float shaftDist, vec3 baseLight, float cloudVis,
     float len = length(ld);
     if (!isOverworld(FogSkyBlend.g) || len < 0.5) return vec3(0.0);
     ld /= len;
-    float up = smoothstep(0.0, 0.07, ld.y) * volCelestialFade(ld);
+    float up = volCelestialFade(ld);
     if (up <= 0.0 || cloudVis <= 0.0) return vec3(0.0);
     vec3 res = vec3(0.0);
 #if CLOUD_ENABLED

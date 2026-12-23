@@ -7,7 +7,7 @@
 
 // ---- Parallax occlusion mapping (terrain prepass, textures that have a heightmap) ----------
 #ifndef POM_ENABLED
-#define POM_ENABLED 1
+#define POM_ENABLED 0
 #endif
 #define POM_DEPTH 0.15          // depth of the surface in blocks (1.0 = a full block)
 #define POM_MIN_STEPS 6         // ray-march layers when the shift is tiny (the binary refine makes the hit exact)

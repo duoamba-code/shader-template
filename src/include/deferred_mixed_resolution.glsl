@@ -297,8 +297,8 @@ uniform vec4 FogSkyBlend;
 #define SSR_REFINE_STEPS 2
 #include "lib/ssr.glsl"
 #include "lib/volumetric_rays.glsl"
-// froxel dari PopulateVolume (diintegrasi VolumeScattering vanilla): r = panjang jalur teduh, g = kabut tanah kena cahaya,
-// b = kabut tanah total, a = transmitansi kabut tanah
+// froxel dari PopulateVolume (diintegrasi VolumeScattering vanilla): r = panjang jalur teduh
+#define VOL_FROXEL_STRENGTH 2.0    // kejelasan berkas (1 = setara haze fisik)
 uniform vec4 VolumeDimensions;
 uniform vec4 VolumeNearFar;
 uniform vec4 VolumeScatteringEnabledAndPointLightVolumetricsEnabled;
@@ -460,21 +460,18 @@ void main() {
     // satu march shadow map: visibilitas matahari (kabut jarak) + berkas cahaya
     float sunVis = 1.0;
     if (!wetGeo) {
-        bool froxelOn = VolumeScatteringEnabledAndPointLightVolumetricsEnabled.x > 0.5 && VolumeDimensions.z > 1.0;
-        // ray march per piksel hanya cadangan kalau volumetric engine mati
-        bool raysAllowed = VOL_ENABLED == 1 && !froxelOn && !uwCam && (hasGeo || VOL_ON_SKY == 1);
+        bool raysAllowed = false;   // berkas hanya dari PopulateVolume, tidak ada ray march per piksel
         float sceneLum = hasGeo ? luminance(outColor) : luminance(skyIrradiance(gLig)) * INV_PI;
         sunVis = volPrepare(viewDir, hasGeo ? dist : 1e6, hasGeo, v_absorbColor, sceneLum,
             raysAllowed, gl_FragCoord.xy, SubPixelOffset);
     }
 
-    vec4 froxel = vec4(0.0, 0.0, 0.0, 1.0);
     if (!wetGeo && !uwCam && isOverworld(FogSkyBlend.g)
         && VolumeScatteringEnabledAndPointLightVolumetricsEnabled.x > 0.5 && VolumeDimensions.z > 1.0) {
         float viewDepth = hasGeo ? abs((u_view * vec4(worldPos, 1.0)).z) : VolumeNearFar.y;
         float w = clamp((viewDepth - VolumeNearFar.x) / (VolumeNearFar.y - VolumeNearFar.x), 0.0, 1.0);
-        froxel = sampleVolume(s_ScatteringBuffer, vec3(v_projPos * 0.5 + 0.5, linearToLogDepth(w)), VolumeDimensions.z);
-        gVolDark = max(froxel.r, 0.0) * volHazeDensity(vec3(0.0));
+        vec4 froxel = sampleVolume(s_ScatteringBuffer, vec3(v_projPos * 0.5 + 0.5, linearToLogDepth(w)), VolumeDimensions.z);
+        gVolDark = max(froxel.r, 0.0) * volHazeDensity(vec3(0.0)) * VOL_FROXEL_STRENGTH;
     }
 
     float skyEdge = 0.0;
@@ -523,20 +520,6 @@ void main() {
             outColor += waterRays(vec3(0.0), viewDir, hasGeo ? dist : WATER_RAY_MAX, waterEyeDepth(),
                 gl_FragCoord.xy, SubPixelOffset);
             outColor = max(outColor, vec3(0.0));
-        }
-        // kabut tanah fbm dari froxel
-        if (froxel.b > 0.0) {
-            vec3 ld = normalize(DirectionalLightSourceWorldSpaceDirection.xyz);
-            float mu = dot(viewDir, ld);
-            if (hasGeo) mu = atmGeoMu(mu, dist * BLOCK_METERS * 0.001);
-            float phase = 0.7 * atmHG(mu, 0.6) + 0.3 * atmHG(mu, -0.2);
-            float cl = 1.0;
-#if CLOUD_ENABLED
-            cl = cloudSunTransmittance(vec3(0.0), ld);
-#endif
-            vec3 sunL = volHazeLight(ld) * (phase * cl * volCelestialFade(ld));
-            vec3 ambL = skyIrradiance(gLig) * INV_PI;
-            outColor = outColor * froxel.a + sunL * froxel.g + ambL * froxel.b;
         }
 #if VOL_ENABLED
         if (!uwCam && !wetGeo && (hasGeo || VOL_ON_SKY == 1)) {

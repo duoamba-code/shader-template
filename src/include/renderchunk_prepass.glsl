@@ -9,7 +9,7 @@
 // 1 = alpha tested geometry: red = gl_FrontFacing true, green = false (are the "invisible" plant planes drawn at all?)
 #define ALPHA_FACING_DEBUG 0
 #ifndef POM_ENABLED
-#define POM_ENABLED 1
+#define POM_ENABLED 0
 #endif
 #if POM_ENABLED && GEOMETRY_PREPASS_PASS && !defined(MATERIAL_RENDERCHUNK_PREPASS_BILLBOARD)
 #define POM_ACTIVE 1

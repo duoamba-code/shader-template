@@ -298,7 +298,10 @@ uniform vec4 FogSkyBlend;
 #include "lib/ssr.glsl"
 #include "lib/volumetric_rays.glsl"
 // froxel dari PopulateVolume (diintegrasi VolumeScattering vanilla): r = panjang jalur teduh
-#define VOL_FROXEL_STRENGTH 2.0    // kejelasan berkas (1 = setara haze fisik)
+#define VOL_FROXEL_STRENGTH 2.0    // kejelasan berkas di LANGIT (1 = setara haze fisik)
+#define VOL_BLOCK_STRENGTH 1.2     // seberapa kuat benda memblokir kabut di terrain (0 = mati)
+#define VOL_BLOCK_FLOOR 0.15       // sisa kabut di tempat yang teduh penuh
+#define VOL_DEBUG 1                // 1 = putih: jalur kena matahari, hitam: terblokir, merah: froxel mati
 uniform vec4 VolumeDimensions;
 uniform vec4 VolumeNearFar;
 uniform vec4 VolumeScatteringEnabledAndPointLightVolumetricsEnabled;
@@ -474,6 +477,19 @@ void main() {
         gVolDark = max(froxel.r, 0.0) * volHazeDensity(vec3(0.0)) * VOL_FROXEL_STRENGTH;
     }
 
+    float froxelVis = 1.0;
+    bool froxelData = VolumeScatteringEnabledAndPointLightVolumetricsEnabled.x > 0.5 && VolumeDimensions.z > 1.0;
+#if VOL_DEBUG
+    float dbgDark = gVolDark;
+#endif
+    if (hasGeo && !wetGeo && !uwCam && froxelData && isOverworld(FogSkyBlend.g)) {
+        // bagian jalur pandang yang teduh: memblokir SELURUH hamburan matahari (Rayleigh, Mie, haze), bukan haze saja
+        float len = clamp(dist, 1.0, 128.0);
+        float darkLen = gVolDark / max(volHazeDensity(vec3(0.0)) * VOL_FROXEL_STRENGTH, 1e-6);
+        froxelVis = mix(1.0, VOL_BLOCK_FLOOR, clamp01(darkLen / len * VOL_BLOCK_STRENGTH));
+        gVolDark = 0.0;   // sudah dipakai di sini, jangan dikurangi dua kali
+    }
+
     float skyEdge = 0.0;
     if (uwWater) {
         // sudah diberi kabut air di atas
@@ -481,7 +497,7 @@ void main() {
         outColor = calcSkyOrFogColor(viewDir);
     } else if (!waterBody) {
         if (isOverworld(FogSkyBlend.g)) {
-            gSunVis = 1.0;   // bayangan di haze = volSceneRays; di sini hanya awan
+            gSunVis = froxelVis;   // bayangan benda (froxel) x awan
 #if CLOUD_ENABLED
             gSunVis *= cloudSunTransmittance(vec3(0.0), gLig);
 #endif
@@ -533,6 +549,13 @@ void main() {
         }
 #endif
     }
+
+#if VOL_DEBUG
+    // * 0.001: warna asli tetap "dipakai" supaya vertex / fragment tetap bisa di-link
+    vec3 dbg = !froxelData ? vec3(1.0, 0.0, 0.0)
+        : vec3(hasGeo ? froxelVis : 1.0 - clamp01(dbgDark * 20.0));
+    outColor = dbg + outColor * 0.001;
+#endif
 
     outColor = preExposeLighting(outColor,
         texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);

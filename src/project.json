@@ -10,6 +10,8 @@
       "materials/*"
     ],
     "exclude_patterns": [
+      "materials/PopulateVolume",
+      "materials/VolumetricsShadows",
       "include/*",
       "vanilla/*"
     ],

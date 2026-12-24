@@ -43,5 +43,7 @@ void main() {
     float rayDist = mix(192.0, 128.0, smoothstep(0.0, 0.3, abs(DirectionalLightSourceWorldSpaceDirection.y)));
     float dark = (1.0 - lit) * (1.0 - smoothstep(rayDist * 0.7, rayDist, dist));
 
+    if (!(dark >= 0.0 && dark <= 1.0)) dark = 0.0;   // buang NaN / Inf sebelum diintegrasi VolumeScattering
+
     imageStore(s_ScatteringBufferOut, id, vec4(dark, 0.0, 0.0, 0.0));
 }

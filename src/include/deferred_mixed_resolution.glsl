@@ -318,6 +318,7 @@ uniform vec4 FogSkyBlend;
 #define VOL_FROXEL_STRENGTH 2.0    // kejelasan berkas di LANGIT (1 = setara haze fisik)
 #define VOL_BLOCK_STRENGTH 1.2     // seberapa kuat benda memblokir kabut di terrain (0 = mati)
 #define VOL_BLOCK_FLOOR 0.15       // sisa kabut di tempat yang teduh penuh
+#define VOL_SHADE_MAX 0.35        // porsi tergelap bayangan berkas
 #define VOL_DEBUG 0                // 1 = putih: jalur kena matahari, hitam: terblokir, merah: froxel mati
 uniform vec4 VolumeDimensions;
 uniform vec4 VolumeNearFar;
@@ -505,27 +506,29 @@ void main() {
         outColor = hasGeo ? waterFog(outColor, dist, viewDir) : waterFogColor(viewDir);
     }
 
-    // satu march shadow map: visibilitas matahari (kabut jarak) + berkas cahaya
-    float sunVis = 1.0;
-    if (!wetGeo) {
-        // engine tidak selalu mengisi data froxel (tekstur pengganti 1x1x2): kalau begitu march shadow map sendiri
-        bool froxelOn = VolumeScatteringEnabledAndPointLightVolumetricsEnabled.x > 0.5 && VolumeDimensions.z > 1.0;
-        bool raysAllowed = VOL_ENABLED == 1 && !froxelOn && !uwCam && (hasGeo || VOL_ON_SKY == 1);
+    // Volumetric Light di setting game. Tekstur froxel pengganti (kosong) berukuran 1x1x2.
+    bool volOn = VOL_ENABLED == 1 && VolumeScatteringEnabledAndPointLightVolumetricsEnabled.x > 0.5;
+    bool froxelData = volOn && VolumeDimensions.z > 1.0 && textureSize(s_ScatteringBuffer, 0).x > 1;
+    // semua berkas (bayangan + berkas awan) hanya jalan kalau ada sumber penghalang
+    bool raysActive = froxelData || (volOn && VOL_FALLBACK == 1);
+
+    // cadangan per piksel (VOL_FALLBACK 1): hanya kalau setting menyala tapi froxel kosong
+    gVolDark = 0.0;
+    if (!wetGeo && raysActive && !froxelData) {
+        bool raysAllowed = !uwCam && (hasGeo || VOL_ON_SKY == 1);
         float sceneLum = hasGeo ? luminance(outColor) : luminance(skyIrradiance(gLig)) * INV_PI;
-        sunVis = volPrepare(viewDir, hasGeo ? dist : 1e6, hasGeo, v_absorbColor, sceneLum,
+        volPrepare(viewDir, hasGeo ? dist : 1e6, hasGeo, v_absorbColor, sceneLum,
             raysAllowed, gl_FragCoord.xy, SubPixelOffset);
     }
 
-    if (VOL_ENABLED == 1 && !wetGeo && !uwCam && isOverworld(FogSkyBlend.g)
-        && VolumeScatteringEnabledAndPointLightVolumetricsEnabled.x > 0.5 && VolumeDimensions.z > 1.0) {
+    if (froxelData && !wetGeo && !uwCam && isOverworld(FogSkyBlend.g)) {
         float viewDepth = hasGeo ? abs((u_view * vec4(worldPos, 1.0)).z) : VolumeNearFar.y;
         float w = clamp((viewDepth - VolumeNearFar.x) / (VolumeNearFar.y - VolumeNearFar.x), 0.0, 1.0);
         vec4 froxel = sampleVolume(s_ScatteringBuffer, vec3(v_projPos * 0.5 + 0.5, linearToLogDepth(w)), VolumeDimensions.z);
-        gVolDark = max(froxel.r, 0.0) * volHazeDensity(vec3(0.0)) * VOL_FROXEL_STRENGTH;
+        gVolDark = max(san(froxel.r), 0.0) * volHazeDensity(vec3(0.0)) * VOL_FROXEL_STRENGTH;
     }
 
     float froxelVis = 1.0;
-    bool froxelData = VolumeScatteringEnabledAndPointLightVolumetricsEnabled.x > 0.5 && VolumeDimensions.z > 1.0;
 #if VOL_DEBUG
     float dbgDark = gVolDark;
 #endif
@@ -598,14 +601,20 @@ void main() {
             outColor = max(outColor, vec3(0.0));
         }
 #if VOL_ENABLED
-        if (!uwCam && !wetGeo && (hasGeo || VOL_ON_SKY == 1)) {
+        if (raysActive && !uwCam && !wetGeo && (hasGeo || VOL_ON_SKY == 1)) {
             float cloudVis = 1.0;
 #if CLOUD_ENABLED
             cloudVis = mix(VOL_CLOUD_VIEW_MIN, 1.0, gCloudViewT);
 #endif
-            outColor += volSceneRays(viewDir, hasGeo ? dist : 1e6, v_absorbColor, cloudVis,
+            vec3 rays = volSceneRays(viewDir, hasGeo ? dist : 1e6, v_absorbColor, cloudVis,
                 gl_FragCoord.xy, SubPixelOffset);
-            outColor = max(outColor, vec3(0.0));
+            rays = san(rays);
+            outColor = max(san(outColor), vec3(0.0));
+            // fix 175: bagian teduh meredupkan lewat luminansi, bukan mengurangi warna matahari per kanal
+            // (dulu merah / hijau habis lebih dulu: langit jadi biru pekat). Paling gelap VOL_SHADE_MAX.
+            float loss = luminance(max(-rays, vec3(0.0))) / max(luminance(outColor), 1e-4);
+            outColor *= 1.0 - VOL_SHADE_MAX * (1.0 - exp(-loss / VOL_SHADE_MAX));
+            outColor += max(rays, vec3(0.0));
         }
 #endif
     }
@@ -618,7 +627,7 @@ void main() {
         : col < 1.5 ? VolumeDimensions.z > 1.0
         : col < 2.5 ? VolumeNearFar.y > 0.0
         : col < 3.5 ? VolumeScatteringEnabledAndPointLightVolumetricsEnabled.x != 0.0
-        : textureSize(s_ScatteringBuffer, 0).z > 1;
+        : textureSize(s_ScatteringBuffer, 0).x > 1;
     // * 0.001: warna asli tetap "dipakai" supaya vertex / fragment tetap bisa di-link
     outColor = (ok ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)) + outColor * 0.001;
     if (froxelData) outColor += vec3(0.0, 0.0, hasGeo ? froxelVis : dbgDark) * 0.3;

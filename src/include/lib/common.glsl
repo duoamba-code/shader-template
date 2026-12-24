@@ -58,6 +58,7 @@
 #define CLOUD_COVERAGE 0.234               // Banyaknya awan
 #define CLOUD_DENSITY 0.15                 // Tebalnya awan
 #define VOL_ENABLED 1                      // 1 = berkas cahaya hidup, 0 = mati
+#define VOL_FALLBACK 0                     // 1 = ray march per piksel kalau froxel PopulateVolume kosong (setting game tetap harus menyala)
 #define VOL_ON_SKY 1                       // 1 = berkas juga terlihat di langit
 #define VOL_STRENGTH 0.11                  // Terang berkas cahaya
 

@@ -1,6 +1,7 @@
 #include "lib/bgfx_uniforms.glsl"
 #include "lib/taau_utils.glsl"
 #include "lib/gbuffer_utils.glsl"
+#include "lib/common.glsl"   // fix 175: POM_ENABLED harus terdefinisi SEBELUM POM_ACTIVE dihitung
 
 // POM runs only on the opaque prepass: alpha tested geometry (plants, leaves, crossed quads) has no
 // block aligned tile frame and its cut-outs would show the neighbouring tile ("tile lines").

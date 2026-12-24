@@ -322,7 +322,6 @@ uniform vec4 FogSkyBlend;
 #define VOL_DEBUG 0                // 1 = putih: jalur kena matahari, hitam: terblokir, merah: froxel mati
 uniform vec4 VolumeDimensions;
 uniform vec4 VolumeNearFar;
-uniform vec4 DirectionalLightSourceDiffuseColorAndIlluminance;
 uniform vec4 VolumeScatteringEnabledAndPointLightVolumetricsEnabled;
 SAMPLER2DARRAY(s_ScatteringBuffer);
 #include "lib/froxel_utils.glsl"
@@ -612,16 +611,12 @@ void main() {
             outColor *= 1.0 - VOL_SHADE_MAX * (1.0 - exp(-loss / VOL_SHADE_MAX));
             outColor += max(rays, vec3(0.0));
         }
-        // froxel VANILLA: rgb = cahaya tersebar (satuan lux engine), a = transmitansi
+        // froxel (PopulateVolume kita, udara saja): rgb = cahaya tersebar, a = transmitansi
         if (froxelData && !uwCam && !wetGeo && (hasGeo || VOL_ON_SKY == 1)) {
             float viewDepth = hasGeo ? abs((u_view * vec4(worldPos, 1.0)).z) : VolumeNearFar.y;
             float w = clamp((viewDepth - VolumeNearFar.x) / (VolumeNearFar.y - VolumeNearFar.x), 0.0, 1.0);
             vec4 fog = sampleVolume(s_ScatteringBuffer, vec3(v_projPos * 0.5 + 0.5, linearToLogDepth(w)), VolumeDimensions.z);
-            // lux engine -> satuan cahaya shader ini
-            float lux = DirectionalLightSourceDiffuseColorAndIlluminance.w;
-            float sunLight = dot(DirectionalLightSourceWorldSpaceDirection.xyz, SunDir.xyz) > 0.0 ? 10.0 : 0.1;
-            float toScene = lux > 1e-3 ? sunLight / lux : 1.0;
-            volFog = vec4(max(san(fog.rgb), vec3(0.0)) * (toScene * VOL_SHAFT_BOOST), clamp01(san(fog.a)));
+            volFog = vec4(max(san(fog.rgb), vec3(0.0)), clamp01(san(fog.a)));
             outColor = max(san(outColor), vec3(0.0)) * volFog.a + volFog.rgb;
         }
 #endif

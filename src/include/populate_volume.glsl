@@ -1,5 +1,6 @@
-// PopulateVolume: isi froxel untuk berkas cahaya. Visibilitas matahari diambil dari
-// s_CascadedShadowBuffer (pass VolumetricsShadows VANILLA, sudah temporal). VolumeScattering vanilla mengintegrasinya.
+// PopulateVolume: cahaya matahari / bulan yang tersebar di tiap froxel (metode Mirai, bambosan, MIT).
+// rgb = hamburan per blok, a = extinction per blok; VolumeScattering vanilla mengintegrasinya.
+// Froxel yang teduh = 0, jadi berkas terbentuk oleh penghalang.
 
 // ukuran grup HARUS sama dengan vanilla per varian ThreadLimit
 #if defined(THREAD_LIMIT__LIMITED_AT128) || defined(THREAD_LIMIT__LIMITED_AT_128) || defined(THREADLIMIT__LIMITEDAT128)
@@ -15,35 +16,47 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
 uniform vec4 VolumeDimensions;
 uniform vec4 VolumeNearFar;
 uniform vec4 DirectionalLightSourceWorldSpaceDirection;
+uniform vec4 SunDir;
+uniform vec4 SunColor;
 
 uniform mat4 u_proj;
 uniform mat4 u_invViewProj;
+#include "lib/common.glsl"
 #include "lib/froxel_utils.glsl"
 
 IMAGE2D_ARRAY_RO(s_CascadedShadowBuffer, r32f);
 IMAGE2D_ARRAY_WO(s_ScatteringBufferOut, rgba16f);
+
+float shaftPhase(float c, float g) {
+    float d = max(1.0 + g * g - 2.0 * g * c, 1e-4);
+    return (1.0 - g * g) / (4.0 * PI * d * sqrt(d));
+}
 
 void main() {
     ivec3 id = ivec3(gl_GlobalInvocationID.xyz);
     if (any(greaterThanEqual(id, ivec3(VolumeDimensions.xyz)))) return;
     vec3 uvw = (vec3(id) + 0.5) / VolumeDimensions.xyz;
     vec3 rel = volumeToWorld(VolumeNearFar.xy, uvw, u_invViewProj, u_proj);
-    float dist = length(rel);
-    // rata-rata dengan tetangga (layar + kedalaman) supaya froxel kasar tidak berkedip
-    ivec3 last = ivec3(VolumeDimensions.xyz) - 1;
-    float lit = imageLoad(s_CascadedShadowBuffer, id).r * 2.0;
-    for (int i = 0; i < 6; i++) {
-        ivec3 o = ivec3(0);
-        o[i >> 1] = (i & 1) == 0 ? -1 : 1;
-        lit += imageLoad(s_CascadedShadowBuffer, clamp(id + o, ivec3(0), last)).r;
+    vec3 dir = rel / max(length(rel), 1e-4);
+
+    vec3 ld = DirectionalLightSourceWorldSpaceDirection.xyz;
+    ld /= max(length(ld), 1e-4);
+    bool moon = dot(ld, SunDir.xyz) < 0.0;
+    // warna matahari setelah atmosfer (matahari rendah = jingga)
+    vec3 light = moon ? vec3(0.04, 0.06, 0.10)
+        : 10.0 * exp(-vec3(0.046, 0.108, 0.265) / (max(ld.y, 0.0) + 0.08));
+    light *= smoothstep(0.0, 0.15, ld.y) * rainSunTrans(rainAmount(SunColor.r));
+
+    float lit = imageLoad(s_CascadedShadowBuffer, id).r;
+    lit = lit >= 0.0 ? min(lit, 1.0) : 0.0;
+
+    float c = dot(dir, ld);
+    float phase = mix(shaftPhase(c, 0.1), shaftPhase(c, 0.6), 0.75);
+    vec3 scatter = light * (phase * lit * VOL_SHAFT_DENSITY);
+    float ext = luminance(scatter);
+    if (!(ext >= 0.0 && ext < 1.0)) {   // NaN / Inf
+        scatter = vec3(0.0);
+        ext = 0.0;
     }
-    lit = clamp(lit / 8.0, 0.0, 1.0);
-
-    // jarak berkas: lebih panjang saat matahari rendah
-    float rayDist = mix(192.0, 128.0, smoothstep(0.0, 0.3, abs(DirectionalLightSourceWorldSpaceDirection.y)));
-    float dark = (1.0 - lit) * (1.0 - smoothstep(rayDist * 0.7, rayDist, dist));
-
-    if (!(dark >= 0.0 && dark <= 1.0)) dark = 0.0;   // buang NaN / Inf sebelum diintegrasi VolumeScattering
-
-    imageStore(s_ScatteringBufferOut, id, vec4(dark, 0.0, 0.0, 0.0));
+    imageStore(s_ScatteringBufferOut, id, vec4(scatter, ext));
 }

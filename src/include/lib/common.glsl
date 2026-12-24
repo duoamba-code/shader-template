@@ -60,6 +60,8 @@
 #define VOL_ENABLED 1                      // 1 = berkas cahaya hidup, 0 = mati
 #define VOL_FALLBACK 0                     // 1 = ray march per piksel kalau froxel PopulateVolume kosong (setting game tetap harus menyala)
 #define VOL_ON_SKY 1                       // 1 = berkas juga terlihat di langit
+#define VOL_SHAFT_DENSITY 0.002            // Tebal berkas froxel. Naik = berkas lebih jelas (dan lebih berkabut)
+#define VOL_AERIAL_SUN 0.35                // Sisa pendar matahari kabut jarak di depan benda saat froxel aktif (1 = penuh)
 #define VOL_STRENGTH 0.11                  // Terang berkas cahaya
 
 // ---------------- HUJAN dan GENANGAN ----------------

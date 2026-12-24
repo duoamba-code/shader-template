@@ -521,13 +521,6 @@ void main() {
             raysAllowed, gl_FragCoord.xy, SubPixelOffset);
     }
 
-    if (froxelData && !wetGeo && !uwCam && isOverworld(FogSkyBlend.g)) {
-        float viewDepth = hasGeo ? abs((u_view * vec4(worldPos, 1.0)).z) : VolumeNearFar.y;
-        float w = clamp((viewDepth - VolumeNearFar.x) / (VolumeNearFar.y - VolumeNearFar.x), 0.0, 1.0);
-        vec4 froxel = sampleVolume(s_ScatteringBuffer, vec3(v_projPos * 0.5 + 0.5, linearToLogDepth(w)), VolumeDimensions.z);
-        gVolDark = max(san(froxel.r), 0.0) * volHazeDensity(vec3(0.0)) * VOL_FROXEL_STRENGTH;
-    }
-
     float froxelVis = 1.0;
 #if VOL_DEBUG
     float dbgDark = gVolDark;
@@ -549,7 +542,8 @@ void main() {
         outColor = calcSkyOrFogColor(viewDir);
     } else if (!waterBody) {
         if (isOverworld(FogSkyBlend.g)) {
-            gSunVis = froxelVis;   // bayangan benda (froxel) x awan
+            gSunVis = froxelVis;   // bayangan benda x awan
+            if (froxelData) gSunVis *= VOL_AERIAL_SUN;   // sisanya datang dari berkas froxel (ada penghalang)
 #if CLOUD_ENABLED
             gSunVis *= cloudSunTransmittance(vec3(0.0), gLig);
 #endif
@@ -601,7 +595,7 @@ void main() {
             outColor = max(outColor, vec3(0.0));
         }
 #if VOL_ENABLED
-        if (raysActive && !uwCam && !wetGeo && (hasGeo || VOL_ON_SKY == 1)) {
+        if (raysActive && !froxelData && !uwCam && !wetGeo && (hasGeo || VOL_ON_SKY == 1)) {
             float cloudVis = 1.0;
 #if CLOUD_ENABLED
             cloudVis = mix(VOL_CLOUD_VIEW_MIN, 1.0, gCloudViewT);
@@ -615,6 +609,13 @@ void main() {
             float loss = luminance(max(-rays, vec3(0.0))) / max(luminance(outColor), 1e-4);
             outColor *= 1.0 - VOL_SHADE_MAX * (1.0 - exp(-loss / VOL_SHADE_MAX));
             outColor += max(rays, vec3(0.0));
+        }
+        // froxel (PopulateVolume -> VolumeScattering): rgb = cahaya tersebar, a = transmitansi
+        if (froxelData && !uwCam && !wetGeo && (hasGeo || VOL_ON_SKY == 1)) {
+            float viewDepth = hasGeo ? abs((u_view * vec4(worldPos, 1.0)).z) : VolumeNearFar.y;
+            float w = clamp((viewDepth - VolumeNearFar.x) / (VolumeNearFar.y - VolumeNearFar.x), 0.0, 1.0);
+            vec4 fog = sampleVolume(s_ScatteringBuffer, vec3(v_projPos * 0.5 + 0.5, linearToLogDepth(w)), VolumeDimensions.z);
+            outColor = max(san(outColor), vec3(0.0)) * clamp01(san(fog.a)) + max(san(fog.rgb), vec3(0.0));
         }
 #endif
     }

@@ -1,7 +1,7 @@
 {
     "name": "EmissiveAmbientLinearRoughness",
-    "register_slot": 3,
-    "binding_slot": 3,
+    "register_slot": 2,
+    "binding_slot": 2,
     "type": "texture2D",
     "precision": "lowp",
     "access": "readonly",

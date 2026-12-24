@@ -1,7 +1,7 @@
 {
     "name": "ShadowCascades",
-    "register_slot": 8,
-    "binding_slot": 8,
+    "register_slot": 10,
+    "binding_slot": 10,
     "type": "texture2DArray",
     "precision": "highp",
     "access": "readonly",

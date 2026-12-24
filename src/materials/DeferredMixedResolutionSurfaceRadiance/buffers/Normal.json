@@ -1,7 +1,7 @@
 {
     "name": "Normal",
-    "register_slot": 4,
-    "binding_slot": 4,
+    "register_slot": 3,
+    "binding_slot": 3,
     "type": "texture2D",
     "precision": "lowp",
     "access": "readonly",

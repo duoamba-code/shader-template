@@ -1,7 +1,7 @@
 {
     "name": "PreviousFrameAverageLuminance",
-    "register_slot": 5,
-    "binding_slot": 5,
+    "register_slot": 6,
+    "binding_slot": 6,
     "type": "texture2D",
     "precision": "lowp",
     "access": "readonly",

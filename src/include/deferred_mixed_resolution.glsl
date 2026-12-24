@@ -322,6 +322,7 @@ uniform vec4 FogSkyBlend;
 #define VOL_DEBUG 0                // 1 = putih: jalur kena matahari, hitam: terblokir, merah: froxel mati
 uniform vec4 VolumeDimensions;
 uniform vec4 VolumeNearFar;
+uniform vec4 DirectionalLightSourceDiffuseColorAndIlluminance;
 uniform vec4 VolumeScatteringEnabledAndPointLightVolumetricsEnabled;
 SAMPLER2DARRAY(s_ScatteringBuffer);
 #include "lib/froxel_utils.glsl"
@@ -507,7 +508,7 @@ void main() {
     }
 
     // Volumetric Light di setting game. Tekstur froxel pengganti (kosong) berukuran 1x1x2.
-    bool volOn = VOL_ENABLED == 1 && VolumeScatteringEnabledAndPointLightVolumetricsEnabled.x > 0.5;
+    bool volOn = VOL_ENABLED == 1 && VolumeScatteringEnabledAndPointLightVolumetricsEnabled.x != 0.0;   // sama dengan vanilla
     bool froxelData = volOn && VolumeDimensions.z > 1.0 && textureSize(s_ScatteringBuffer, 0).x > 1;
     // semua berkas (bayangan + berkas awan) hanya jalan kalau ada sumber penghalang
     bool raysActive = froxelData || (volOn && VOL_FALLBACK == 1);
@@ -522,6 +523,7 @@ void main() {
     }
 
     float froxelVis = 1.0;
+    vec4 volFog = vec4(0.0, 0.0, 0.0, 1.0);
 #if VOL_DEBUG
     float dbgDark = gVolDark;
 #endif
@@ -543,7 +545,7 @@ void main() {
     } else if (!waterBody) {
         if (isOverworld(FogSkyBlend.g)) {
             gSunVis = froxelVis;   // bayangan benda x awan
-            if (froxelData) gSunVis *= VOL_AERIAL_SUN;   // sisanya datang dari berkas froxel (ada penghalang)
+            if (volOn) gSunVis *= VOL_AERIAL_SUN;      // sisanya datang dari berkas froxel (ada penghalang)
 #if CLOUD_ENABLED
             gSunVis *= cloudSunTransmittance(vec3(0.0), gLig);
 #endif
@@ -610,12 +612,17 @@ void main() {
             outColor *= 1.0 - VOL_SHADE_MAX * (1.0 - exp(-loss / VOL_SHADE_MAX));
             outColor += max(rays, vec3(0.0));
         }
-        // froxel (PopulateVolume -> VolumeScattering): rgb = cahaya tersebar, a = transmitansi
+        // froxel VANILLA: rgb = cahaya tersebar (satuan lux engine), a = transmitansi
         if (froxelData && !uwCam && !wetGeo && (hasGeo || VOL_ON_SKY == 1)) {
             float viewDepth = hasGeo ? abs((u_view * vec4(worldPos, 1.0)).z) : VolumeNearFar.y;
             float w = clamp((viewDepth - VolumeNearFar.x) / (VolumeNearFar.y - VolumeNearFar.x), 0.0, 1.0);
             vec4 fog = sampleVolume(s_ScatteringBuffer, vec3(v_projPos * 0.5 + 0.5, linearToLogDepth(w)), VolumeDimensions.z);
-            outColor = max(san(outColor), vec3(0.0)) * clamp01(san(fog.a)) + max(san(fog.rgb), vec3(0.0));
+            // lux engine -> satuan cahaya shader ini
+            float lux = DirectionalLightSourceDiffuseColorAndIlluminance.w;
+            float sunLight = dot(DirectionalLightSourceWorldSpaceDirection.xyz, SunDir.xyz) > 0.0 ? 10.0 : 0.1;
+            float toScene = lux > 1e-3 ? sunLight / lux : 1.0;
+            volFog = vec4(max(san(fog.rgb), vec3(0.0)) * (toScene * VOL_SHAFT_BOOST), clamp01(san(fog.a)));
+            outColor = max(san(outColor), vec3(0.0)) * volFog.a + volFog.rgb;
         }
 #endif
     }
@@ -631,7 +638,8 @@ void main() {
         : textureSize(s_ScatteringBuffer, 0).x > 1;
     // * 0.001: warna asli tetap "dipakai" supaya vertex / fragment tetap bisa di-link
     outColor = (ok ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)) + outColor * 0.001;
-    if (froxelData) outColor += vec3(0.0, 0.0, hasGeo ? froxelVis : dbgDark) * 0.3;
+    // bawah 80% layar: isi froxel mentah (hitam = tidak ada cahaya berkas)
+    if (v_projPos.y < 0.6) outColor = volFog.rgb;
 #endif
 
     outColor = preExposeLighting(outColor,

@@ -1,7 +1,7 @@
 {
     "name": "ScatteringBuffer",
-    "register_slot": 6,
-    "binding_slot": 6,
+    "register_slot": 9,
+    "binding_slot": 9,
     "type": "texture2DArray",
     "precision": "highp",
     "access": "readonly",

@@ -1,7 +1,7 @@
 {
     "name": "DiffuseLighting",
-    "register_slot": 2,
-    "binding_slot": 2,
+    "register_slot": 1,
+    "binding_slot": 1,
     "type": "texture2D",
     "precision": "lowp",
     "access": "readonly",

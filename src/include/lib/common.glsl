@@ -96,8 +96,8 @@
 #define WET_PUDDLE_F_MAX 0.70              // Fresnel tertinggi pantulan langit di genangan (sudut landai)
 #define WET_PUDDLE_SSR 0.90                // Kekuatan pantulan benda (SSR) di genangan
 #define WET_FILM_F_MAX 0.30                // Fresnel tertinggi tanah basah di luar genangan
-#define WET_PUDDLE_TILE 28.0               // Blok per satu petak fbm genangan (besar = genangan lebih lebar)
-#define WET_PUDDLE_LEVEL 0.52              // Batas fbm: kecil = genangan lebih banyak (0.52 = ~28% tanah)
+#define WET_PUDDLE_TILE 32.0               // Blok per satu petak fbm genangan (besar = genangan lebih lebar)
+#define WET_PUDDLE_LEVEL 0.47              // Batas fbm: kecil = genangan lebih banyak (0.52 = ~28% tanah)
 #define WET_PUDDLE_SOFT 0.18               // Lembut tepi genangan (besar = tepi menyatu dengan tanah basah)
 #define WATER_RAIN_F0 0.06                 // Air saat hujan: pantulan dasar naik dari WATER_SURF_F0
 #define WATER_RAIN_FRESNEL_POW 2.0         // Air saat hujan: eksponen Fresnel (kecil = pantulan lebih cepat naik)

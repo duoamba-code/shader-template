@@ -274,6 +274,7 @@ void main() {
                 // order: DeferredWater (alpha A = F + (1 - F) * alpha) -> SSR -> this pass, added. Reflection = SSR where it hit, otherwise the sky of the pack.
                 vec3 wn = dot(normal, worldDir) > 0.0 ? -normal : normal;   // fix 106: face the camera
                 vec3 wR = reflect(worldDir, wn);
+                gWaterDist = length(worldPos);
                 float wF = waterReflFresnel(wn, worldDir);
                 float wVis = waterReflVis(wR, skyLightmap);
                 vec3 wSky = analyticReflSky(wR, wn, 0.0) * wVis;

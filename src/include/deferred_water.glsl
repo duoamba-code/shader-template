@@ -69,6 +69,9 @@ layout(location = 1) in vec2 v_projPos;
 
 out vec4 fragColor;
 
+#define WATER_NEAR_DARK 0.55      // terang badan air tepat di dekat pemain (1 = tidak digelapkan)
+#define WATER_NEAR_LO 4.0         // blok
+#define WATER_NEAR_HI 48.0
 #define WATER_SHADE_MIN 0.10      // fix 152: share of the body colour left where the sky light is 0
 #define WATER_SHADE_LO 0.25       // sky light (0..1) below which the water is fully in the shade
 #define WATER_SHADE_HI 0.90       // ... and from which it is fully lit
@@ -135,11 +138,18 @@ void main() {
         vec3 n = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
         if (dot(n, dir) > 0.0) n = -n;    // fix 106: face the CAMERA (n.y < 0 flipped the near-horizontal normal of a water column side away from the camera: F = 1 = black)
         vec3 R = reflect(dir, n);
+        gWaterDist = dist;
         float F = waterReflFresnel(n, dir);
+        // badan air dekat pemain digelapkan (termasuk dasar yang tembus), memudar menurut jarak
+        float nearDark = mix(1.0, WATER_NEAR_DARK, 1.0 - smoothstep(WATER_NEAR_LO, WATER_NEAR_HI, dist));
         // only the water surface itself reflects (same test as DeferredIndirectSpecular: G-buffer colour is all zero)
         if (!all(lessThan(texture(s_ColorMetalnessSubsurface, v_texcoord0), vec4(EPS_4)))) F = 0.0;
         float skyLm = float(texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(gl_FragCoord.xy), 0).a & 0xFFu) / 255.0;
         float reflVis = waterReflVis(R, skyLm);
+        if (all(lessThan(texture(s_ColorMetalnessSubsurface, v_texcoord0), vec4(EPS_4)))) {
+            color *= nearDark;
+            alpha = 1.0 - (1.0 - alpha) * nearDark;
+        }
         color *= (1.0 - F);
 #if CLOUD_ENABLED
         if (F * reflVis > 0.0 && isOverworld(FogSkyBlend.g)) {

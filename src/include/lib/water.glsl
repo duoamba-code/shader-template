@@ -163,6 +163,11 @@ float waterSurfaceAlpha(vec3 n, vec3 dir, float dist) {
 
 // fix 104: Fresnel of the water surface seen from above + sky visibility. SHARED by DeferredWater (alpha) and DeferredIndirectSpecular (the reflection that is
 // added after the SSR pass), so the two passes agree: the water pass makes the body transparent by (1 - F), the specular pass adds F * reflection.
+#define WATER_FAR_MIRROR 0.70      // tambahan pantulan di kejauhan (0 = hanya Fresnel sudut)
+#define WATER_FAR_START 24.0       // blok
+#define WATER_FAR_END 160.0
+float gWaterDist = 0.0;            // jarak ke permukaan (blok), diisi pass air dan indirect sebelum dipanggil
+
 float waterReflFresnel(vec3 n, vec3 dir) {
     // hanya sudut pandang (dipakai sama oleh pass air dan indirect): kaki pemain = lihat ke bawah = pudar, makin jauh = makin penuh
     // fix 163: saat hujan permukaan air memantulkan langit kelabu lebih kuat: F0 naik, makin cepat jadi cermin penuh
@@ -171,7 +176,8 @@ float waterReflFresnel(vec3 n, vec3 dir) {
     float full = mix(WATER_FRESNEL_FULL, WATER_RAIN_FRESNEL_FULL, gWet);
     float pw = mix(WATER_FRESNEL_POW, WATER_RAIN_FRESNEL_POW, gWet);
     float x = pow(clamp01((1.0 - nDotV) * full), pw);
-    return clamp01((f0 + (1.0 - f0) * x) * WATER_REFL_STRENGTH);
+    float F = clamp01((f0 + (1.0 - f0) * x) * WATER_REFL_STRENGTH);
+    return mix(F, 1.0, WATER_FAR_MIRROR * smoothstep(WATER_FAR_START, WATER_FAR_END, gWaterDist));
 }
 // fix 106: no dependence on the ray elevation any more (R.y near 0 = far water near the horizon, side of a water column: that gave a reflection of ZERO
 // while the Fresnel was already ~1 = opaque black). Below the horizon the sky is clamped to the horizon colour (analyticReflSky); only the sky light

@@ -122,6 +122,7 @@ void main() {
 
     vec3 normal = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
     float wetRough = float(data16.r >> 8) / 255.0;
+    gInWater = textureSize(s_CausticsMultiplier, 0).x > 4 && texture(s_CausticsMultiplier, v_texcoord0).r < 1.0;
     applyRainDeferred(data, normal, wetRough, skyLightmap, worldPos);
     albedo = toLinear(data.rgb);
 
@@ -193,6 +194,7 @@ uniform vec4 FogSkyBlend;
 
 SAMPLER2D(s_ColorMetalnessSubsurface);
 SAMPLER2D(s_Normal);
+SAMPLER2D(s_CausticsMultiplier);   // penanda badan air (supaya genangan tidak bocor ke dalam air)
 SAMPLER2D(s_SceneDepth);
 USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 
@@ -229,6 +231,7 @@ void main() {
     vec3 normal = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
     float wetRough = float(data16.r >> 8) / 255.0;
     vec3 wetPos = projToWorld(vec3(v_projPos, sampleDepth(s_SceneDepth, v_texcoord0)), u_invViewProj);
+    gInWater = textureSize(s_CausticsMultiplier, 0).x > 4 && texture(s_CausticsMultiplier, v_texcoord0).r < 1.0;
     applyRainDeferred(data, normal, wetRough, skyLightmap, wetPos);
     albedo.rgb = toLinear(data.rgb) * (1.0 - metalness);
     vec3 ambientLight = vec3(0.0);
@@ -441,6 +444,7 @@ void main() {
     vec4 matData = texture(s_ColorMetalnessSubsurface, uv);
     vec3 matNormal = octToNdirSnorm(texture(s_Normal, uv).rg);
     float matRough = rawRough;
+    gInWater = waterBodyAt(uv);
     applyRainDeferred(matData, matNormal, matRough, skyLight, worldPos);
 #endif
 

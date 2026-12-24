@@ -154,7 +154,8 @@ float packMetalnessSubsurface(float metalness, float subsurface) {
 }
 
 float unpackMetalness(float metalnessSubsurface) {
-    return clamp(255.0 / 127.0 * (metalnessSubsurface - 128.0 / 255.0), 0.0, 1.0);
+    float m = clamp(255.0 / 127.0 * (metalnessSubsurface - 128.0 / 255.0), 0.0, 1.0);
+    return smoothstep(0.02, 0.60, m);   // naikkan 0.60 kalau blok yang setengah logam jadi terlalu gelap
 }
 
 float unpackSubsurface(float metalnessSubsurface) {

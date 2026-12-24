@@ -65,6 +65,7 @@
 #define CLOUD_DEBUG_GRID 0         // 1 = 64 block grid on the cloud base: it must stay still while you walk
 #define CLOUD_BOUNCE 0.20
 #define CLOUD_WARP 260.0           // domain warp strength (cloud units)
+#define CLOUD_RAIN_GAP 0.33        // naik = celah langit saat hujan lebih lebar (0 = tertutup penuh)
 #define CLOUD_COVERAGE_RAIN 0.85   // coverage in full rain
 #define CLOUD_RAIN_SMOOTH 0.70     // fix 164: hujan = lapisan awan merata, halus. Erosi tepi, benjolan 3D dan variasi terang dikurangi sebesar ini
 #define CLOUD_RAIN_AMBIENT 0.95    // fix 164: cahaya langit pada awan hujan (awan kelabu gelap, tanpa cahaya matahari)
@@ -170,7 +171,9 @@ float clBody(vec3 q, float hf, float soft, float detail) {
         if (detail > 0.0) gClBump = bump;
     }
     float d = smoothstep(mid - soft * 0.5, mid + soft * 0.5, v);
-    d = max(d, ov * ov * prof * (0.55 + 0.45 * base));   // closes the remaining gaps in heavy rain
+    d = max(d, ov * ov * prof * (0.55 + 0.45 * base));   // rapat saat hujan
+    // sisakan celah ~15% (persentil 15 cv di rand.png = 0.33), supaya langit hujan tidak polos abu-abu
+    d *= 1.0 - ov * (1.0 - smoothstep(CLOUD_RAIN_GAP - 0.03, CLOUD_RAIN_GAP + 0.05, cv));
     // erosion only on the edges, where it is visible
     if (detail > 0.0 && d > 0.0 && d < 0.85) {
         vec3 e = clWorley(q + vec3(34.0, -22.0, 18.0) * ct, CL_S * 0.3);

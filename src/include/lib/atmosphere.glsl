@@ -165,7 +165,7 @@ vec3 atmosMarch(float hKm, vec3 rd, vec3 sd, float tmax, int ns, out vec3 T, out
 }
 
 // hujan: warna hamburan memudar ke abu-abu (sama untuk langit dan kabut)
-vec3 atmRain(vec3 c, float wet) { return mix(c, vec3(luminance(c)) * RAIN_SKY_DIM, wet); }
+vec3 atmRain(vec3 c, float wet) { return mix(c, vec3(luminance(c)) * RAIN_SKY_DIM, wet * 0.85); }
 // kabut hujan: abu-abu seperti langit, tetapi lebih terang (RAIN_FOG_DIM): benda jauh larut ke putih kelabu
 vec3 atmRainFog(vec3 c, float wet) { return mix(c, vec3(luminance(c)) * RAIN_FOG_DIM, wet); }
 
@@ -218,7 +218,7 @@ float rainFogAmount(float dist) {
     float f = 1.0 - exp(-d * RAIN_NEAR_FOG_DENSITY);   // dikuadratkan: dekat tetap jernih
     return min(f * f, RAIN_NEAR_FOG_MAX) * gRainFogOpen;
 }
-float rainSkyCover(vec3 rd) { return gWet * (1.0 - RAIN_CLOUD_DETAIL * smoothstep(0.10, 0.55, rd.y)); }
+float rainSkyCover(vec3 rd) { return gWet * 0.85 * (1.0 - RAIN_CLOUD_DETAIL * smoothstep(0.10, 0.55, rd.y)); }
 
 // permukaan sejauh `dist` blok, dilihat ke arah rd
 vec3 atmAerial(vec3 color, vec3 rd, float dist) {

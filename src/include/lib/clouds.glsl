@@ -391,8 +391,13 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
     // The sun / moon disc and its glare are 10 - 30x brighter than the sky, so the thin cloud edges (trans 0.2 - 0.6) and the
     // distance fade still left a bright dot shining through the cloud. That bright part ("peak") is blocked much harder:
     // trans^3, and only a small share of the distance fade (clouds in front of the sun stay in front of it).
-    float peakW = smoothstep(CLOUD_SUN_PEAK_LOW, CLOUD_SUN_PEAK_HIGH, luminance(back));
-    vec3 peak = back * peakW;
+    // fix 173: pemisahan harus monoton. Dulu peak = back * smoothstep(LOW, HIGH, lum): base TURUN saat langit makin terang
+    // (lum 2 -> 6 membuat base 2 -> 0), jadi muncul cincin gelap di sekitar matahari. Sekarang base jenuh halus di HIGH.
+    float backLum = max(luminance(back), 1e-4);
+    float knee = CLOUD_SUN_PEAK_HIGH - CLOUD_SUN_PEAK_LOW;
+    float baseLum = backLum <= CLOUD_SUN_PEAK_LOW ? backLum
+        : CLOUD_SUN_PEAK_LOW + knee * (1.0 - exp(-(backLum - CLOUD_SUN_PEAK_LOW) / knee));
+    vec3 peak = back * (1.0 - baseLum / backLum);
     vec3 base = back - peak;
     float peakT = trans * trans * trans;
     vec3 outBase = mix(base * trans + sum, base, fade);

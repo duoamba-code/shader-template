@@ -9,7 +9,7 @@
 // POM_ENABLED and POM_DEPTH are set in common.glsl (forward passes need it from here).
 #include "lib/common.glsl"
 #define POM_MIN_STEPS 6         // ray-march layers when the shift is tiny (the binary refine makes the hit exact)
-#define POM_MAX_STEPS 24        // ray-march layers at grazing angles
+#define POM_MAX_STEPS 16        // ray-march layers at grazing angles
 #define POM_STEPS_PER_TEXEL 0.47 // layers per texel of parallax shift (more shift in texels = more layers)
 #define POM_HIRES_BLUR 0.5      // blur of the height lookups on 64x+ textures (mip bias per doubling above 32px)
 #define POM_REFINE_STEPS 5      // binary search steps after the linear search (exact hit, no banding)
@@ -60,7 +60,7 @@
 
 // ---- POM self shadow: the sun is marched through the same height field (pebbles shade each other) ----
 #define POM_SHADOW 1
-#define POM_SHADOW_STEPS 8         // steps towards the light (heightmap textures)
+#define POM_SHADOW_STEPS 4         // steps towards the light (heightmap textures)
 #define POM_SHADOW_STEPS_NORMAL 5  // same for normal-only textures (every step costs DIRS*SAMPLES taps)
 #define POM_SHADOW_SOFT 7.0        // penumbra: higher = harder edge, lower = softer
 #define POM_SHADOW_STRENGTH 1.0    // 0 = off .. 1 = shadowed texels get no direct light
@@ -105,7 +105,7 @@
 #define POM_RELIEF_ENC 0.4            // weight when the pack already has edge encoded normals (they carry the edges too)
 #define POM_RELIEF_OTHER 0.7          // weight for heightmap / RGB normal sources
 #define POM_DEBUG_SHADOW 0            // 1 = show the POM self shadow factor (white = lit, dark = shadowed)
-#define POM_AUTO 1
+#define POM_AUTO 0
 #define POM_AUTO_MAX_PX 64.0          // tiles up to this size (texels) are probed; bigger tiles keep the plain path
 #define POM_AUTO_GRID 4               // GRID x GRID texel fetches per pixel
 #define POM_AUTO_MAX_GAIN 8.0         // largest contrast boost

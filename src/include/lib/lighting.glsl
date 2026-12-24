@@ -35,7 +35,7 @@ void calcBaseLighting(
     out vec3 absorbColor,
     out vec3 scatterColor
 ) {
-    float wet = 1.0 - clamp01(norain);
+    float wet = rainAmount(1.0 - clamp01(norain));   // 0 cerah .. 1 hujan penuh (sama dengan gWet)
 
     vec3 sd = normalize(sunDir);
     float h = sd.y;
@@ -46,9 +46,11 @@ void calcBaseLighting(
         + MOON_LIGHT_COLOR * skySunTrans(-sd) * night;
     vec3 ambC = skyIrradiance(sd) * SKY_AMBIENT_SCALE + NIGHT_AMBIENT_COLOR * night;
 
-    sunC *= 1.0 - RAIN_SUN_CUT * wet;
+    // fix 163: matahari dikurangi tebal awan hujan (Beer-Lambert, exp(-tau x hujan)): gerimis awal masih ada cahaya, hujan deras nyaris nol dan bayangan hilang.
+    // Cahaya langit dikurangi gelapnya awan (RAIN_AMBIENT_MIN) dan dibuat abu-abu.
+    sunC *= rainSunTrans(wet);
     ambC = mix(ambC, vec3(dot(ambC, vec3(0.2125, 0.7154, 0.0721))), RAIN_AMBIENT_DESAT * wet);
-    ambC *= 1.0 - RAIN_AMBIENT_DIM * wet;
+    ambC *= rainAmbientKeep(wet);
 
     absorbColor = sunC;
     scatterColor = ambC;

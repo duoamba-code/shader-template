@@ -11,9 +11,11 @@
 #include "lighting.glsl"
 
 // Koefisien dari sky_water.glsl (1/m; 650, 550, 450 nm)
-#define WATER_A (vec3(0.340, 0.0565, 0.0092) + vec3(0.0002 * WATER_TURBIDITY))   // serapan
+// fix 163: saat hujan air keruh (aliran air hujan, partikel naik): WATER_TURB dikali (1 + WATER_RAIN_TURBID x hujan)
+#define WATER_TURB (WATER_TURBIDITY * (1.0 + WATER_RAIN_TURBID * gWet))
+#define WATER_A (vec3(0.340, 0.0565, 0.0092) + vec3(0.0002 * WATER_TURB))   // serapan
 #define WATER_B vec3(0.0008, 0.0019, 0.0045)               // hamburan molekul
-#define WATER_BP (0.002 * WATER_TURBIDITY)                 // hamburan partikel
+#define WATER_BP (0.002 * WATER_TURB)                      // hamburan partikel
 #define WATER_EXT (WATER_A + WATER_B + vec3(WATER_BP))     // ekstingsi
 #define WATER_KD (WATER_A + 0.5 * WATER_B + vec3(0.018 * WATER_BP))              // atenuasi difus
 #define WATER_SCATTER (0.14 * exp(-WATER_A * 8.0))         // warna berkas cahaya di air
@@ -51,6 +53,10 @@ vec3 waterExpInt(vec3 k, float d) {
     vec3 small = step(abs(x), vec3(1e-3));
     return mix(d * (1.0 - exp(-x)) / (x + small), d * (1.0 - 0.5 * x), small);
 }
+// fix 163: hujan = tanpa matahari dan air keruh: warna hamburan air memudar ke abu-abu dan sedikit meredup (fog air, bawah dan atas permukaan)
+vec3 waterRainTone(vec3 c) {
+    return mix(c, vec3(luminance(c)), WATER_RAIN_DESAT * gWet) * mix(1.0, WATER_RAIN_DIM, gWet);
+}
 // hamburan tunggal sepanjang sinar; z0 = kedalaman titik awal (positif ke bawah)
 vec3 waterInscatter(vec3 rd, float d, float z0, vec3 sd) {
     z0 = max(z0, UW_UP_DEPTH);   // sama untuk semua arah, supaya tidak ada garis di horizon
@@ -60,8 +66,8 @@ vec3 waterInscatter(vec3 rd, float d, float z0, vec3 sd) {
     float ci = max(sd.y, 0.0);
     float st = sqrt(1.0 - ci * ci) / WATER_IOR, ct = sqrt(1.0 - st * st);
     float rs = (ci - WATER_IOR * ct) / (ci + WATER_IOR * ct), rp = (ct - WATER_IOR * ci) / (ct + WATER_IOR * ci);
-    vec3 Es = 10.0 * skySunTrans(sd) * ((1.0 - 0.5 * (rs * rs + rp * rp)) * ci / sw.y) * (1.0 - 0.95 * gWet);
-    vec3 Ea = 0.93 * skyIrradiance(sd) * (1.0 - 0.5 * gWet);
+    vec3 Es = 10.0 * skySunTrans(sd) * ((1.0 - 0.5 * (rs * rs + rp * rp)) * ci / sw.y) * rainSunTrans(gWet);
+    vec3 Ea = 0.93 * skyIrradiance(sd) * rainAmbientKeep(gWet);
     float mu = dot(rd, sw);
     float pm = 0.06225 * (1.0 + 0.835 * mu * mu);
 #if WATER_FOG_MIE
@@ -71,8 +77,8 @@ vec3 waterInscatter(vec3 rd, float d, float z0, vec3 sd) {
 #endif
     vec3 Ss = (WATER_B * pm + vec3(WATER_BP * pp)) * Es * exp(-WATER_KD * z0 / sw.y);
     vec3 Sa = (WATER_B + vec3(WATER_BP)) / (2.0 * PI) * Ea * exp(-WATER_KD * z0 / 0.83);
-    return Ss * waterExpInt(WATER_EXT - WATER_KD * rd.y / sw.y, d)
-        + Sa * waterExpInt(WATER_EXT - WATER_KD * rd.y / 0.83, d);
+    return waterRainTone(Ss * waterExpInt(WATER_EXT - WATER_KD * rd.y / sw.y, d)
+        + Sa * waterExpInt(WATER_EXT - WATER_KD * rd.y / 0.83, d));
 }
 // koefisien sumber hamburan matahari di air (radiansi per meter pada kedalaman 0): S(z) = coef * exp(-KD * z / swY).
 // Sama dengan Ss di waterInscatter; dipakai juga berkas cahaya bawah air supaya warnanya identik dengan fog air.
@@ -82,7 +88,7 @@ vec3 waterSunSource(vec3 rd, vec3 sd, out float swY) {
     float ci = max(sd.y, 0.0);
     float st = sqrt(1.0 - ci * ci) / WATER_IOR, ct = sqrt(1.0 - st * st);
     float rs = (ci - WATER_IOR * ct) / (ci + WATER_IOR * ct), rp = (ct - WATER_IOR * ci) / (ct + WATER_IOR * ci);
-    vec3 Es = 10.0 * skySunTrans(sd) * ((1.0 - 0.5 * (rs * rs + rp * rp)) * ci / sw.y) * (1.0 - 0.95 * gWet);
+    vec3 Es = 10.0 * skySunTrans(sd) * ((1.0 - 0.5 * (rs * rs + rp * rp)) * ci / sw.y) * rainSunTrans(gWet);
     float mu = dot(rd, sw);
     float pm = 0.06225 * (1.0 + 0.835 * mu * mu);
 #if WATER_FOG_MIE
@@ -159,9 +165,13 @@ float waterSurfaceAlpha(vec3 n, vec3 dir, float dist) {
 // added after the SSR pass), so the two passes agree: the water pass makes the body transparent by (1 - F), the specular pass adds F * reflection.
 float waterReflFresnel(vec3 n, vec3 dir) {
     // hanya sudut pandang (dipakai sama oleh pass air dan indirect): kaki pemain = lihat ke bawah = pudar, makin jauh = makin penuh
+    // fix 163: saat hujan permukaan air memantulkan langit kelabu lebih kuat: F0 naik, makin cepat jadi cermin penuh
     float nDotV = clamp01(dot(n, -dir));
-    float x = pow(clamp01((1.0 - nDotV) * WATER_FRESNEL_FULL), WATER_FRESNEL_POW);
-    return clamp01((WATER_SURF_F0 + (1.0 - WATER_SURF_F0) * x) * WATER_REFL_STRENGTH);
+    float f0 = mix(WATER_SURF_F0, WATER_RAIN_F0, gWet);
+    float full = mix(WATER_FRESNEL_FULL, WATER_RAIN_FRESNEL_FULL, gWet);
+    float pw = mix(WATER_FRESNEL_POW, WATER_RAIN_FRESNEL_POW, gWet);
+    float x = pow(clamp01((1.0 - nDotV) * full), pw);
+    return clamp01((f0 + (1.0 - f0) * x) * WATER_REFL_STRENGTH);
 }
 // fix 106: no dependence on the ray elevation any more (R.y near 0 = far water near the horizon, side of a water column: that gave a reflection of ZERO
 // while the Fresnel was already ~1 = opaque black). Below the horizon the sky is clamped to the horizon colour (analyticReflSky); only the sky light

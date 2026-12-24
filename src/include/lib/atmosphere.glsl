@@ -77,11 +77,10 @@ vec3 atmSunT(float h, float mu) {
 }
 
 
-#define RAIN_START 0.15       // nilai hujan di bawah ini dianggap cerah
 
 void setupAtmosphere(vec3 sunDir, float wet, float underwater) {
     gLig = normalize(sunDir);
-    gWet = smoothstep(RAIN_START, 0.95, wet);
+    gWet = rainAmount(wet);
     gUw = underwater;
 #if ATMOS_TEXTURE
     gCamAlt = skyAltKm() * 1000.0;

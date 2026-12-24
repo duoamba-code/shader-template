@@ -62,17 +62,32 @@
 #define VOL_STRENGTH 0.11                  // Terang berkas cahaya
 
 // ---------------- HUJAN dan GENANGAN ----------------
-#define RAIN_SUN_CUT 0.96                  // Cahaya matahari yang hilang saat hujan (0..1)
-#define RAIN_AMBIENT_DIM 0.38              // Cahaya langit yang hilang saat hujan (0..1)
-#define RAIN_AMBIENT_DESAT 0.85            // Seberapa abu-abu saat hujan
-#define RAIN_SKY_DIM 0.40                  // Terang langit saat hujan
-#define FOG_EXT_RAIN 0.0014                // Tebal kabut hujan
-#define AE_RAIN_BIAS 0.60                  // Terang gambar saat hujan
+// Hujan = langit tertutup awan hujan (nimbostratus). Satu angka "hujan" (gWet, 0..1) dari nilai engine antara RAIN_START dan RAIN_FULL
+// menggerakkan semuanya: tebal awan -> cahaya langsung, cahaya langit, warna langit / kabut / air, kabut, awan, genangan.
+#define RAIN_START 0.08                    // Nilai hujan engine di bawah ini = cerah
+#define RAIN_FULL 0.60                     // Nilai hujan engine di atas ini = hujan penuh (awan paling tebal)
+#define RAIN_CLOUD_TAU 7.0                 // Tebal optik awan hujan untuk matahari. Cahaya langsung = exp(-TAU x hujan). 7 = tersisa 0.1%
+#define RAIN_AMBIENT_MIN 0.28              // Cahaya langit yang tersisa di bawah awan paling tebal (kegelapan awan, 0..1)
+#define RAIN_AMBIENT_DESAT 0.85            // Seberapa abu-abu cahaya langit saat hujan
+#define RAIN_SKY_DIM 0.32                  // Terang langit dan kabut saat hujan (awan gelap)
+#define FOG_EXT_RAIN 0.0035                // Tebal kabut hujan (1/m). Naik = lebih berkabut. 0.0035 = jarak pandang ~40-60 blok
+#define AE_RAIN_BIAS 0.50                  // Terang gambar saat hujan (auto exposure menutup sebagian redupnya adegan)
+#define RAIN_POST_DESAT 0.30               // Warna gambar akhir memudar saat hujan (0 = tidak)
+#define RAIN_POST_TINT vec3(0.96, 0.99, 1.04) // Warna dingin kelabu saat hujan
 #define RAIN_STREAK_SKY 2.2                // Terang garis hujan
 #define RAIN_STREAK_ALPHA 0.55             // Jelasnya garis hujan
 #define WET_FILM_DARK 0.78                 // Gelapnya tanah basah (1 = tidak gelap)
 #define WET_PUDDLE_DARK 0.45               // Gelapnya genangan
-#define WET_PUDDLE_F0 0.08                 // Pantulan genangan
+#define WET_PUDDLE_F0 0.20                 // Pantulan (Fresnel dasar) genangan
+#define WET_PUDDLE_TILE 28.0               // Blok per satu petak fbm genangan (besar = genangan lebih lebar)
+#define WET_PUDDLE_LEVEL 0.52              // Batas fbm: kecil = genangan lebih banyak (0.52 = ~28% tanah)
+#define WET_PUDDLE_SOFT 0.07               // Lembut tepi genangan
+#define WATER_RAIN_F0 0.06                 // Air saat hujan: pantulan dasar naik dari WATER_SURF_F0
+#define WATER_RAIN_FRESNEL_POW 2.0         // Air saat hujan: eksponen Fresnel (kecil = pantulan lebih cepat naik)
+#define WATER_RAIN_FRESNEL_FULL 1.4        // Air saat hujan: lebih cepat jadi cermin penuh
+#define WATER_RAIN_TURBID 2.5              // Air saat hujan: tambahan kekeruhan (aliran air hujan), pengali di penuh hujan
+#define WATER_RAIN_DESAT 0.55              // Air saat hujan: warna hamburan memudar ke abu-abu
+#define WATER_RAIN_DIM 0.80                // Air saat hujan: terang hamburan
 
 // ---------------- BLOK: PBR dan relief ----------------
 #define POM_ENABLED 0                      // 1 = relief 3D (parallax) hidup
@@ -138,6 +153,13 @@ float nightFromSunHeight(float h) {
 
 // alat bantu kecil
 float clamp01(float x) { return clamp(x, 0.0, 1.0); }
+
+// 0 = cerah .. 1 = hujan penuh, dari nilai engine (1 - SunColor.r). Dipakai SEMUA bagian hujan supaya konsisten.
+float rainAmount(float engineWet) { return smoothstep(RAIN_START, RAIN_FULL, engineWet); }
+// bagian cahaya matahari yang lolos awan hujan (tebal optik RAIN_CLOUD_TAU x hujan)
+float rainSunTrans(float rain) { return exp(-RAIN_CLOUD_TAU * rain); }
+// bagian cahaya langit (hamburan) yang tersisa di bawah awan hujan
+float rainAmbientKeep(float rain) { return mix(1.0, RAIN_AMBIENT_MIN, rain); }
 vec3 clamp01(vec3 x) { return clamp(x, vec3(0.0), vec3(1.0)); }
 
 // buang angka rusak (NaN / tak hingga)

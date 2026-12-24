@@ -2,8 +2,7 @@
 // SSR dan pantulan PBR di pass berikutnya otomatis mengikutinya.
 #define RAIN_WET_ENABLED 1
 #define RAIN_WET_DEBUG 0         // 1 = area yang terdeteksi basah diwarnai biru (untuk tes)
-#define WET_PUDDLE_TILE 28.0     // blok per satu petak worley (besar = genangan lebih lebar)
-#define WET_PUDDLE_LEVEL 0.55    // kecil = genangan lebih banyak
+// (WET_PUDDLE_TILE / LEVEL / SOFT ada di common.glsl)
 #define WET_PUDDLE_ROUGH 0.05    // jangan 0: roughness 0 dianggap air oleh SSR
 #define WET_FILM_ROUGH 0.65      // pengali roughness lapisan basah tipis
 
@@ -16,23 +15,34 @@ uniform vec4 SunColor;
 #endif
 
 
-float wetPuddle(vec2 worldXZ) {
-    if (textureSize(s_CausticsTexture, 0).x < 512) return 0.0;   // tekstur tidak di-bind engine: tanpa genangan
-    vec2 st = 1.0 + fract(worldXZ / WET_PUDDLE_TILE) * 62.0 - 0.5;
+// satu tap worley, bilinear manual: 4 texelFetch dari slice 64 px (uv dalam satuan petak, mengulang)
+float wetWorley(vec2 uv) {
+    vec2 st = 1.0 + fract(uv) * 62.0 - 0.5;
     ivec2 i = ivec2(floor(st));
     vec2 f = st - vec2(i);
     float a = texelFetch(s_CausticsTexture, ivec3(i, 1), 0).r;
     float b = texelFetch(s_CausticsTexture, ivec3(i + ivec2(1, 0), 1), 0).r;
     float c = texelFetch(s_CausticsTexture, ivec3(i + ivec2(0, 1), 1), 0).r;
     float d = texelFetch(s_CausticsTexture, ivec3(i + ivec2(1, 1), 1), 0).r;
-    float w = mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-    return smoothstep(WET_PUDDLE_LEVEL, WET_PUDDLE_LEVEL + 0.10, w);
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+// fix 163: genangan = fbm 3 oktaf dari worley yang sama (12 texelFetch, tanpa hitungan noise). Petak besar membentuk kolam,
+// oktaf halus memberi tepi bergerigi alami. Rata-rata / sebaran dihitung dari rand.png: LEVEL 0.52 = ~28% tanah, seperti satu oktaf dulu.
+float wetPuddle(vec2 worldXZ) {
+    if (textureSize(s_CausticsTexture, 0).x < 512) return 0.0;   // tekstur tidak di-bind engine: tanpa genangan
+    vec2 p = worldXZ / WET_PUDDLE_TILE;
+    float n = wetWorley(p);
+    n += 0.50 * wetWorley(p * 2.33 + vec2(0.37, 0.11));
+    n += 0.25 * wetWorley(p * 5.26 + vec2(0.71, 0.53));
+    n *= 1.0 / 1.75;
+    return smoothstep(WET_PUDDLE_LEVEL, WET_PUDDLE_LEVEL + WET_PUDDLE_SOFT, n);
 }
 
 // rainRaw = 1 - SunColor.r (nilai yang sama dengan kabut hujan / gWet)
 void applyRainWetness(float rainRaw, float skyLight, vec3 faceNormal, vec2 worldXZ, bool puddles,
     inout vec3 albedo, inout vec3 normal, inout float roughness, float metalness) {
-    float wet = smoothstep(0.15, 0.95, rainRaw) * smoothstep(0.90, 0.97, skyLight);
+    float wet = rainAmount(rainRaw) * smoothstep(0.90, 0.97, skyLight);
     if (wet <= 0.0) return;
     float up = smoothstep(0.6, 0.95, faceNormal.y);
     float film = wet * mix(0.5, 1.0, up);
@@ -57,7 +67,7 @@ void applyRainDeferred(inout vec4 data, inout vec3 normal, inout float roughness
     applyRainWetness(rain, skyLight, faceN, worldPos.xz - WorldOrigin.xz, !foliage,
         data.rgb, normal, roughness, unpackMetalness(data.a));
 #if RAIN_WET_DEBUG
-    data.rgb = mix(data.rgb, vec3(0.0, 0.3, 1.0), smoothstep(0.15, 0.95, rain) * smoothstep(0.90, 0.97, skyLight));
+    data.rgb = mix(data.rgb, vec3(0.0, 0.3, 1.0), rainAmount(rain) * smoothstep(0.90, 0.97, skyLight));
 #endif
 #endif
 }

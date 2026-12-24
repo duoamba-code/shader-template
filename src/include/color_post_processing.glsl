@@ -39,12 +39,11 @@ uniform vec4 SunColor;   // r = 1 cerah, kecil saat hujan (sama dengan pass caha
 #define AE_EXP_MAX 1.5         // batas supaya gua / malam tidak jadi terang
 #define AE_LUM_MAX 8.0
 #define AE_METER 0             // 1 = batang debug luminansi
-#define AE_RAIN_START 0.15     // sama dengan RAIN_START di atmosphere.glsl
 
 // 0 = cerah .. 1 = hujan penuh. SunColor.r <= 0.001 = uniform tidak terisi: dianggap cerah
 float rainMood() {
     float r = 1.0 - clamp(SunColor.r, 0.0, 1.0);
-    return SunColor.r > 0.001 ? smoothstep(AE_RAIN_START, 0.95, r) : 0.0;
+    return SunColor.r > 0.001 ? rainAmount(r) : 0.0;
 }
 
 float autoExposure(float avg) {
@@ -72,6 +71,10 @@ void main() {
 #else
     color = toneHtml(max(color, vec3(0.0)), 0.6 * HTML_EXPOSURE * mix(1.0, AE_RAIN_BIAS, rainMood()));
 #endif
+
+    // fix 163: hujan = gambar memudar dan dingin (awan tebal, tanpa matahari)
+    float rm = rainMood();
+    color = mix(color, vec3(dot(color, LUMA_REC709)), RAIN_POST_DESAT * rm) * mix(vec3(1.0), RAIN_POST_TINT, rm);
 
     vec4 overlay = texture(s_RasterizedColor, v_texcoord0);
     color = mix(color, overlay.rgb, overlay.a);

@@ -70,9 +70,17 @@ layout(location = 0) in vec3 v_normal;
 layout(location = 1) in vec3 v_worldPos;
 
 out vec4 fragData0;
+uniform vec4 VolumeNearFar;
 
 void main() {
-    fragData0 = vec4(0.0, abs(dot(normalize(v_normal), normalize(-v_worldPos))), 0.0, 1.0);
+    // fix 185: sama dengan vanilla. r = kedalaman muka air dalam koordinat froxel. PopulateVolume memakainya untuk tahu sel mana
+    // yang di dalam air; kalau 0, air dianggap mulai dari kamera dan hamburan air bocor ke seluruh kolom (ke tembok / daratan).
+    vec4 clip = u_viewProj * vec4(v_worldPos, 1.0);
+    vec4 view = u_invProj * vec4(clip.xyz / clip.w, 1.0);
+    float linearW = (-view.z / view.w - VolumeNearFar.x) / (VolumeNearFar.y - VolumeNearFar.x);
+    float froxelZ = log(53.598148345947265625 * max(linearW, 0.0) + 1.0) * 0.25;
+    vec3 camPos = (u_invView * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+    fragData0 = vec4(froxelZ, abs(dot(normalize(v_normal), normalize(v_worldPos - camPos))), 0.0, 1.0);
 }
 #endif //DEPTH_AND_NORMAL_PASS
 

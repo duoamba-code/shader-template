@@ -26,6 +26,8 @@ vec3 gLig;
 float gWet;
 float gUw;
 float gCamAlt = SKY_ALTITUDE;         // m; diisi pass yang tahu ketinggian kamera (kabut menipis di ketinggian)
+// tinggi skala kabut (m). Hujan = awan rendah dan kabut tebal sampai ratusan blok: skala naik FOG_HEIGHT_RAIN_MUL kali
+float fogHeightM() { return FOG_HEIGHT * mix(1.0, FOG_HEIGHT_RAIN_MUL, gWet); }
 
 // ---- Transmitansi ke matahari. Pass yang mem-bind rand.png memakai tabel HTML (tinggi + sudut) -----------------------------
 #ifndef ATMOS_TEXTURE
@@ -127,6 +129,7 @@ vec3 atmosMarch(float hKm, vec3 rd, vec3 sd, float tmax, int ns, out vec3 T, out
     if (t1 <= t0) return vec3(0.0);
     float tc = clamp(-dot(ro, rd), t0, t1);
     float fogExt = (FOG_EXT_BASE + FOG_EXT_RAIN * gWet) * 1000.0;
+    float fogHeightKm = fogHeightM() * 0.001;
     vec3 sR = vec3(0.0), sM = vec3(0.0), sF = vec3(0.0), sA = vec3(0.0);
     for (int s = 0; s < 2; s++) {
         float end = s == 0 ? t0 : t1, len = end - tc;
@@ -139,7 +142,7 @@ vec3 atmosMarch(float hKm, vec3 rd, vec3 sd, float tmax, int ns, out vec3 T, out
             vec3 p = ro + rd * ta;
             float r = length(p), h = max(r - 6360.0, 0.0);
             float dR = exp(-h / 8.0), dM = exp(-h / 1.836) * MIE_HAZE, dO = max(0.0, 1.0 - abs(h - 25.0) / 15.0);
-            float dF = fogExt * exp(-h / (FOG_HEIGHT * 0.001));
+            float dF = fogExt * exp(-h / fogHeightKm);
             vec3 e = (vec3(36.888, 85.86, 210.516) * dR + vec3(146.916 * dM) + vec3(4.134, 11.96316, 0.5406) * dO) / 6360.0 + vec3(dF);
             vec3 st = exp(-e * dt), w0 = part * (1.0 - st) / max(e, vec3(1e-7)), w = w0 * atmSunT(h, dot(p, sd) / r);
             pr += w * dR;
@@ -162,6 +165,8 @@ vec3 atmosMarch(float hKm, vec3 rd, vec3 sd, float tmax, int ns, out vec3 T, out
 
 // hujan: warna hamburan memudar ke abu-abu (sama untuk langit dan kabut)
 vec3 atmRain(vec3 c, float wet) { return mix(c, vec3(luminance(c)) * RAIN_SKY_DIM, wet); }
+// kabut hujan: abu-abu seperti langit, tetapi lebih terang (RAIN_FOG_DIM): benda jauh larut ke putih kelabu
+vec3 atmRainFog(vec3 c, float wet) { return mix(c, vec3(luminance(c)) * RAIN_FOG_DIM, wet); }
 
 // bagian cahaya matahari yang sampai ke udara di depan benda (diisi pass yang punya shadow map)
 float gSunVis = 1.0;
@@ -197,7 +202,7 @@ vec3 atmMist(vec3 color, vec3 rd, float d, float camAlt, float vis) {
     vec3 L = sunFade(gLig) * atmMistLight(rd, gLig, camAlt, vis);
     float m = moonWeight(gLig);
     if (m > 0.0) L += m * atmMistLight(rd, -gLig, camAlt, 1.0) + ATM_AIRGLOW;
-    return mix(atmRain(L, gWet), color, T);
+    return mix(atmRainFog(L, gWet), color, T);
 }
 
 // permukaan sejauh `dist` blok, dilihat ke arah rd
@@ -211,7 +216,7 @@ vec3 atmAerial(vec3 color, vec3 rd, float dist) {
         S += m * ATM_MOON_TINT * atmosMarch(h, rd, -gLig, d, AERIAL_STEPS, Tm, tg);
     }
     S += ATM_AIRGLOW * exp(-h / 20.0) * (vec3(1.0) - T);
-    return atmMist(color * T + atmRain(S, gWet) * SKY_BRIGHT, rd, dist * BLOCK_METERS, gCamAlt, gSunVis);
+    return atmMist(color * T + atmRainFog(S, gWet) * SKY_BRIGHT, rd, dist * BLOCK_METERS, gCamAlt, gSunVis);
 }
 
 // 0 -> 1 di tepi jarak render: benda dilebur ke langit / laut virtual, supaya ujung chunk tidak terpotong

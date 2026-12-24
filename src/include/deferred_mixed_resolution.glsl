@@ -332,19 +332,20 @@ SAMPLER2DARRAY(s_ScatteringBuffer);
 vec3 pbrCloudReflection(vec4 data, vec3 n, float roughness, float rawRough, float skyLight, vec3 worldPos, vec3 viewDir) {
     if (all(lessThan(data, vec4(EPS_4)))) return vec3(0.0);   // permukaan air: sudah di pass air
     float metal = unpackMetalness(data.a);
-    if (roughness >= mix(PBR_CLOUD_REFL_MAX_ROUGH, METAL_REFL_MAX_ROUGH, metal)) return vec3(0.0);
+    // fix 164: genangan dari applyRainWetness (kontinu). Dulu `rawRough >= 0.35` menganggap SEMUA permukaan basah yang jadi licin sebagai genangan
+    float pk = gWetPuddle;
+    bool puddle = pk > 0.10;
+    if (!puddle && (roughness >= mix(PBR_CLOUD_REFL_MAX_ROUGH, METAL_REFL_MAX_ROUGH, metal) || (rawRough >= PBR_CLOUD_REFL_MAX_ROUGH && metal < 0.5))) return vec3(0.0);
     float occluder = linearstep(0.85, 1.0, skyLight);
     if (occluder <= 0.0) return vec3(0.0);
-    // genangan: mulus karena basah (pass SSR tidak melihatnya), jadi benda dipantulkan di sini
-    bool puddle = rawRough >= PBR_CLOUD_REFL_MAX_ROUGH;
     vec3 R = reflect(viewDir, n);
     if (R.y <= (puddle ? 0.0 : 0.03)) return vec3(0.0);
     vec3 f0 = mix(DEFAULT_F0, toLinear(data.rgb), metal);
-    if (puddle) f0 = max(f0, vec3(WET_PUDDLE_F0));
+    if (puddle) f0 = mix(f0, max(f0, vec3(WET_PUDDLE_F0)), pk);
     // fix 159: Fresnel genangan tidak dibatasi (tanpa pengali (1 - sqrt(roughness)), tanpa potongan sudut landai); logam tidak meredup oleh roughness
     float ri = puddle ? 1.0 : mix(1.0 - sqrt(roughness), 1.0 - 0.5 * roughness, metal);
     float horizon = puddle ? smoothstep(0.0, 0.06, R.y) : smoothstep(0.03, 0.15, R.y);
-    vec3 weight = envBRDFApprox(f0, roughness, clamp01(dot(-viewDir, n))) * (occluder * ri * horizon);
+    vec3 weight = envBRDFApprox(f0, roughness, clamp01(dot(-viewDir, n))) * (occluder * ri * horizon * (puddle ? smoothstep(0.10, 0.55, pk) : 1.0));
     if (max(weight.r, max(weight.g, weight.b)) < 0.01) return vec3(0.0);
     vec2 hitUv;
     float hitDist;

@@ -198,8 +198,10 @@ void main() {
         albedo = toLinear(data.rgb);
         f0 = mix(DEFAULT_F0, albedo, metalness);
         // fix 159: genangan = permukaan kasar yang dibuat mulus oleh air. Fresnel-nya penuh (F0 lebih tinggi), tidak dipotong
-        float puddleK = step(0.35, roughRaw) * smoothstep(0.35, 0.10, roughness);
+        // fix 164: genangan dan lapisan basah dari applyRainWetness (kontinu), bukan dari roughness (tanah basah biasa ikut jadi cermin)
+        float puddleK = gWetPuddle;
         f0 = mix(f0, max(f0, vec3(WET_PUDDLE_F0)), puddleK);
+        f0 = mix(f0, max(f0, vec3(WET_FILM_F0)), gWetFilm * (1.0 - metalness) * (1.0 - puddleK));
         setupAtmosphere(SunDir.xyz, 1.0 - clamp(SunColor.r, 0.0, 1.0), 0.0);
 
         float exposure = texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r;

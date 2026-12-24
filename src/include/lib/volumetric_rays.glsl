@@ -143,7 +143,7 @@ float gVolDark = 0.0;   // integral (1 - cahaya) * kepekatan haze; satuan kedala
 
 float volHazeDensity(vec3 p) {   // 1/blok di posisi p (relatif kamera); sama dengan dF di atmosMarch
     float h = max(gCamAlt + p.y * BLOCK_METERS, 0.0);
-    return (FOG_EXT_BASE + FOG_EXT_RAIN * gWet) * BLOCK_METERS * exp(-h / FOG_HEIGHT);
+    return (FOG_EXT_BASE + FOG_EXT_RAIN * gWet) * BLOCK_METERS * exp(-h / fogHeightM());
 }
 
 // radiansi sumber (matahari = 10) setelah atmosfer; bulan memakai bobot dan warna yang sama dengan atmAerial

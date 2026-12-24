@@ -69,19 +69,23 @@
 #define RAIN_CLOUD_TAU 7.0                 // Tebal optik awan hujan untuk matahari. Cahaya langsung = exp(-TAU x hujan). 7 = tersisa 0.1%
 #define RAIN_AMBIENT_MIN 0.28              // Cahaya langit yang tersisa di bawah awan paling tebal (kegelapan awan, 0..1)
 #define RAIN_AMBIENT_DESAT 0.85            // Seberapa abu-abu cahaya langit saat hujan
-#define RAIN_SKY_DIM 0.32                  // Terang langit dan kabut saat hujan (awan gelap)
+#define RAIN_SKY_DIM 0.32                  // Terang langit saat hujan (awan gelap)
+#define RAIN_FOG_DIM 0.62                  // Terang kabut hujan (kabut lebih terang dari langit dan tanah: kabut putih kelabu, bukan gelap)
+#define FOG_HEIGHT_RAIN_MUL 10.0           // Saat hujan kabut naik tinggi (tinggi skala x angka ini). Kabut hujan menutup sampai bukit, bukan hanya dekat laut
 #define FOG_EXT_RAIN 0.0035                // Tebal kabut hujan (1/m). Naik = lebih berkabut. 0.0035 = jarak pandang ~40-60 blok
 #define AE_RAIN_BIAS 0.50                  // Terang gambar saat hujan (auto exposure menutup sebagian redupnya adegan)
 #define RAIN_POST_DESAT 0.30               // Warna gambar akhir memudar saat hujan (0 = tidak)
 #define RAIN_POST_TINT vec3(0.96, 0.99, 1.04) // Warna dingin kelabu saat hujan
 #define RAIN_STREAK_SKY 2.2                // Terang garis hujan
 #define RAIN_STREAK_ALPHA 0.55             // Jelasnya garis hujan
-#define WET_FILM_DARK 0.78                 // Gelapnya tanah basah (1 = tidak gelap)
+#define WET_FILM_DARK 0.72                 // Gelapnya tanah basah (1 = tidak gelap)
+#define WET_FILM_ROUGH 0.45                // Roughness permukaan basah x angka ini (kecil = lebih licin)
+#define WET_FILM_F0 0.06                   // Pantulan dasar permukaan basah (bukan logam), naik dari 0.04
 #define WET_PUDDLE_DARK 0.45               // Gelapnya genangan
 #define WET_PUDDLE_F0 0.20                 // Pantulan (Fresnel dasar) genangan
 #define WET_PUDDLE_TILE 28.0               // Blok per satu petak fbm genangan (besar = genangan lebih lebar)
 #define WET_PUDDLE_LEVEL 0.52              // Batas fbm: kecil = genangan lebih banyak (0.52 = ~28% tanah)
-#define WET_PUDDLE_SOFT 0.07               // Lembut tepi genangan
+#define WET_PUDDLE_SOFT 0.18               // Lembut tepi genangan (besar = tepi menyatu dengan tanah basah)
 #define WATER_RAIN_F0 0.06                 // Air saat hujan: pantulan dasar naik dari WATER_SURF_F0
 #define WATER_RAIN_FRESNEL_POW 2.0         // Air saat hujan: eksponen Fresnel (kecil = pantulan lebih cepat naik)
 #define WATER_RAIN_FRESNEL_FULL 1.4        // Air saat hujan: lebih cepat jadi cermin penuh

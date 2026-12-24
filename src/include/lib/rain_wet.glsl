@@ -4,7 +4,7 @@
 #define RAIN_WET_DEBUG 0         // 1 = area yang terdeteksi basah diwarnai biru (untuk tes)
 // (WET_PUDDLE_TILE / LEVEL / SOFT ada di common.glsl)
 #define WET_PUDDLE_ROUGH 0.05    // jangan 0: roughness 0 dianggap air oleh SSR
-#define WET_FILM_ROUGH 0.65      // pengali roughness lapisan basah tipis
+// (WET_FILM_ROUGH / WET_FILM_DARK / WET_FILM_F0 ada di common.glsl)
 
 // worley dari atlas rand.png (layer 1, slice pertama 64 px): 4 texelFetch, tanpa hitungan noise
 #include "caustics_atlas.glsl"   // s_CausticsTexture + WorldOrigin
@@ -39,17 +39,26 @@ float wetPuddle(vec2 worldXZ) {
     return smoothstep(WET_PUDDLE_LEVEL, WET_PUDDLE_LEVEL + WET_PUDDLE_SOFT, n);
 }
 
+// Hasil terakhir applyRainWetness di piksel ini (0..1), dibaca pass pantulan / indirect supaya genangan dan lapisan basah dibedakan
+// SECARA KONTINU (dulu: roughness < 0.35 dianggap genangan, jadi tanah basah biasa ikut jadi cermin putih dengan tepi keras)
+float gWetPuddle = 0.0;
+float gWetFilm = 0.0;
+
 // rainRaw = 1 - SunColor.r (nilai yang sama dengan kabut hujan / gWet)
 void applyRainWetness(float rainRaw, float skyLight, vec3 faceNormal, vec2 worldXZ, bool puddles,
     inout vec3 albedo, inout vec3 normal, inout float roughness, float metalness) {
+    gWetPuddle = 0.0;
+    gWetFilm = 0.0;
     float wet = rainAmount(rainRaw) * smoothstep(0.90, 0.97, skyLight);
     if (wet <= 0.0) return;
     float up = smoothstep(0.6, 0.95, faceNormal.y);
     float film = wet * mix(0.5, 1.0, up);
+    gWetFilm = film;
     albedo *= mix(1.0, WET_FILM_DARK, film * (1.0 - metalness));
     roughness *= mix(1.0, WET_FILM_ROUGH, film);
     if (!puddles || up <= 0.0) return;
     float pud = wetPuddle(worldXZ) * wet * up;
+    gWetPuddle = pud;
     albedo *= mix(1.0, WET_PUDDLE_DARK, pud * (1.0 - metalness));
     roughness = mix(roughness, WET_PUDDLE_ROUGH, pud);
     normal = normalize(mix(normal, faceNormal, pud));   // air meratakan relief
@@ -57,6 +66,8 @@ void applyRainWetness(float rainRaw, float skyLight, vec3 faceNormal, vec2 world
 
 // Dipanggil di pass deferred (di sana SunColor terisi; di prepass G-buffer tidak). Harus di alur seragam (dFdx).
 void applyRainDeferred(inout vec4 data, inout vec3 normal, inout float roughness, float skyLight, vec3 worldPos) {
+    gWetPuddle = 0.0;
+    gWetFilm = 0.0;
 #if RAIN_WET_ENABLED
     vec3 faceN = cross(dFdx(worldPos), dFdy(worldPos));
     faceN /= max(length(faceN), 1e-8);

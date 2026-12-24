@@ -107,8 +107,8 @@
 #define WATER_RAIN_DIM 0.80                // Air saat hujan: terang hamburan
 
 // ---------------- BLOK: PBR dan relief ----------------
-#define POM_ENABLED 0                      // 1 = relief 3D (parallax) hidup
-#define POM_DEPTH 0.15                     // Dalamnya relief (1 = satu blok)
+#define POM_ENABLED 1                      // 1 = relief 3D (parallax) hidup
+#define POM_DEPTH 0.3                     // Dalamnya relief (1 = satu blok)
 
 // ---------------- LANJUTAN (jarang diubah) ----------------
 #define AMBIENT_LIGHT_MULTIPLIER 1.0       // Cahaya lingkungan

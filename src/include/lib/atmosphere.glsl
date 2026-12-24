@@ -208,14 +208,17 @@ vec3 atmMist(vec3 color, vec3 rd, float d, float camAlt, float vis) {
 
 // ---- Kabut hujan jarak dekat ----
 float gRainFogOpen = 1.0;   // 0 = permukaan tertutup atap / gua (diisi pass akhir dari skylight)
-vec3 rainFogColor() {
-    return vec3(luminance(skyIrradiance(gLig)) * INV_PI * SKY_BRIGHT * RAIN_NEAR_FOG_LIGHT) + ATM_AIRGLOW;
+// SATU warna untuk kabut dan langit hujan (menurut arah): benda jauh larut persis ke langit di belakangnya
+vec3 rainFogColor(vec3 rd) {
+    float k = mix(RAIN_HORIZON_LIGHT, RAIN_ZENITH_LIGHT, smoothstep(0.0, 0.6, rd.y));
+    return vec3(luminance(skyIrradiance(gLig)) * INV_PI * SKY_BRIGHT * k) + ATM_AIRGLOW;
 }
-float rainFogAmount(vec3 rd, float dist) {
-    float d = max(dist - RAIN_NEAR_FOG_START, 0.0) * exp(-max(rd.y * dist, 0.0) * 0.5 / RAIN_NEAR_FOG_HEIGHT);
-    return (1.0 - exp(-d * RAIN_NEAR_FOG_DENSITY * gWet)) * gRainFogOpen;
+float rainFogAmount(float dist) {
+    float d = max(dist - RAIN_NEAR_FOG_START, 0.0);
+    float f = 1.0 - exp(-d * RAIN_NEAR_FOG_DENSITY);   // dikuadratkan: dekat tetap jernih
+    return min(f * f, RAIN_NEAR_FOG_MAX) * gRainFogOpen;
 }
-float rainFogSky(vec3 rd) { return gWet * (1.0 - smoothstep(0.0, 0.40, rd.y)); }   // horizon langit larut ke warna yang sama
+float rainSkyCover(vec3 rd) { return gWet * (1.0 - RAIN_CLOUD_DETAIL * smoothstep(0.10, 0.55, rd.y)); }
 
 // permukaan sejauh `dist` blok, dilihat ke arah rd
 vec3 atmAerial(vec3 color, vec3 rd, float dist) {
@@ -229,7 +232,8 @@ vec3 atmAerial(vec3 color, vec3 rd, float dist) {
     }
     S += ATM_AIRGLOW * exp(-h / 20.0) * (vec3(1.0) - T);
     vec3 res = atmMist(color * T + atmRainFog(S, gWet) * SKY_BRIGHT, rd, dist * BLOCK_METERS, gCamAlt, gSunVis);
-    return gWet > 0.0 ? mix(res, rainFogColor(), rainFogAmount(rd, dist)) : res;
+    // hujan: kabut atmosfer (lebih terang dari langit) DIGANTI kabut hujan, tidak ditumpuk
+    return gWet > 0.0 ? mix(res, mix(color, rainFogColor(rd), rainFogAmount(dist)), gWet) : res;
 }
 
 // 0 -> 1 di tepi jarak render: benda dilebur ke langit / laut virtual, supaya ujung chunk tidak terpotong

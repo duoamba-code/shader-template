@@ -66,8 +66,8 @@
 #define CLOUD_BOUNCE 0.20
 #define CLOUD_WARP 260.0           // domain warp strength (cloud units)
 #define CLOUD_COVERAGE_RAIN 0.85   // coverage in full rain
-#define CLOUD_RAIN_SMOOTH 0.85     // fix 164: hujan = lapisan awan merata, halus. Erosi tepi, benjolan 3D dan variasi terang dikurangi sebesar ini
-#define CLOUD_RAIN_AMBIENT 0.45    // fix 164: cahaya langit pada awan hujan (awan kelabu gelap, tanpa cahaya matahari)
+#define CLOUD_RAIN_SMOOTH 0.70     // fix 164: hujan = lapisan awan merata, halus. Erosi tepi, benjolan 3D dan variasi terang dikurangi sebesar ini
+#define CLOUD_RAIN_AMBIENT 0.95    // fix 164: cahaya langit pada awan hujan (awan kelabu gelap, tanpa cahaya matahari)
 #define CLOUD_AIR_RAIN 12.0        // fix 164: awan jauh larut ke kabut lebih cepat saat hujan (pengali CLOUD_AIR)
 
 #define CL_W 16384.0
@@ -99,7 +99,10 @@ vec3 clWorley(vec3 q, float sc) {
     return mix(clSlice(k, f.xz), clSlice(mod(k + 1.0, 64.0), f.xz), z - k);
 }
 
+#ifndef TIME_UNIFORM
+#define TIME_UNIFORM
 uniform vec4 Time;
+#endif
 
 // real time in seconds. A clock that the engine does not feed to this pass reads 0, so the sum is the fed one.
 // jam bebas (detik): ViewPositionAndTime.w, kalau tidak diisi pakai Time.x

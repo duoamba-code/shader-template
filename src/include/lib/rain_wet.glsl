@@ -73,6 +73,41 @@ void applyRainWetness(float rainRaw, float skyLight, vec3 faceNormal, vec2 world
     normal = normalize(mix(normal, faceNormal, pud));   // air meratakan relief
 }
 
+// ---- Riak tetes hujan (prosedural, tanpa tekstur) ----
+#define RAIN_RIPPLE_STRENGTH 0.35   // 0 = mati
+#define RAIN_RIPPLE_CELL 0.55       // blok per satu titik tetes
+#define RAIN_RIPPLE_RATE 1.6        // tetes per detik per titik
+#ifndef TIME_UNIFORM
+#define TIME_UNIFORM
+uniform vec4 Time;
+#endif
+
+vec3 rippleHash(vec2 c) {
+    vec3 p = fract(vec3(c.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return fract((p.xxy + p.yzz) * p.zyx);
+}
+
+// kemiringan normal (x, z) dari cincin yang melebar
+vec2 rippleLayer(vec2 p, float t) {
+    vec2 cell = floor(p), f = fract(p);
+    vec3 h = rippleHash(mod(cell, 289.0));
+    float age = fract(t * RAIN_RIPPLE_RATE + h.z);
+    vec2 v = f - (0.3 + 0.4 * h.xy);
+    float d = length(v);
+    float x = (d - age * 0.3) * 28.0;                   // posisi terhadap muka gelombang
+    float ring = sin(x) * max(0.0, 1.0 - abs(x) / 6.283);
+    return v / max(d, 1e-4) * ring * (1.0 - age) * (1.0 - age);
+}
+
+vec2 rainRipples(vec2 xz) {
+    float t = ViewPositionAndTime.w > 0.0 ? ViewPositionAndTime.w : Time.x;
+    vec2 p = xz / RAIN_RIPPLE_CELL;
+    // gelombang hujan: kekuatan lapisan kedua bergeser pelan seperti hembusan
+    float gust = 0.5 + 0.5 * sin(xz.x * 0.11 + t * 0.9) * sin(xz.y * 0.07 - t * 0.6);
+    return rippleLayer(p, t) + rippleLayer(p * 1.37 + vec2(0.43, 0.71), t + 0.37) * gust;
+}
+
 // Dipanggil di pass deferred (di sana SunColor terisi; di prepass G-buffer tidak). Harus di alur seragam (dFdx).
 void applyRainDeferred(inout vec4 data, inout vec3 normal, inout float roughness, float skyLight, vec3 worldPos) {
     gWetPuddle = 0.0;
@@ -81,11 +116,18 @@ void applyRainDeferred(inout vec4 data, inout vec3 normal, inout float roughness
     vec3 faceN = cross(dFdx(worldPos), dFdy(worldPos));
     faceN /= max(length(faceN), 1e-8);
     if (dot(faceN, worldPos) > 0.0) faceN = -faceN;
+    float pxSize = length(fwidth(worldPos.xz));                         // untuk meredam riak jauh
     if (all(lessThan(data, vec4(EPS_4)))) return;                       // permukaan air
     float rain = 1.0 - clamp(SunColor.r, 0.0, 1.0);
     bool foliage = (127.0 / 255.0 - data.a) * (255.0 / 127.0) > 0.5;    // daun / tanaman: basah saja
     applyRainWetness(rain, skyLight, faceN, worldPos.xz - WorldOrigin.xz, !foliage,
         data.rgb, normal, roughness, unpackMetalness(data.a));
+    float flatUp = smoothstep(0.8, 0.98, faceN.y);
+    float amt = (gWetPuddle + 0.3 * gWetFilm * (1.0 - gWetPuddle)) * flatUp / (1.0 + pxSize * 12.0);
+    if (amt > 0.01) {
+        vec2 r = rainRipples(worldPos.xz - WorldOrigin.xz) * (RAIN_RIPPLE_STRENGTH * amt);
+        normal = normalize(normal + vec3(r.x, 0.0, r.y));
+    }
 #if RAIN_WET_DEBUG
     data.rgb = mix(data.rgb, vec3(0.0, 0.3, 1.0), rainAmount(rain) * smoothstep(0.90, 0.97, skyLight));
 #endif

@@ -3,7 +3,10 @@
 // Caustic untuk entity & partikel forward (transparan). s_CausticsTexture = textures/rand.png.
 // Perlu uniform WorldOrigin, Time, FogAndDistanceControl (ada di material vanilla-nya).
 uniform vec4 WorldOrigin;
+#ifndef TIME_UNIFORM
+#define TIME_UNIFORM
 uniform vec4 Time;
+#endif
 
 #include "common.glsl"
 #include "water_wave.glsl"

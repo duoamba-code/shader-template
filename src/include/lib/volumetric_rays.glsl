@@ -21,14 +21,14 @@
 // engine's temporal AA accumulates the frames into smooth shafts. Set VOL_TEMPORAL 0 for a fixed
 // pattern (no flicker, but visible noise without TAA).
 
-#define VOL_STEPS 8              // sampel dekat (berkas + visibilitas), 4 = ringan, 8 = halus
+#define VOL_STEPS 12             // sampel dekat (berkas + visibilitas), 4 = ringan, 8 = halus
 #define VOL_FAR_STEPS 3          // sampel jauh, hanya visibilitas matahari
 #define VOL_SUNVIS_MIN_DIST 24.0 // benda lebih dekat dari ini: kabut jaraknya tidak terlihat
 #define VOL_SKIP 0.004           // berkas di bawah porsi terang layar ini tidak dihitung
 #define VOL_CLUMP 0.0            // gumpalan kabut pada berkas (0 = mati, 4 texelFetch per sampel terang)
 #define VOL_CLUMP_SCALE 96.0     // ukuran pola (blok)
 #define VOL_CLUMP_WIND vec2(0.6, 0.25)
-#define VOL_MAX_DIST 48.0        // blocks: how far the haze is marched (sky pixels march this far)
+#define VOL_MAX_DIST 96.0        // blocks: how far the haze is marched (sky pixels march this far)
 #define VOL_DENSITY 0.012        // haze density per block
 #define VOL_HEIGHT_FALLOFF 0.035 // haze thins out above the camera (1/block); 0 = uniform
 // Mie lobes taken from phaseSunZenith. The defaults are as wide as the previous shafts (HG g = 0.6).
@@ -158,7 +158,50 @@ float volHazePhase(vec3 viewDir, vec3 ld, float surfDist) {
     return atmHG(atmGeoMu(dot(viewDir, ld), surfDist * BLOCK_METERS * 0.001), FOG_G) * (1.0 - 0.9 * gWet);   // sama dengan pF di atmosMarch
 }
 
-// fix 165: march cadangan per piksel dihapus. gVolDark hanya diisi dari froxel (PopulateVolume, temporal).
+float volMarch(vec3 rayDir, float surfDist, vec3 lightDir, bool wantRays, bool wantVis,
+    vec2 fragCoord, vec4 subPixelOffset) {
+    gVolDark = 0.0;
+    if (!wantRays) return 1.0;
+    float shadowRange = ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.y;
+    float nearLen = min(surfDist, VOL_MAX_DIST * mix(1.35, 1.0, smoothstep(0.0, 0.3, lightDir.y)));
+    if (nearLen < 0.5) return 1.0;
+    float jitter = volJitter(fragCoord, subPixelOffset);
+    int nSteps = min(VOL_STEPS, 4 + int(nearLen * 0.15));
+    float dt = nearLen / float(nSteps);
+    float transmittance = 1.0;
+    for (int i = 0; i < VOL_STEPS; i++) {
+        if (i >= nSteps) break;
+        float u = (float(i) + jitter) / float(nSteps);
+        float t = nearLen * u * (0.35 + 0.65 * u);           // rapat di dekat kamera, renggang di jauh
+        dt = nearLen * (0.35 + 1.30 * u) / float(nSteps);
+        vec3 p = rayDir * t;
+        float dens = volHazeDensity(p);
+        float known = 1.0 - smoothstep(shadowRange * 0.7, shadowRange, t);
+        float lit = mix(1.0, volShadow(p), known);        // di luar jangkauan shadow map: dianggap terang
+        gVolDark += (1.0 - lit) * dens * dt * transmittance;
+        transmittance *= exp(-dens * dt);
+    }
+    return 1.0;
+}
+
+// Panggil sekali per piksel sebelum awan. surfDist: jarak benda (langit: 1e6).
+float volPrepare(vec3 viewDir, float surfDist, bool hasGeo, vec3 baseLight, float sceneLum,
+    bool raysAllowed, vec2 fragCoord, vec4 subPixelOffset) {
+    gVolDark = 0.0;
+    vec3 ld = DirectionalLightSourceWorldSpaceDirection.xyz;
+    float len = length(ld);
+    if (!isOverworld(FogSkyBlend.g) || len < 0.5) return 1.0;
+    ld /= len;
+    float up = volCelestialFade(ld);
+    bool wantRays = false;
+    if (raysAllowed && up > 0.0) {
+        // batas atas sumbangan; kalau tidak akan terlihat, jangan baca shadow map
+        float bound = luminance(volHazeLight(ld)) * volHazePhase(viewDir, ld, surfDist) * up
+            * volHazeDensity(vec3(0.0)) * min(surfDist, VOL_MAX_DIST);
+        wantRays = bound > VOL_SKIP * max(sceneLum, 0.02);
+    }
+    return volMarch(viewDir, surfDist, ld, wantRays, false, fragCoord, subPixelOffset);
+}
 
 // Berkas cahaya: berkas awan (positif) dikurangi haze yang teduh (negatif). Dipanggil setelah awan digambar.
 vec3 volSceneRays(vec3 viewDir, float shaftDist, vec3 baseLight, float cloudVis,

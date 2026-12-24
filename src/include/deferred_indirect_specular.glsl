@@ -166,7 +166,7 @@ vec3 analyticReflSky(vec3 R, vec3 normal, float roughness) {
 #else
     vec3 sky = skyIrradiance(gLig) * (INV_PI * SKY_BRIGHT);
 #endif
-    sky = mix(sky, skyIrradiance(gLig) * (INV_PI * SKY_BRIGHT * RAIN_SKY_DIM), gWet);
+    sky = mix(sky, rainFogColor(d), gWet);
     return hdrLimit(sky, HDR_REFL_MAX) * mix(1.0, 0.35, below);
 }
 

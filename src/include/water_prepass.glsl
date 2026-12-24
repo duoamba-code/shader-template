@@ -78,7 +78,10 @@ void main() {
 
 #if DO_WATER_SURFACE_BUFFER_PASS
 uniform vec4 WorldOrigin;
+#ifndef TIME_UNIFORM
+#define TIME_UNIFORM
 uniform vec4 Time;
+#endif
 
 #include "lib/common.glsl"
 #include "lib/taau_utils.glsl"

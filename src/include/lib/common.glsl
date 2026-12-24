@@ -58,9 +58,10 @@
 #define CLOUD_COVERAGE 0.234               // Banyaknya awan
 #define CLOUD_DENSITY 0.15                 // Tebalnya awan
 #define VOL_ENABLED 1                      // 1 = berkas cahaya hidup, 0 = mati
-#define VOL_FALLBACK 0                     // 1 = ray march per piksel kalau froxel PopulateVolume kosong (setting game tetap harus menyala)
+#define VOL_USE_FROXEL 1                   // fix 183: tetap froxel (temporal dari engine, bukan TAA).  fix 182: 0 = berkas dihitung per piksel (tajam, jitter temporal + TAA), 1 = grid froxel engine (kasar / blur, lebih ringan)
+#define VOL_FALLBACK 0                     //  1 = ray march per piksel kalau froxel PopulateVolume kosong (setting game tetap harus menyala)
 #define VOL_ON_SKY 1                       // 1 = berkas juga terlihat di langit
-#define VOL_SHAFT_BOOST 3.0                // Kejelasan berkas froxel (1 = sama kuat dengan fisiknya)
+#define VOL_SHAFT_BOOST 3.0                // Kejelasan berkas froxel vanilla (1 = sama kuat dengan fisiknya)
 #define VOL_AERIAL_SUN 0.25                // Sisa pendar matahari kabut jarak di depan benda saat froxel aktif (1 = penuh)
 #define VOL_STRENGTH 0.11                  // Terang berkas cahaya
 

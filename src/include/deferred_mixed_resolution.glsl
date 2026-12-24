@@ -322,6 +322,7 @@ uniform vec4 FogSkyBlend;
 #define VOL_DEBUG 0                // 1 = putih: jalur kena matahari, hitam: terblokir, merah: froxel mati
 uniform vec4 VolumeDimensions;
 uniform vec4 VolumeNearFar;
+uniform vec4 DirectionalLightSourceDiffuseColorAndIlluminance;
 uniform vec4 VolumeScatteringEnabledAndPointLightVolumetricsEnabled;
 SAMPLER2DARRAY(s_ScatteringBuffer);
 #include "lib/froxel_utils.glsl"
@@ -428,6 +429,77 @@ vec3 refractFetch(vec2 uvc, vec2 slide, float blurPx) {
 }
 
 // deteksi sama dengan Mirai: hanya mask badan air (juga untuk piksel langit)
+// fix 181: kebocoran air lewat vol light. Froxel vanilla juga berisi hamburan AIR (biru) dan satu selnya besar: interpolasi trilinear menyebarkan
+// kolom yang menatap air ke tembok / langit di atas garis air. Kolom yang pusatnya di badan air dibuang dari interpolasi (bobot dinormalkan lagi);
+// kalau keempatnya air, diambil kolom kering dari baris di atasnya. Vol light di udara tidak berubah.
+#define VOL_FROXEL_WATER_REJECT 1
+#define VOL_FROXEL_TINT_GUARD 1.2   // sisa campuran (riwayat temporal froxel): cahaya froxel tidak boleh lebih berwarna dari cahaya matahari x ini (0 = mati)
+
+// fix 183: rekonstruksi froxel tajam. Temporal tetap dari froxel engine; yang diubah hanya cara membaca grid: Catmull-Rom (5 tap bilinear per slice)
+// sebagai ganti bilinear, lalu selisihnya ke bilinear diperkuat. Detail tidak bisa lebih kecil dari satu sel froxel.
+#define VOL_FROXEL_SHARP 1.5       // 0 = bilinear (lama, lembut), 1 = Catmull-Rom, > 1 = lebih tajam (terlalu besar: tepi bergaris terang / gelap)
+
+vec4 froxelSharp(vec2 uv, float wz) {
+    float slices = VolumeDimensions.z;
+    vec4 bil = sampleVolume(s_ScatteringBuffer, vec3(uv, wz), slices);
+    if (VOL_FROXEL_SHARP <= 0.0) return bil;
+    vec2 dim = vec2(textureSize(s_ScatteringBuffer, 0).xy);
+    vec2 p = uv * dim;
+    vec2 c = floor(p - 0.5) + 0.5;
+    vec2 f = p - c;
+    vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+    vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+    vec2 w3 = f * f * (-0.5 + 0.5 * f);
+    vec2 w12 = w1 + w2;
+    vec2 t0 = (c - 1.0) / dim;
+    vec2 t3 = (c + 2.0) / dim;
+    vec2 t12 = (c + w2 / w12) / dim;
+    vec4 sum = sampleVolume(s_ScatteringBuffer, vec3(t12.x, t0.y, wz), slices) * (w12.x * w0.y)
+        + sampleVolume(s_ScatteringBuffer, vec3(t0.x, t12.y, wz), slices) * (w0.x * w12.y)
+        + sampleVolume(s_ScatteringBuffer, vec3(t12, wz), slices) * (w12.x * w12.y)
+        + sampleVolume(s_ScatteringBuffer, vec3(t3.x, t12.y, wz), slices) * (w3.x * w12.y)
+        + sampleVolume(s_ScatteringBuffer, vec3(t12.x, t3.y, wz), slices) * (w12.x * w3.y);
+    sum /= w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+    return max(bil + (sum - bil) * VOL_FROXEL_SHARP, vec4(0.0));
+}
+
+vec4 froxelDry(vec2 fuv, float wz) {
+    float slices = VolumeDimensions.z;
+#if VOL_FROXEL_WATER_REJECT
+    vec2 dim = vec2(textureSize(s_ScatteringBuffer, 0).xy);
+    vec2 st = fuv * dim - 0.5;
+    vec2 base = floor(st);
+    vec2 f = st - base;
+    bool wet[4];
+    bool anyWet = false;
+    for (int j = 0; j < 4; j++) {
+        vec2 c = (clamp(base + vec2(float(j & 1), float(j >> 1)), vec2(0.0), dim - 1.0) + 0.5) / dim;
+        wet[j] = waterBodyAt(ssrNdcToUv(c * 2.0 - 1.0));
+        anyWet = anyWet || wet[j];
+    }
+    if (anyWet) {
+        vec4 sum = vec4(0.0);
+        float wsum = 0.0;
+        for (int j = 0; j < 4; j++) {
+            if (wet[j]) continue;
+            vec2 o = vec2(float(j & 1), float(j >> 1));
+            vec2 c = (clamp(base + o, vec2(0.0), dim - 1.0) + 0.5) / dim;
+            float w = max((o.x > 0.5 ? f.x : 1.0 - f.x) * (o.y > 0.5 ? f.y : 1.0 - f.y), 1e-3);
+            sum += sampleVolume(s_ScatteringBuffer, vec3(c, wz), slices) * w;
+            wsum += w;
+        }
+        if (wsum > 0.0) return sum / wsum;
+        for (int k = 2; k <= 3; k++) {
+            vec2 c = (clamp(base + vec2(f.x > 0.5 ? 1.0 : 0.0, float(k)), vec2(0.0), dim - 1.0) + 0.5) / dim;
+            if (!waterBodyAt(ssrNdcToUv(c * 2.0 - 1.0))) return sampleVolume(s_ScatteringBuffer, vec3(c, wz), slices);
+        }
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    }
+#endif
+    return froxelSharp(fuv, wz);
+}
+
 void main() {
     bool uwCam = isUnderwaterFog();
     vec2 uv = v_texcoord0;
@@ -508,7 +580,7 @@ void main() {
 
     // Volumetric Light di setting game. Tekstur froxel pengganti (kosong) berukuran 1x1x2.
     bool volOn = VOL_ENABLED == 1 && VolumeScatteringEnabledAndPointLightVolumetricsEnabled.x != 0.0;   // sama dengan vanilla
-    bool froxelData = volOn && VolumeDimensions.z > 1.0 && textureSize(s_ScatteringBuffer, 0).x > 1;
+    bool froxelData = VOL_USE_FROXEL == 1 && volOn && VolumeDimensions.z > 1.0 && textureSize(s_ScatteringBuffer, 0).x > 1;
     // semua berkas (bayangan + berkas awan) hanya jalan kalau ada sumber penghalang
     bool raysActive = froxelData || (volOn && VOL_FALLBACK == 1);
 
@@ -611,12 +683,21 @@ void main() {
             outColor *= 1.0 - VOL_SHADE_MAX * (1.0 - exp(-loss / VOL_SHADE_MAX));
             outColor += max(rays, vec3(0.0));
         }
-        // froxel (PopulateVolume kita, udara saja): rgb = cahaya tersebar, a = transmitansi
+        // froxel VANILLA: rgb = cahaya tersebar (satuan lux engine), a = transmitansi
         if (froxelData && !uwCam && !wetGeo && (hasGeo || VOL_ON_SKY == 1)) {
             float viewDepth = hasGeo ? abs((u_view * vec4(worldPos, 1.0)).z) : VolumeNearFar.y;
             float w = clamp((viewDepth - VolumeNearFar.x) / (VolumeNearFar.y - VolumeNearFar.x), 0.0, 1.0);
-            vec4 fog = sampleVolume(s_ScatteringBuffer, vec3(v_projPos * 0.5 + 0.5, linearToLogDepth(w)), VolumeDimensions.z);
-            volFog = vec4(max(san(fog.rgb), vec3(0.0)), clamp01(san(fog.a)));
+            vec4 fog = froxelDry(v_projPos * 0.5 + 0.5, linearToLogDepth(w));   // fix 181
+            // lux engine -> satuan cahaya shader ini
+            float lux = DirectionalLightSourceDiffuseColorAndIlluminance.w;
+            float sunLight = dot(DirectionalLightSourceWorldSpaceDirection.xyz, SunDir.xyz) > 0.0 ? 10.0 : 0.1;
+            float toScene = lux > 1e-3 ? sunLight / lux : 1.0;
+            vec3 fogRgb = max(san(fog.rgb), vec3(0.0));
+            if (VOL_FROXEL_TINT_GUARD > 0.0) {
+                vec3 sunTint = v_absorbColor / max(luminance(v_absorbColor), 1e-4);
+                fogRgb = min(fogRgb, sunTint * (luminance(fogRgb) * VOL_FROXEL_TINT_GUARD));
+            }
+            volFog = vec4(fogRgb * (toScene * VOL_SHAFT_BOOST), clamp01(san(fog.a)));
             outColor = max(san(outColor), vec3(0.0)) * volFog.a + volFog.rgb;
         }
 #endif

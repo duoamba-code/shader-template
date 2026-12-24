@@ -1,5 +1,8 @@
-# Fix 182 (belum dikompilasi dengan albite, belum diuji di game)
-- Vol light menyala lagi (VOL_ENABLED 1).
-- PopulateVolume ditimpa: hanya media udara, supaya warna biru air tidak bocor. VolumetricsShadows tetap vanilla.
-- Komposit tidak lagi mengonversi lux. Slot buffer = vanilla (Fix 179).
-- Sertakan PopulateVolume.material.bin yang baru di mcpack. JANGAN sertakan VolumetricsShadows.material.bin.
+# Fix 182 (belum dikompilasi, belum diuji di game): vol light tajam, tetap temporal
+
+- Blur berasal dari grid froxel engine yang kasar. `VOL_USE_FROXEL 0` (lib/common.glsl) + `VOL_FALLBACK 1`: berkas dihitung per piksel di pass akhir
+  (march shadow map yang sudah ada, `volSceneRays`), jitter blue noise per frame tetap (`VOL_TEMPORAL 1`, dihaluskan TAA).
+- Froxel tidak lagi dibaca di pass akhir, jadi kebocoran warna air lewat froxel (fix 181) juga tidak terjadi.
+- Kembali ke froxel: `VOL_USE_FROXEL 1`.
+- Konsekuensi: lebih berat per piksel; berkas dari cahaya titik (obor) yang datang lewat froxel tidak ada di jalur ini.
+- Kalau berkas terlihat berbintik: naikkan `VOL_STEPS` (lib/volumetric_rays.glsl, sekarang 12).

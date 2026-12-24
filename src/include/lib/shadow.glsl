@@ -32,7 +32,7 @@ float bilinearTsm(vec4 samples, vec2 weights, float compValue, float falloff) {
 }
 
 float calcFPShadow(vec3 worldPos, float nDotSd) {
-    float slopeMask = clamp(nDotSd, NdLFloor.r, 1.0);
+    float slopeMask = clamp(nDotSd, max(NdLFloor.r, 1e-3), 1.0);
     float zbias = CascadesParameters[0].g
         + CascadesParameters[0].b * (sqrt(1.0 - (slopeMask * slopeMask)) / slopeMask);
 
@@ -78,12 +78,14 @@ float calcFPShadow(vec3 worldPos, float nDotSd) {
     return result * 0.25;
 }
 
+#define SHADOW_MIN_FILTER_TEXELS 1.0   // lebar filter minimum (texel): menahan kedip tepi bayangan
+#define SHADOW_CASCADE_MARGIN 0.99     // pindah cascade sebelum tap filter keluar tepi peta
 vec2 calcCascadeShadow(int cascadeIdx, vec3 worldPos, float nDotSd) {
     vec3 projPos = (CascadesShadowProj[cascadeIdx] * vec4(worldPos, 1.0)).xyz;
 
     float falloff = length(CascadesShadowInvProj[cascadeIdx][2].xyz);
 
-    float slopeMask = clamp(nDotSd, NdLFloor[cascadeIdx], 1.0);
+    float slopeMask = clamp(nDotSd, max(NdLFloor[cascadeIdx], 1e-3), 1.0);
     float zbias = CascadesParameters[cascadeIdx].g
         + CascadesParameters[cascadeIdx].b * (sqrt(1.0 - (slopeMask * slopeMask)) / slopeMask);
 
@@ -104,7 +106,8 @@ vec2 calcCascadeShadow(int cascadeIdx, vec3 worldPos, float nDotSd) {
 
     vec2 result = vec2(0.0);
     float offsetScale =
-        ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.r * shadowScale;
+        max(ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.r * shadowScale,
+        SHADOW_MIN_FILTER_TEXELS / max(ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.b, 1.0));
 
     for (int i = 0; i < 4; i++) {
         vec2 uvOffset = uvShadow + PCF_OFFSETS[i] * offsetScale;
@@ -140,7 +143,7 @@ vec2 calcTShadow(vec3 worldPos, float nDotSd) {
 
         for (int c = setBase; c < setEnd; c++) {
             vec3 projPos = (CascadesShadowProj[c] * vec4(worldPos, 1.0)).xyz;
-            if (all(lessThanEqual(abs(projPos), vec3(1.0)))) {
+            if (all(lessThanEqual(abs(projPos), vec3(SHADOW_CASCADE_MARGIN, SHADOW_CASCADE_MARGIN, 1.0)))) {
                 vec2 shadow = calcCascadeShadow(c, worldPos, nDotSd);
                 result = min(result, shadow);
                 break;

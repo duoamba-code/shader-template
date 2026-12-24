@@ -67,12 +67,20 @@
 #define RAIN_START 0.08                    // Nilai hujan engine di bawah ini = cerah
 #define RAIN_FULL 0.60                     // Nilai hujan engine di atas ini = hujan penuh (awan paling tebal)
 #define RAIN_CLOUD_TAU 7.0                 // Tebal optik awan hujan untuk matahari. Cahaya langsung = exp(-TAU x hujan). 7 = tersisa 0.1%
-#define RAIN_AMBIENT_MIN 0.28              // Cahaya langit yang tersisa di bawah awan paling tebal (kegelapan awan, 0..1)
+#define RAIN_AMBIENT_MIN 1.0              // Cahaya langit yang tersisa di bawah awan paling tebal (kegelapan awan, 0..1)
 #define RAIN_AMBIENT_DESAT 0.85            // Seberapa abu-abu cahaya langit saat hujan
 #define RAIN_SKY_DIM 0.32                  // Terang langit saat hujan (awan gelap)
 #define RAIN_FOG_DIM 0.62                  // Terang kabut hujan (kabut lebih terang dari langit dan tanah: kabut putih kelabu, bukan gelap)
 #define FOG_HEIGHT_RAIN_MUL 10.0           // Saat hujan kabut naik tinggi (tinggi skala x angka ini). Kabut hujan menutup sampai bukit, bukan hanya dekat laut
 #define FOG_EXT_RAIN 0.0035                // Tebal kabut hujan (1/m). Naik = lebih berkabut. 0.0035 = jarak pandang ~40-60 blok
+// kabut hujan jarak dekat (lapisan tersendiri, dalam BLOK)
+#define RAIN_NEAR_FOG_DENSITY 0.035        // per blok: 0.035 = ~60% pada 30 blok, ~88% pada 64 blok
+#define RAIN_NEAR_FOG_START 4.0            // blok di depan kamera yang masih jernih
+#define RAIN_NEAR_FOG_LIGHT 0.75           // terang warna kabut
+#define RAIN_NEAR_FOG_HEIGHT 40.0          // menipis ke arah atas (blok)
+// genangan mengikuti PBR
+#define WET_PBR_SHAPE 0.35                 // pengaruh relief / tekstur pada bentuk genangan (0 = noise saja)
+#define WET_CREVICE 0.75                   // air di celah, juga di luar genangan (0 = mati)
 #define AE_RAIN_BIAS 0.50                  // Terang gambar saat hujan (auto exposure menutup sebagian redupnya adegan)
 #define RAIN_POST_DESAT 0.30               // Warna gambar akhir memudar saat hujan (0 = tidak)
 #define RAIN_POST_TINT vec3(0.96, 0.99, 1.04) // Warna dingin kelabu saat hujan
@@ -82,7 +90,10 @@
 #define WET_FILM_ROUGH 0.45                // Roughness permukaan basah x angka ini (kecil = lebih licin)
 #define WET_FILM_F0 0.06                   // Pantulan dasar permukaan basah (bukan logam), naik dari 0.04
 #define WET_PUDDLE_DARK 0.45               // Gelapnya genangan
-#define WET_PUDDLE_F0 0.20                 // Pantulan (Fresnel dasar) genangan
+#define WET_PUDDLE_F0 0.08                 // Pantulan (Fresnel dasar) genangan
+#define WET_PUDDLE_F_MAX 0.70              // Fresnel tertinggi pantulan langit di genangan (sudut landai)
+#define WET_PUDDLE_SSR 0.90                // Kekuatan pantulan benda (SSR) di genangan
+#define WET_FILM_F_MAX 0.30                // Fresnel tertinggi tanah basah di luar genangan
 #define WET_PUDDLE_TILE 28.0               // Blok per satu petak fbm genangan (besar = genangan lebih lebar)
 #define WET_PUDDLE_LEVEL 0.52              // Batas fbm: kecil = genangan lebih banyak (0.52 = ~28% tanah)
 #define WET_PUDDLE_SOFT 0.18               // Lembut tepi genangan (besar = tepi menyatu dengan tanah basah)
@@ -122,9 +133,10 @@
 #define NOON_SIDE_SSS 0.30                 // Isian sisi blok saat siang (0 = mati)
 #define NOON_SUN_Y0 0.65                   // Mulai pada tinggi matahari
 #define NOON_SUN_Y1 0.92                   // Penuh pada tinggi matahari
-#define SSS_THICK_SOFT 0.35                // Kecil = cahaya tembus lebih halus
-#define SSS_DIRECT_SOFT 0.85               // Halusnya bayangan daun
-#define SSS_FILL_THICK 0.6                 // Pengaruh tebal pada isian sisi blok
+#define SSS_THICK_SOFT 1.0                // Kecil = cahaya tembus lebih halus
+#define SSS_DIRECT_SOFT 0.35               // Halusnya bayangan daun
+#define SSS_FILL_THICK 0.0                 // Pengaruh tebal pada isian sisi blok
+#define SSS_LEAK_CUT 0.10                  // Cahaya tembus di bawah porsi ini dibuang (naik = makin tidak bocor)
 #define SSS_SHADOW_OFFSET 0.07             // Geser titik baca bayangan (blok)
 #define ENGINE_AMBIENT_FLOOR 0.10          // Cahaya minimum dari game
 #define SUNMOON_DISC_INTENSITY 3.0         // Terang matahari / bulan di langit
@@ -247,7 +259,7 @@ vec3 preExposeLighting(vec3 color, float luminance) {
 }
 
 vec3 unExposeLighting(vec3 color, float luminance) {
-    return color / (MIDDLE_GRAY / luminance + EPS_5);
+    return color / (MIDDLE_GRAY / max(luminance, 1e-4) + EPS_5);
 }
 
 // baca kedalaman

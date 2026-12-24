@@ -29,13 +29,14 @@ float wetWorley(vec2 uv) {
 
 // fix 163: genangan = fbm 3 oktaf dari worley yang sama (12 texelFetch, tanpa hitungan noise). Petak besar membentuk kolam,
 // oktaf halus memberi tepi bergerigi alami. Rata-rata / sebaran dihitung dari rand.png: LEVEL 0.52 = ~28% tanah, seperti satu oktaf dulu.
-float wetPuddle(vec2 worldXZ) {
+float wetPuddle(vec2 worldXZ, float shape) {
     if (textureSize(s_CausticsTexture, 0).x < 512) return 0.0;   // tekstur tidak di-bind engine: tanpa genangan
     vec2 p = worldXZ / WET_PUDDLE_TILE;
     float n = wetWorley(p);
     n += 0.50 * wetWorley(p * 2.33 + vec2(0.37, 0.11));
     n += 0.25 * wetWorley(p * 5.26 + vec2(0.71, 0.53));
     n *= 1.0 / 1.75;
+    n += shape;   // texel rendah terisi dulu, puncak relief tetap muncul
     return smoothstep(WET_PUDDLE_LEVEL, WET_PUDDLE_LEVEL + WET_PUDDLE_SOFT, n);
 }
 
@@ -54,10 +55,18 @@ void applyRainWetness(float rainRaw, float skyLight, vec3 faceNormal, vec2 world
     float up = smoothstep(0.6, 0.95, faceNormal.y);
     float film = wet * mix(0.5, 1.0, up);
     gWetFilm = film;
-    albedo *= mix(1.0, WET_FILM_DARK, film * (1.0 - metalness));
+    // PBR: bahan kasar berpori (menyerap, jadi gelap), bahan halus hampir tidak berubah warnanya
+    float porous = smoothstep(0.15, 0.75, roughness);
+    // "rendah" 0..1: celah = normal map miring dari muka blok, atau texel gelap (nat, sela batu)
+    float tilt = clamp((1.0 - dot(normal, faceNormal)) * 6.0, 0.0, 1.0);
+    float dark = clamp((0.40 - dot(albedo, vec3(0.299, 0.587, 0.114))) / 0.30, 0.0, 1.0);
+    float low = 0.6 * tilt + 0.4 * dark;
+    albedo *= mix(1.0, WET_FILM_DARK, film * (1.0 - metalness) * mix(0.35, 1.0, porous));
     roughness *= mix(1.0, WET_FILM_ROUGH, film);
     if (!puddles || up <= 0.0) return;
-    float pud = wetPuddle(worldXZ) * wet * up;
+    float pud = wetPuddle(worldXZ, WET_PBR_SHAPE * (low - 0.3)) * wet * up;
+    float crevice = smoothstep(0.35, 0.80, low) * wet * up * WET_CREVICE;   // air di celah, di mana saja
+    pud = max(pud, crevice);
     gWetPuddle = pud;
     albedo *= mix(1.0, WET_PUDDLE_DARK, pud * (1.0 - metalness));
     roughness = mix(roughness, WET_PUDDLE_ROUGH, pud);

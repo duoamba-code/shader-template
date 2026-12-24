@@ -121,7 +121,7 @@ void main() {
     groups[4] *= karisAverage(groups[4]);
     vec3 outColor = groups[0] + groups[1] + groups[2] + groups[3] + groups[4];
 
-    outColor = max(outColor, vec3(EPS_4));
+    outColor = max(san(outColor), vec3(EPS_4));
     fragColor = vec4(outColor, 1.0);
 #endif
 }

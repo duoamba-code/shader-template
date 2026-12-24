@@ -308,7 +308,6 @@ uniform vec4 FogSkyBlend;
 #include "lib/ssr.glsl"
 #include "lib/volumetric_rays.glsl"
 // froxel dari PopulateVolume (diintegrasi VolumeScattering vanilla): r = panjang jalur teduh
-#define VOL_MARCH_STRENGTH 2.0     // sama, untuk berkas dari march per piksel
 #define VOL_FROXEL_STRENGTH 2.0    // kejelasan berkas di LANGIT (1 = setara haze fisik)
 #define VOL_BLOCK_STRENGTH 1.2     // seberapa kuat benda memblokir kabut di terrain (0 = mati)
 #define VOL_BLOCK_FLOOR 0.15       // sisa kabut di tempat yang teduh penuh
@@ -334,7 +333,7 @@ vec3 pbrCloudReflection(vec4 data, vec3 n, float roughness, float rawRough, floa
     float metal = unpackMetalness(data.a);
     // fix 164: genangan dari applyRainWetness (kontinu). Dulu `rawRough >= 0.35` menganggap SEMUA permukaan basah yang jadi licin sebagai genangan
     float pk = gWetPuddle;
-    bool puddle = pk > 0.10;
+    bool puddle = pk > 0.08;
     if (!puddle && (roughness >= mix(PBR_CLOUD_REFL_MAX_ROUGH, METAL_REFL_MAX_ROUGH, metal) || (rawRough >= PBR_CLOUD_REFL_MAX_ROUGH && metal < 0.5))) return vec3(0.0);
     float occluder = linearstep(0.85, 1.0, skyLight);
     if (occluder <= 0.0) return vec3(0.0);
@@ -345,19 +344,28 @@ vec3 pbrCloudReflection(vec4 data, vec3 n, float roughness, float rawRough, floa
     // fix 159: Fresnel genangan tidak dibatasi (tanpa pengali (1 - sqrt(roughness)), tanpa potongan sudut landai); logam tidak meredup oleh roughness
     float ri = puddle ? 1.0 : mix(1.0 - sqrt(roughness), 1.0 - 0.5 * roughness, metal);
     float horizon = puddle ? smoothstep(0.0, 0.06, R.y) : smoothstep(0.03, 0.15, R.y);
-    vec3 weight = envBRDFApprox(f0, roughness, clamp01(dot(-viewDir, n))) * (occluder * ri * horizon * (puddle ? smoothstep(0.10, 0.55, pk) : 1.0));
-    if (max(weight.r, max(weight.g, weight.b)) < 0.01) return vec3(0.0);
+    vec3 weight = envBRDFApprox(f0, roughness, clamp01(dot(-viewDir, n))) * (occluder * ri * horizon * 1.0);
+    if (!puddle && max(weight.r, max(weight.g, weight.b)) < 0.01) return vec3(0.0);
     vec2 hitUv;
     float hitDist;
     float hit = clamp01(traceSSR(s_SceneDepth, s_Normal, worldPos + n * 0.03, R, hitUv, hitDist));
     if (!puddle && hit > 0.95) return vec3(0.0);   // memantulkan benda, bukan langit
     vec3 sky = calcAerialColor(R);
+    // fix 165: saat hujan pantulan langit genangan = mendung rata (dulu pendar matahari ikut terpantul jadi bercak putih)
+    if (puddle) sky = mix(sky, skyIrradiance(gLig) * (INV_PI * SKY_BRIGHT * RAIN_SKY_DIM), gWet);
     vec3 withClouds = applyClouds(sky, worldPos, R, 1e6, gl_FragCoord.xy, SubPixelOffset.xy,
         CLOUD_REFL_STEPS, CLOUD_REFL_LSTEPS);
-    vec3 refl = max(withClouds - sky, vec3(0.0)) * (1.0 - hit);
-    // warna benda dari titik kena traceSSR yang sama (tanpa trace tambahan)
-    if (puddle && hit > 0.0) refl += (max(san(textureLod(s_DiffuseLighting, hitUv, 0.0).rgb), vec3(0.0)) - sky) * hit;
-    return refl * weight;
+    if (puddle) {
+        float nv = clamp01(dot(-viewDir, n));
+        float fw = WET_PUDDLE_F0 + (WET_PUDDLE_F_MAX - WET_PUDDLE_F0) * pow(1.0 - nv, 5.0);
+        vec3 skyW = mix(vec3(fw), f0, metal);
+        vec3 refl = max(san(withClouds), vec3(0.0)) * skyW * (1.0 - hit);
+        if (hit > 0.0)   // benda: pantulan SSR penuh, tidak diredupkan Fresnel
+            refl += max(san(textureLod(s_DiffuseLighting, hitUv, 0.0).rgb), vec3(0.0))
+                * mix(vec3(WET_PUDDLE_SSR), f0, metal) * hit;
+        return refl * (occluder * horizon * smoothstep(0.08, 0.5, pk));
+    }
+    return max(withClouds - sky, vec3(0.0)) * (1.0 - hit) * weight;
 }
 
 layout(location = 2) flat in vec3 v_absorbColor;   // colour of the light, computed once per vertex
@@ -489,18 +497,8 @@ void main() {
         outColor = hasGeo ? waterFog(outColor, dist, viewDir) : waterFogColor(viewDir);
     }
 
-    // satu march shadow map: visibilitas matahari (kabut jarak) + berkas cahaya
-    float sunVis = 1.0;
-    if (!wetGeo) {
-        // engine tidak selalu mengisi data froxel (tekstur pengganti 1x1x2): kalau begitu march shadow map sendiri
-        bool froxelOn = VolumeScatteringEnabledAndPointLightVolumetricsEnabled.x > 0.5 && VolumeDimensions.z > 1.0;
-        bool raysAllowed = VOL_ENABLED == 1 && !froxelOn && !uwCam && (hasGeo || VOL_ON_SKY == 1);
-        float sceneLum = hasGeo ? luminance(outColor) : luminance(skyIrradiance(gLig)) * INV_PI;
-        sunVis = volPrepare(viewDir, hasGeo ? dist : 1e6, hasGeo, v_absorbColor, sceneLum,
-            raysAllowed, gl_FragCoord.xy, SubPixelOffset);
-    }
-
-    if (!wetGeo && !uwCam && isOverworld(FogSkyBlend.g)
+    // fix 165: berkas cahaya hanya dari froxel (temporal). Tanpa data froxel = tanpa berkas bayangan
+    if (VOL_ENABLED == 1 && !wetGeo && !uwCam && isOverworld(FogSkyBlend.g)
         && VolumeScatteringEnabledAndPointLightVolumetricsEnabled.x > 0.5 && VolumeDimensions.z > 1.0) {
         float viewDepth = hasGeo ? abs((u_view * vec4(worldPos, 1.0)).z) : VolumeNearFar.y;
         float w = clamp((viewDepth - VolumeNearFar.x) / (VolumeNearFar.y - VolumeNearFar.x), 0.0, 1.0);
@@ -520,7 +518,6 @@ void main() {
         froxelVis = mix(1.0, VOL_BLOCK_FLOOR, clamp01(darkLen / len * VOL_BLOCK_STRENGTH));
         gVolDark = 0.0;   // sudah dipakai di sini, jangan dikurangi dua kali
     }
-    if (!froxelData) gVolDark *= VOL_MARCH_STRENGTH;   // langit: kejelasan berkas, setara VOL_FROXEL_STRENGTH
 
     float skyEdge = 0.0;
     if (uwWater) {
@@ -538,7 +535,11 @@ void main() {
         if (!uwCam && isOverworld(FogSkyBlend.g))
             outColor = max(outColor + pbrCloudReflection(matData, matNormal, matRough, rawRough, skyLight, worldPos, viewDir), vec3(0.0));
 #endif
+#if CLOUD_ENABLED && PBR_CLOUD_REFL
+        gRainFogOpen = smoothstep(0.1, 0.7, skyLight);
+#endif
         outColor = applyAerial(outColor, viewDir, dist);
+        gRainFogOpen = 1.0;
         gSunVis = 1.0;
         if (isOverworld(FogSkyBlend.g)) {
             float edge = atmEdge(worldPos, FogAndDistanceControl.z);
@@ -563,6 +564,12 @@ void main() {
         }
     }
 #endif
+
+    // hujan: langit dekat horizon (sesudah awan) dan medan di tepi render larut ke warna kabut
+    if (isOverworld(FogSkyBlend.g) && !uwCam && gWet > 0.0) {
+        float k = !hasGeo ? 1.0 : skyEdge;
+        if (k > 0.0) outColor = mix(outColor, rainFogColor(), rainFogSky(viewDir) * k);
+    }
 
     if (isOverworld(FogSkyBlend.g)) {
         if (uwWater) {

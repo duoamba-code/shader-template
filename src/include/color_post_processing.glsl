@@ -64,7 +64,7 @@ out vec4 fragColor;
 void main() {
     vec3 color = texture(s_ColorTexture, v_texcoord0).rgb;
     float avgLum = texture(s_PreExposureLuminance, vec2(0.5)).r;
-    color = unExposeLighting(color, avgLum);   // back to scene-referred light
+    color = san(unExposeLighting(san(color), san(avgLum)));   // back to scene-referred light
 #if AE_ENABLED
     float sceneAvg = texture(s_AverageLuminance, vec2(0.5)).r;
     color = toneHtml(max(color, vec3(0.0)), autoExposure(sceneAvg) * mix(1.0, AE_RAIN_BIAS, rainMood()));

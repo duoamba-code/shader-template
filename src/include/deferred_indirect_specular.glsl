@@ -166,6 +166,7 @@ vec3 analyticReflSky(vec3 R, vec3 normal, float roughness) {
 #else
     vec3 sky = skyIrradiance(gLig) * (INV_PI * SKY_BRIGHT);
 #endif
+    sky = mix(sky, skyIrradiance(gLig) * (INV_PI * SKY_BRIGHT * RAIN_SKY_DIM), gWet);
     return hdrLimit(sky, HDR_REFL_MAX) * mix(1.0, 0.35, below);
 }
 
@@ -310,6 +311,16 @@ void main() {
             float reflBoost = mix(1.0, (1.0 - 0.5 * roughness) / riInd, metalness);
             reflBoost = mix(reflBoost, 1.0 / riInd, puddleK);
             outColor *= clamp(reflBoost, 1.0, METAL_REFL_BOOST_MAX);
+            // fix 165: tanah basah (bukan genangan, bukan logam) = Schlick dengan batas atas
+            float filmK = gWetFilm * (1.0 - metalness);
+            if (analyticSky && filmK > 0.0) {
+                float nv = clamp(dot(normal, -worldDir), 0.0, 1.0);
+                float fw = WET_FILM_F0 + (WET_FILM_F_MAX - WET_FILM_F0) * pow(1.0 - nv, 5.0);
+                vec3 env = mix(reflSky, ssr.rgb, ssr.a) * occluder;
+                outColor = mix(outColor, env * fw, filmK);
+            }
+            // genangan: seluruh pantulannya digambar pass akhir (SSR sendiri), supaya tidak dobel
+            outColor *= 1.0 - smoothstep(0.08, 0.5, puddleK);
             }
             // DeferredWater then draws over the frame with alpha 0.5 .. 0.65: dst * (1 - alpha). The reflection written here (probe + SSR) is part of dst
             // and came out at 35 .. 50 %, "covered" by the water colour. Put back what the water pass takes away.

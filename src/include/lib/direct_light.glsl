@@ -15,6 +15,10 @@ vec3 calcGeometricNormal(vec3 worldPos, vec3 normalMap, vec3 viewDir) {
     if (!(len > 1e-9)) return normalMap;
     ng /= len;
     if (dot(ng, viewDir) < 0.0) ng = -ng;
+    // fix 166: muka sejajar sumbu dikunci, supaya bias bayangan tidak ikut goyang oleh jitter TAA / normal map
+    vec3 an = abs(ng);
+    float mx = max(max(an.x, an.y), an.z);
+    if (mx > 0.96 && dot(ng, normalMap) > 0.2) return sign(ng) * step(vec3(mx), an);
     float valid = smoothstep(0.55, 0.8, dot(ng, normalMap));
     return normalize(mix(normalMap, ng, valid));
 }
@@ -55,7 +59,8 @@ float calcDirectionalShadow(vec3 worldPos, vec3 normal, vec3 lightDir, float sky
     // no sky exposure (Nether / End / deep caves far from the shadow map) -> no sun/moon light
     shadow *= smoothstep(0.02, 0.25, skyLightmap);
     // cahaya tembus: meredup halus menurut tebal penghalang, bukan 0 / 1 per texel shadow map
-    thinOut = pow(clamp01(shadowTsm.g), SSS_THICK_SOFT) * smoothstep(0.30, 0.94, skyLightmap);
+    thinOut = clamp01((pow(clamp01(shadowTsm.g), SSS_THICK_SOFT) - SSS_LEAK_CUT) / (1.0 - SSS_LEAK_CUT))
+        * smoothstep(0.55, 0.95, skyLightmap);   // fix 165: hanya penghalang tipis, bukan tembok
     return shadow;
 }
 
@@ -133,7 +138,7 @@ vec3 calcDirectionalLightPBR(
     vec3 sss = diffuseColor * ((leaf + fill) * sssShadow);
 
     shadowOut = shadowMap;
-    lambertOut = max(lambert, sssAmount * 0.7);   // ambient di dalam bayangan juga tidak jatuh gelap
+    lambertOut = max(lambert, sssAmount * 0.7 * sssShadow);   // ambient di dalam bayangan juga tidak jatuh gelap
 
     return absorbColor * ((diffuse + spec) * shadow + sss)
         + diffuseColor * calcPenumbraBand(lambert, shadow, absorbColor);

@@ -123,7 +123,8 @@ vec3 atmosMarch(float hKm, vec3 rd, vec3 sd, float tmax, int ns, out vec3 T, out
     vec3 ro = vec3(0.0, 6360.0 + hKm, 0.0);
     vec2 a = camSphere(hKm, rd.y, 100.0), g = camSphere(hKm, rd.y, 0.0);
     float t0 = max(a.x, 0.0), t1 = a.y;
-    if (g.x > 0.0 && g.x < g.y) { ground = g.x; t1 = g.x; }
+    // fix 165: hanya untuk LANGIT. Untuk benda (tmax = jarak) pemotongan ini membuat tanah di bawah horizon tanpa kabut (garis tegas)
+    if (tmax >= 1e8 && g.x > 0.0 && g.x < g.y) { ground = g.x; t1 = g.x; }
     if (ground > tmax) ground = -1.0;
     t1 = min(t1, tmax);
     if (t1 <= t0) return vec3(0.0);
@@ -205,6 +206,17 @@ vec3 atmMist(vec3 color, vec3 rd, float d, float camAlt, float vis) {
     return mix(atmRainFog(L, gWet), color, T);
 }
 
+// ---- Kabut hujan jarak dekat ----
+float gRainFogOpen = 1.0;   // 0 = permukaan tertutup atap / gua (diisi pass akhir dari skylight)
+vec3 rainFogColor() {
+    return vec3(luminance(skyIrradiance(gLig)) * INV_PI * SKY_BRIGHT * RAIN_NEAR_FOG_LIGHT) + ATM_AIRGLOW;
+}
+float rainFogAmount(vec3 rd, float dist) {
+    float d = max(dist - RAIN_NEAR_FOG_START, 0.0) * exp(-max(rd.y * dist, 0.0) * 0.5 / RAIN_NEAR_FOG_HEIGHT);
+    return (1.0 - exp(-d * RAIN_NEAR_FOG_DENSITY * gWet)) * gRainFogOpen;
+}
+float rainFogSky(vec3 rd) { return gWet * (1.0 - smoothstep(0.0, 0.40, rd.y)); }   // horizon langit larut ke warna yang sama
+
 // permukaan sejauh `dist` blok, dilihat ke arah rd
 vec3 atmAerial(vec3 color, vec3 rd, float dist) {
     float h = max(gCamAlt, 1.0) * 0.001, d = dist * BLOCK_METERS * 0.001;
@@ -216,7 +228,8 @@ vec3 atmAerial(vec3 color, vec3 rd, float dist) {
         S += m * ATM_MOON_TINT * atmosMarch(h, rd, -gLig, d, AERIAL_STEPS, Tm, tg);
     }
     S += ATM_AIRGLOW * exp(-h / 20.0) * (vec3(1.0) - T);
-    return atmMist(color * T + atmRainFog(S, gWet) * SKY_BRIGHT, rd, dist * BLOCK_METERS, gCamAlt, gSunVis);
+    vec3 res = atmMist(color * T + atmRainFog(S, gWet) * SKY_BRIGHT, rd, dist * BLOCK_METERS, gCamAlt, gSunVis);
+    return gWet > 0.0 ? mix(res, rainFogColor(), rainFogAmount(rd, dist)) : res;
 }
 
 // 0 -> 1 di tepi jarak render: benda dilebur ke langit / laut virtual, supaya ujung chunk tidak terpotong

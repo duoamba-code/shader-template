@@ -23,7 +23,7 @@ vec3 waterRays(vec3 origin, vec3 dir, float len, float z0, vec2 fragCoord, vec4 
     float ll = length(l);
     len = min(len, WATER_RAY_MAX);
     if (ll < 0.5 || len < 0.1 || gLig.y <= 0.0) return vec3(0.0);
-    z0 = max(z0, UW_UP_DEPTH);
+    z0 = max(z0, waterMinDepth());
     float swY;
     vec3 coef = waterSunSource(dir, gLig, swY);
     float jitter = volJitter(fragCoord, subPixel);

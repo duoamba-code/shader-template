@@ -111,9 +111,9 @@ vec3 calcDirectionalLightPBR(
     // muka yang sejajar sinar: shadow map tidak stabil, jadi piksel SSS dibaca sedikit di luar muka dengan bias searah cahaya
     // fix 159: tanpa percabangan. Dulu offset 0.07 blok dan normal bayangan melompat di ambang 0.01 (pita / garis bertangga di tepi
     // daerah SSS); sekarang naik halus bersama sssAmount. Jumlah sampel shadow map tetap satu.
-    float sssK = smoothstep(0.0, 0.25, sssAmount);
+    float sssK = smoothstep(0.0, 0.25, subsurface);   // fix 192: offset hanya untuk daun / tanaman, bukan sisi blok (bocor di sudut)
     vec3 shadowPos = worldPos + nGeo * (SSS_SHADOW_OFFSET * sssK);
-    vec3 shadowN = normalize(mix(nGeo, lightDir, noonSide));
+    vec3 shadowN = nGeo;
     float thin;
     float shadowMap = calcDirectionalShadow(shadowPos, shadowN, lightDir, skyLightmap, thin);
     // isian sisi blok saat siang ikut memakai ketebalan (thin) sebagian, jadi tepinya memudar mengikuti ketebalan, bukan tepi shadow map yang keras
@@ -126,6 +126,9 @@ vec3 calcDirectionalLightPBR(
     lambert = min(lambert, nlG * NORMAL_DIRECT_BOOST + NORMAL_DIRECT_HEADROOM);
 
     vec3 diffuse = diffuseColor * lambert;
+#if DIRECT_DIFFUSE_ORENNAYAR
+    diffuse *= orenNayarFactor(normal, lightDir, viewDir, roughness);
+#endif
     vec3 spec = hdrLimit(specularGGX(normal, viewDir, lightDir, pbrRoughness(roughness), f0), DIRECT_SPEC_MAX)   // warna logam tidak berubah jadi putih
         * smoothstep(0.0, 0.25, nlG);
 

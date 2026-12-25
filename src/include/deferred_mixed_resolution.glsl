@@ -204,6 +204,7 @@ USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 #include "lib/space_transf.glsl"
 #include "lib/ambient.glsl"
 #include "lib/pbr.glsl"
+#include "lib/ssao.glsl"
 
 layout(location = 1) flat in vec3 v_scatterColor;
 layout(location = 3) in vec2 v_projPos;
@@ -235,6 +236,12 @@ void main() {
     gInWater = textureSize(s_CausticsMultiplier, 0).x > 4 && texture(s_CausticsMultiplier, v_texcoord0).r < 1.0;
     applyRainDeferred(data, normal, wetRough, skyLightmap, wetPos);
     albedo.rgb = toLinear(data.rgb) * (1.0 - metalness);
+
+    // normal muka (bukan normal map) untuk SSAO; turunan dihitung di luar percabangan
+    vec3 aoN = cross(dFdx(wetPos), dFdy(wetPos));
+    aoN = dot(aoN, aoN) > 1e-12 ? normalize(aoN) : normal;
+    if (dot(aoN, wetPos) > 0.0) aoN = -aoN;
+    if (dot(aoN, normal) < 0.3) aoN = normal;   // tepi siluet: turunan tidak bisa dipercaya
     vec3 ambientLight = vec3(0.0);
 
     if (isOverworld(FogSkyBlend.g)) {
@@ -266,6 +273,16 @@ void main() {
             skyColor, clamp(blockAmbient, 0.0, 1.0), skyForSpec, vanillaAO
         );
     }
+
+#if SSAO_ENABLED
+    if (depth < 1.0) {
+        float ssao = calcSSAO(wetPos, aoN, v_texcoord0, v_projPos);
+        ambientLight *= ssao;
+#if SSAO_DEBUG
+        ambientLight = vec3(ssao);
+#endif
+    }
+#endif
 
 #if DEBUG_DIMENSION_TINT
     if (isNetherworld(FogSkyBlend.g)) ambientLight += vec3(0.4, 0.0, 0.0);
@@ -589,6 +606,8 @@ void main() {
     // fix 186: hujan = kabut pack (rainFogAmount), froxel engine dimatikan (engine juga memberi kabut hujan: dobel, dan masuk hujan terlihat menyilaukan)
     float volKeep = 1.0 - smoothstep(0.01, max(VOL_RAIN_FADE_END, 0.02), 1.0 - clamp01(SunColor.r));
     if (VOL_RAIN_FADE_END <= 0.0) volKeep = 1.0;
+    // fix 192: matahari rendah (subuh / senja) = engine punya kabut tebalnya sendiri di froxel, dobel dengan kabut pack. Dipudarkan seperti saat hujan.
+    volKeep *= mix(VOL_DUSK_KEEP, 1.0, smoothstep(0.08, 0.45, abs(SunDir.y)));
     bool froxelData = VOL_USE_FROXEL == 1 && volOn && volKeep > 0.001 && VolumeDimensions.z > 1.0 && textureSize(s_ScatteringBuffer, 0).x > 1;
     // semua berkas (bayangan + berkas awan) hanya jalan kalau ada sumber penghalang
     bool raysActive = froxelData || (volOn && VOL_FALLBACK == 1);

@@ -1,5 +1,5 @@
 ///////////////////////////////////////////////////////////
-// VERTEX SHADER
+// Bloom: piramida "dual filter" (5 tap turun, 8 tap naik), tanpa ambang, aman NaN / Inf.
 ///////////////////////////////////////////////////////////
 #if SHADER_STAGE__VERTEX
 uniform vec4 ViewportScale;
@@ -15,13 +15,8 @@ void main() {
 }
 #endif
 
-///////////////////////////////////////////////////////////
-// FRAGMENT SHADER
-// https://learnopengl.com/Guest-Articles/2022/Phys.-Based-Bloom
-///////////////////////////////////////////////////////////
 #if SHADER_STAGE__FRAGMENT
 uniform vec4 ViewportScale;
-uniform vec4 BloomParams;
 
 #if BLOOM_BLEND_PASS
 SAMPLER2D(s_HDRi);
@@ -30,99 +25,118 @@ SAMPLER2D(s_BlurPyramidTexture);
 
 #include "lib/common.glsl"
 
-float karisAverage(vec3 col) {
-    col = max(col, vec3(0.0));
-    col = pow(col, vec3(1.0 / 2.2));
-    return 1.0 / (1.0 + max(luminance(col) - 4.0, 0.0));
-}
+#define BLOOM_MAX 64.0      // batas nilai satu sampel: titik sangat terang tidak meledak jadi kotak
 
 in vec2 v_texcoord0;
-
 out vec4 fragColor;
 
-void main() {
-    vec2 uv = (floor(ViewportScale.zw * ViewportScale.xy) - 0.5) / ViewportScale.zw;
+// NaN / Inf -> 0, negatif -> 0, dibatasi
+vec3 bloomSafe(vec3 c) {
+    return clamp(san(c), vec3(0.0), vec3(BLOOM_MAX));
+}
 
-#if BLOOM_BLEND_PASS || DF_UP_SAMPLE_PASS
-    vec2 o = ViewportScale.xy / ViewportScale.zw;
+vec2 bloomUvMax() {
+    return (floor(ViewportScale.zw * ViewportScale.xy) - 0.5) / ViewportScale.zw;
+}
 
-    // Take 9 samples around current texel:
-    // a - b - c
-    // d - e - f
-    // g - h - i
-    // === ('e' is the current texel) ===
-    vec3 a = texture(s_BlurPyramidTexture, min(v_texcoord0 + vec2(-o.x,  o.y), uv)).rgb;
-    vec3 b = texture(s_BlurPyramidTexture, min(v_texcoord0 + vec2( 0.0,  o.y), uv)).rgb;
-    vec3 c = texture(s_BlurPyramidTexture, min(v_texcoord0 + vec2( o.x,  o.y), uv)).rgb;
-
-    vec3 d = texture(s_BlurPyramidTexture, min(v_texcoord0 + vec2(-o.x,  0.0), uv)).rgb;
-    vec3 e = texture(s_BlurPyramidTexture, min(v_texcoord0, uv)).rgb;
-    vec3 f = texture(s_BlurPyramidTexture, min(v_texcoord0 + vec2( o.x,  0.0), uv)).rgb;
-
-    vec3 g = texture(s_BlurPyramidTexture, min(v_texcoord0 + vec2(-o.x, -o.y), uv)).rgb;
-    vec3 h = texture(s_BlurPyramidTexture, min(v_texcoord0 + vec2( 0.0, -o.y), uv)).rgb;
-    vec3 i = texture(s_BlurPyramidTexture, min(v_texcoord0 + vec2( o.x, -o.y), uv)).rgb;
-
-    // Apply weighted distribution, by using a 3x3 tent filter:
-    //  1   | 1 2 1 |
-    // -- * | 2 4 2 |
-    // 16   | 1 2 1 |
-    vec3 bloom = e * 0.25 + (a + c + g + i) * 0.0625 + (b + d + f + h) * 0.125;
-
-#if BLOOM_BLEND_PASS
-    vec3 baseColor = texture(s_HDRi, v_texcoord0).rgb;
-    // Bloom is disabled in the template. Use `bloom` here to bring it back.
-    fragColor = vec4(baseColor, 1.0);
-#else
-    fragColor = vec4(bloom, 1.0);
-#endif
-#endif
+vec4 bloomTap(vec2 uv) {
+    return texture(s_BlurPyramidTexture, clamp(uv, vec2(0.0), bloomUvMax()));
+}
 
 #if DF_DOWN_SAMPLE_PASS || THRESHOLDED_DOWN_SAMPLE_PASS
+// rata-rata berbobot 1 / (1 + luma): satu piksel sangat terang tidak membuat bloom berkedip
+void bloomAdd(vec2 uv, float w, inout vec3 sum, inout float total) {
+    vec3 c = bloomSafe(bloomTap(uv).rgb);
+    float k = w / (1.0 + 0.25 * luminance(c));
+    sum += c * k;
+    total += k;
+}
+
+void main() {
     vec2 o = 1.0 / ViewportScale.zw;
+    vec3 sum = vec3(0.0);
+    float total = 0.0;
+    bloomAdd(v_texcoord0, 4.0, sum, total);
+    bloomAdd(v_texcoord0 + vec2(-o.x, -o.y), 1.0, sum, total);
+    bloomAdd(v_texcoord0 + vec2( o.x, -o.y), 1.0, sum, total);
+    bloomAdd(v_texcoord0 + vec2(-o.x,  o.y), 1.0, sum, total);
+    bloomAdd(v_texcoord0 + vec2( o.x,  o.y), 1.0, sum, total);
+    fragColor = vec4(bloomSafe(sum / max(total, 1e-5)), 1.0);
+}
+#endif
 
-    // Take 13 samples around current texel:
-    // a - b - c
-    // - j - k -
-    // d - e - f
-    // - l - m -
-    // g - h - i
-    // === ('e' is the current texel) ===
-    vec3 a = texture(s_BlurPyramidTexture, min(v_texcoord0 + vec2(-2.0 * o.x, 2.0 * o.y), uv)).rgb;
-    vec3 b = texture(s_BlurPyramidTexture, min(v_texcoord0 + vec2(0.0, 2.0 * o.y), uv)).rgb;
-    vec3 c = texture(s_BlurPyramidTexture, min(v_texcoord0 + vec2(2.0 * o.x, 2.0 * o.y), uv)).rgb;
+#if BLOOM_BLEND_PASS || DF_UP_SAMPLE_PASS
+// a ikut disaring: kalau engine MENJUMLAH level saat naik, a = jumlah level dan dipakai untuk merata-rata
+vec4 bloomUp() {
+    vec2 h = ViewportScale.xy / ViewportScale.zw;
+    vec4 s = bloomTap(v_texcoord0 + vec2(-2.0 * h.x, 0.0))
+           + bloomTap(v_texcoord0 + vec2( 2.0 * h.x, 0.0))
+           + bloomTap(v_texcoord0 + vec2(0.0, -2.0 * h.y))
+           + bloomTap(v_texcoord0 + vec2(0.0,  2.0 * h.y))
+           + 2.0 * (bloomTap(v_texcoord0 + vec2(-h.x, -h.y))
+                  + bloomTap(v_texcoord0 + vec2( h.x, -h.y))
+                  + bloomTap(v_texcoord0 + vec2(-h.x,  h.y))
+                  + bloomTap(v_texcoord0 + vec2( h.x,  h.y)));
+    s /= 12.0;
+    return vec4(bloomSafe(s.rgb), clamp(san(s.a), 0.0, 16.0));
+}
 
-    vec3 d = texture(s_BlurPyramidTexture, min(v_texcoord0 + vec2(-2.0 * o.x, 0.0), uv)).rgb;
-    vec3 e = texture(s_BlurPyramidTexture, min(v_texcoord0, uv)).rgb;
-    vec3 f = texture(s_BlurPyramidTexture, min(v_texcoord0 + vec2(2.0 * o.x, 0.0), uv)).rgb;
+#if BLOOM_BLEND_PASS && FLARE_ENABLED
+// uvn = koordinat layar 0..1. Hanya yang jauh lebih terang dari abu tengah (HDR pra-eksposur) yang memantul di lensa.
+vec3 flareSource(vec2 uvn) {
+    if (any(lessThan(uvn, vec2(0.0))) || any(greaterThan(uvn, vec2(1.0)))) return vec3(0.0);
+    vec4 t = bloomTap(uvn * ViewportScale.xy);
+    vec3 c = bloomSafe(t.rgb) / max(san(t.a), 1.0);
+    float l = luminance(c);
+    float edge = smoothstep(0.0, 0.15, min(min(uvn.x, 1.0 - uvn.x), min(uvn.y, 1.0 - uvn.y)));
+    return c * (max(l - FLARE_THRESHOLD, 0.0) / max(l, 1e-4)) * edge;
+}
 
-    vec3 g = texture(s_BlurPyramidTexture, min(v_texcoord0 + vec2(-2.0 * o.x, -2.0 * o.y), uv)).rgb;
-    vec3 h = texture(s_BlurPyramidTexture, min(v_texcoord0 + vec2(0.0, -2.0 * o.y), uv)).rgb;
-    vec3 i = texture(s_BlurPyramidTexture, min(v_texcoord0 + vec2(2.0 * o.x, -2.0 * o.y), uv)).rgb;
+// dispersi lensa: tiap panjang gelombang dibiaskan sedikit berbeda (merah paling luar)
+vec3 flareDisperse(vec2 p, float k) {
+    return vec3(
+        flareSource(0.5 + p * (k * (1.0 + FLARE_DISPERSION))).r,
+        flareSource(0.5 + p * k).g,
+        flareSource(0.5 + p * (k * (1.0 - FLARE_DISPERSION))).b);
+}
 
-    vec3 j = texture(s_BlurPyramidTexture, min(v_texcoord0 + vec2(-o.x, o.y), uv)).rgb;
-    vec3 k = texture(s_BlurPyramidTexture, min(v_texcoord0 + vec2(o.x, o.y), uv)).rgb;
-    vec3 l = texture(s_BlurPyramidTexture, min(v_texcoord0 + vec2(-o.x, -o.y), uv)).rgb;
-    vec3 m = texture(s_BlurPyramidTexture, min(v_texcoord0 + vec2(o.x, -o.y), uv)).rgb;
+vec3 lensFlare(vec2 uvn) {
+    vec2 p = uvn - 0.5;
+    float aspect = (ViewportScale.z * ViewportScale.x) / max(ViewportScale.w * ViewportScale.y, 1.0);
+    // ghost: pantulan antar elemen lensa, segaris dengan sumber dan pusat layar
+    vec3 f = flareDisperse(p, -0.55) * 0.50
+           + flareDisperse(p, -1.35) * 0.30
+           + flareDisperse(p, -2.60) * 0.15
+           + flareDisperse(p,  0.45) * 0.20;
+    // halo: cincin tipis
+    vec2 q = p * vec2(aspect, 1.0);
+    float r = length(q);
+    if (r > 1e-4) {
+        vec2 h = (q / r) * 0.42 / vec2(aspect, 1.0);
+        float ring = 1.0 - smoothstep(0.0, 0.22, abs(r - 0.42));
+        f += flareSource(uvn - h) * ring * 0.25;
+    }
+    f *= 1.0 - smoothstep(0.35, 0.75, length(p));   // memudar ke sudut layar
+    return f / (1.0 + luminance(f));                // sumber sangat terang tetap samar
+}
+#endif
 
-    // yes, I apply karis average to every downscale pass
-    // because there's no way to know which is the first pass is (THRESHOLDED_DOWN_SAMPLE_PASS is also unused meh..)
-    // that why I change its luma weight
-    vec3 groups[5];
-    groups[0] = (a + b + d + e) * (0.125 / 4.0);
-    groups[1] = (b + c + e + f) * (0.125 / 4.0);
-    groups[2] = (d + e + g + h) * (0.125 / 4.0);
-    groups[3] = (e + f + h + i) * (0.125 / 4.0);
-    groups[4] = (j + k + l + m) * (0.5 / 4.0);
-    groups[0] *= karisAverage(groups[0]);
-    groups[1] *= karisAverage(groups[1]);
-    groups[2] *= karisAverage(groups[2]);
-    groups[3] *= karisAverage(groups[3]);
-    groups[4] *= karisAverage(groups[4]);
-    vec3 outColor = groups[0] + groups[1] + groups[2] + groups[3] + groups[4];
-
-    outColor = max(san(outColor), vec3(EPS_4));
-    fragColor = vec4(outColor, 1.0);
+void main() {
+    vec4 b = bloomUp();
+#if BLOOM_BLEND_PASS
+    vec3 base = max(san(texture(s_HDRi, v_texcoord0).rgb), vec3(0.0));
+#if BLOOM_ENABLED
+    vec3 glow = b.rgb / max(b.a, 1.0);
+    // hanya limpahan ke tempat yang lebih gelap: gambar tidak memutih / tidak jadi terang merata
+    base += max(glow - base, vec3(0.0)) * BLOOM_STRENGTH;
+#endif
+#if FLARE_ENABLED
+    base += bloomSafe(lensFlare(v_texcoord0 / max(ViewportScale.xy, vec2(1e-4)))) * FLARE_STRENGTH;
+#endif
+    fragColor = vec4(base, 1.0);
+#else
+    fragColor = b;
 #endif
 }
+#endif
 #endif

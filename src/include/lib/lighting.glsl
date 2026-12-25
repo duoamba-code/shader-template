@@ -22,7 +22,7 @@
 // Before, the moon was ~0.1 and saturated blue: no readable shadows, everything one blue wash.
 // Direct moon light ~0.4 against an ambient of ~0.06 gives shadows that read like the day ones.
 #define SKY_AMBIENT_SCALE 0.53    // irradiance langit baked -> ambient scene
-#define MOON_LIGHT_COLOR vec3(0.076)
+#define MOON_LIGHT_COLOR (0.076 * kelvinTint(MOON_KELVIN, 5778.0))
 #define NIGHT_AMBIENT_COLOR vec3(0.0012)
 
 // fix 159: hujan = langit tertutup awan tebal. Matahari tidak punya arah lagi (cahaya langsung nyaris hilang, jadi tidak menimpa pantulan
@@ -73,6 +73,17 @@ float diffuseSoft(vec3 n, vec3 l) {
     float soft = smoothstep(0.0, 1.0, x);
     float base = smoothstep(0.0, 1.0, xBack);
     return clamp((soft - base) / max(1.0 - base, EPS_4), 0.0, 1.0);
+}
+
+// Oren-Nayar (bentuk Fujii, tanpa trigonometri) sebagai PENGALI Lambert: matte, tidak menggelap di tepi seperti Lambert.
+float orenNayarFactor(vec3 n, vec3 l, vec3 v, float roughness) {
+    float sigma = clamp(roughness * ORENNAYAR_ROUGHNESS, 0.0, 1.0);
+    float nl = dot(n, l);
+    float nv = clamp(dot(n, v), 0.0, 1.0);
+    float s = dot(l, v) - nl * nv;
+    float t = s > 0.0 ? max(max(nl, nv), 0.1) : 1.0;
+    float A = 1.0 / (1.0 + 0.2878 * sigma);
+    return max(A * (1.0 + sigma * s / t), 0.0);
 }
 
 // Direct diffuse term used by the sun/moon. Pure Lambert keeps the full contrast of the normal map;

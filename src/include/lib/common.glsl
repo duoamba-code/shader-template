@@ -16,6 +16,32 @@
 #define LUMA_REC709 vec3(0.2126, 0.7152, 0.0722)
 #define MIDDLE_GRAY 0.18
 
+// ---------------- WARNA DARI SUHU (Kelvin, radiasi benda hitam) ----------------
+#define TORCH_KELVIN 2100.0        // nyala obor / lentera (turun = lebih merah)
+#define TORCH_WB_KELVIN 3400.0     // adaptasi mata di sekitar obor (turun = obor lebih putih, naik = lebih jingga)
+#define MOON_KELVIN 4100.0         // cahaya bulan = matahari dipantulkan batuan bulan (5778 = netral)
+#define OVERCAST_KELVIN 7000.0     // langit mendung
+
+// Planckian locus (Kim dkk.) -> CIE xy -> RGB linear
+vec3 blackbodyRGB(float T) {
+    float a = 1000.0 / T;
+    float x = T < 4000.0
+        ? ((-0.2661239 * a - 0.2343589) * a + 0.8776956) * a + 0.179910
+        : ((-3.0258469 * a + 2.1070379) * a + 0.2226347) * a + 0.240390;
+    float y = T < 2222.0 ? ((-1.1063814 * x - 1.34811020) * x + 2.18555832) * x - 0.20219683
+        : T < 4000.0 ? ((-0.9549476 * x - 1.37418593) * x + 2.09137015) * x - 0.16748867
+        : ((3.0817580 * x - 5.87338670) * x + 3.75112997) * x - 0.37001483;
+    vec3 xyz = vec3(x / y, 1.0, (1.0 - x - y) / y);
+    return max(vec3(dot(xyz, vec3(3.2406, -1.5372, -0.4986)),
+                    dot(xyz, vec3(-0.9689, 1.8758, 0.0415)),
+                    dot(xyz, vec3(0.0557, -0.2040, 1.0570))), vec3(0.0));
+}
+// warna sumber bersuhu T dilihat dengan titik putih wb; luminans 1 (mengubah warna, bukan terang)
+vec3 kelvinTint(float T, float wb) {
+    vec3 c = blackbodyRGB(T) / blackbodyRGB(wb);
+    return c / dot(c, LUMA_REC709);
+}
+
 // ---------------- GAMBAR: terang / gelap ----------------
 #define AE_BIAS 2.0                        // Terang gambar akhir. Naik = lebih terang
 #define EXPOSURE_TARGET 0.35               // Titik acuan auto exposure. Naik = gambar lebih gelap
@@ -64,6 +90,7 @@
 #define VOL_SHAFT_BOOST 3.0                // Kejelasan berkas froxel vanilla (1 = sama kuat dengan fisiknya)
 #define VOL_RAIN_FADE_END 0.20             // fix 186: nilai hujan engine (1 - SunColor.r) di mana froxel engine sudah MATI. Engine punya kabut hujannya sendiri di froxel; kabut hujan pack
                                            // (rainFogAmount) sudah ada: keduanya bersamaan = kabut dobel (putih menyilaukan saat masuk hujan). 0 = froxel tetap menyala saat hujan
+#define VOL_DUSK_KEEP 0.15                 // fix 192: sisa froxel engine saat matahari di horizon (1 = seperti dulu, 0 = hanya kabut pack)
 #define VOL_AERIAL_SUN 0.25                // Sisa pendar matahari kabut jarak di depan benda saat froxel aktif (1 = penuh)
 #define VOL_STRENGTH 0.11                  // Terang berkas cahaya
 
@@ -91,7 +118,7 @@
 #define WET_CREVICE 0.75                   // air di celah, juga di luar genangan (0 = mati)
 #define AE_RAIN_BIAS 0.62                  // Terang gambar saat hujan (auto exposure menutup sebagian redupnya adegan)
 #define RAIN_POST_DESAT 0.12               // Warna gambar akhir memudar saat hujan (0 = tidak)
-#define RAIN_POST_TINT vec3(0.96, 0.99, 1.04) // Warna dingin kelabu saat hujan
+#define RAIN_POST_TINT kelvinTint(OVERCAST_KELVIN, 6500.0) // Warna dingin kelabu saat hujan
 #define RAIN_STREAK_SKY 2.2                // Terang garis hujan
 #define RAIN_STREAK_ALPHA 0.55             // Jelasnya garis hujan
 // fix 188: gelap basah = pangkat warna (gamma), dipakai SATU kali. Area gelap makin pekat, area terang hampir tetap.
@@ -140,6 +167,20 @@
 #define SHADOW_LAMBERT_STRENGTH 0.55       // Arah cahaya di dalam bayangan
 #define SHADOW_SKY_KEEP 0.60               // Terang di dalam bayangan (kecil = gelap)
 #define HEMI_AMBIENT_STRENGTH 0.90         // Beda terang atas / samping blok
+#define DIRECT_DIFFUSE_ORENNAYAR 1         // 1 = Oren-Nayar (permukaan kasar lebih rata), 0 = Lambert
+#define ORENNAYAR_ROUGHNESS 1.0            // pengali kekasaran untuk Oren-Nayar
+#define BLOOM_ENABLED 1
+#define BLOOM_STRENGTH 0.18               // kekuatan limpahan cahaya (0.10 halus, 0.35 kuat)
+#define FLARE_ENABLED 1
+#define FLARE_STRENGTH 0.045               // ketipisan lens flare (0.02 nyaris tak terlihat, 0.10 jelas)
+#define FLARE_THRESHOLD 1.6                // hanya yang lebih terang dari ini yang memicu flare (abu tengah = 0.18)
+#define FLARE_DISPERSION 0.04              // pinggiran warna tipis; 0 = netral
+#define SSAO_ENABLED 1
+#define SSAO_SAMPLES 8                     // 6 = lebih ringan, 12 = lebih halus
+#define SSAO_RADIUS 0.9                    // jangkauan (blok)
+#define SSAO_STRENGTH 1.4                  // kekuatan
+#define SSAO_MIN 0.30                      // paling gelap
+#define SSAO_DEBUG 0                       // 1 = tampilkan AO di ambient (terang = terbuka)
 #define NORMAL_DIRECT_MIX 0.75             // Pengaruh normal map pada matahari
 #define NORMAL_DIRECT_BOOST 1.30           // Batas terang tonjolan
 #define NORMAL_DIRECT_HEADROOM 0.10        // Tambahan batas terang
@@ -165,9 +206,8 @@
 #define ADAPT_BLOCK_BOOST 1.8              // Obor lemah diangkat saat gelap
 #define ADAPT_DARK_LOW 0.02                // Dianggap gelap total
 #define ADAPT_DARK_HIGH 0.18               // Dianggap sudah terang
-#define BLOCK_GLOW 2.8                     // Kekuatan cahaya obor di gelap
+#define BLOCK_GLOW 3.2                     // Kekuatan cahaya obor di gelap
 #define BLOCK_GLOW_CORE 1.2                // Tambahan dekat sumber
-#define BLOCK_GLOW_TINT vec3(1.08, 0.97, 0.84) // Warna cahaya obor
 #define ADAPT_KNEE 0.8                     // Di atas ini obor tidak diangkat
 #define NIGHT_AMBIENT_FLOOR_KEEP 0.10      // Terang minimum malam (kecil = gua gelap)
 #define DEFAULT_F0 vec3(0.04)              // Pantulan dasar blok
@@ -228,9 +268,16 @@ vec3 adaptBlockLight(vec3 blockAmbient, vec3 scatterColor, float skyLightmap) {
     float level = max(blockAmbient.r, max(blockAmbient.g, blockAmbient.b));
     float knee = 1.0 - smoothstep(0.0, ADAPT_KNEE, level);
     vec3 adapted = blockAmbient * (1.0 + (ADAPT_BLOCK_BOOST - 1.0) * dark * knee);
+    // lampu hangat (obor, lentera) diganti warna benda hitam; lampu berwarna lain (jiwa, redstone, laut) tetap.
+    // Terang diambil dari kanal terbesar, jadi tidak jadi pudar.
+    float hi = max(level, 1e-4);
+    float warm = smoothstep(0.05, 0.30, (blockAmbient.r - blockAmbient.b) / hi)
+        * smoothstep(0.35, 0.55, blockAmbient.g / max(blockAmbient.r, 1e-4));
+    float adaptedHi = max(adapted.r, max(adapted.g, adapted.b));
+    adapted = mix(adapted, kelvinTint(TORCH_KELVIN, TORCH_WB_KELVIN) * adaptedHi, warm);
     float core = clamp(level, 0.0, 1.0);
     core *= core * core;
-    vec3 glow = adapted * BLOCK_GLOW_TINT * (BLOCK_GLOW + BLOCK_GLOW_CORE * core);
+    vec3 glow = adapted * (BLOCK_GLOW + BLOCK_GLOW_CORE * core);
     return mix(adapted, glow, dark);
 }
 

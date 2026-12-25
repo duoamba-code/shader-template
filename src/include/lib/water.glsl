@@ -46,7 +46,14 @@ float waterEye() {
 // Fog air = hamburan tunggal baked (sky_water.glsl). dir = arah sinar (kamera -> piksel).
 #define UW_EYE_DEPTH 10.0         // perkiraan kedalaman kamera (m) saat cahaya di mata habis
 #define UW_UP_DEPTH 4.0           // kedalaman minimum untuk sinar ke atas (batas jarak ke permukaan)
-#define UW_NIGHT_FLOOR vec3(0.0006, 0.0025, 0.0050)
+#define WATER_SURFACE_DEPTH 0.5   // kedalaman awal (m) saat melihat air dari luar: cahaya matahari belum banyak terserap
+float waterMinDepth() {
+#ifdef UW_CAMERA_UNIFORM
+    return CameraIsUnderwater.r > 0.0 ? UW_UP_DEPTH : WATER_SURFACE_DEPTH;
+#else
+    return UW_UP_DEPTH;
+#endif
+}
 
 vec3 waterExpInt(vec3 k, float d) {
     vec3 x = k * d;
@@ -59,7 +66,7 @@ vec3 waterRainTone(vec3 c) {
 }
 // hamburan tunggal sepanjang sinar; z0 = kedalaman titik awal (positif ke bawah)
 vec3 waterInscatter(vec3 rd, float d, float z0, vec3 sd) {
-    z0 = max(z0, UW_UP_DEPTH);   // sama untuk semua arah, supaya tidak ada garis di horizon
+    z0 = max(z0, waterMinDepth());   // sama untuk semua arah, supaya tidak ada garis di horizon
     d = min(d, z0 / max(rd.y, 1e-4));   // ke atas sinar berhenti di permukaan
     vec2 hz = sd.xz / WATER_IOR;
     vec3 sw = vec3(hz.x, sqrt(1.0 - dot(hz, hz)), hz.y);   // matahari di dalam air
@@ -67,7 +74,8 @@ vec3 waterInscatter(vec3 rd, float d, float z0, vec3 sd) {
     float st = sqrt(1.0 - ci * ci) / WATER_IOR, ct = sqrt(1.0 - st * st);
     float rs = (ci - WATER_IOR * ct) / (ci + WATER_IOR * ct), rp = (ct - WATER_IOR * ci) / (ct + WATER_IOR * ci);
     vec3 Es = 10.0 * skySunTrans(sd) * ((1.0 - 0.5 * (rs * rs + rp * rp)) * ci / sw.y) * rainSunTrans(gWet);
-    vec3 Ea = 0.93 * skyIrradiance(sd) * rainAmbientKeep(gWet);
+    // langit (termasuk zenith) dari tabel atmosfer; malam: cahaya bulan dengan bobot yang sama seperti langit
+    vec3 Ea = 0.93 * (skyIrradiance(sd) + moonWeight(sd) * skyIrradiance(-sd)) * rainAmbientKeep(gWet);
     float mu = dot(rd, sw);
     float pm = 0.06225 * (1.0 + 0.835 * mu * mu);
 #if WATER_FOG_MIE
@@ -102,7 +110,7 @@ vec3 waterSunSource(vec3 rd, vec3 sd, out float swY) {
 float waterEyeDepth() { return (1.0 - waterEye()) * UW_EYE_DEPTH; }
 
 vec3 waterFogColor(vec3 dir) {
-    return (waterInscatter(dir, 200.0, waterEyeDepth(), gLig) + UW_NIGHT_FLOOR) * UW_BRIGHT;
+    return waterInscatter(dir, 200.0, waterEyeDepth(), gLig) * UW_BRIGHT;
 }
 // tanpa arah (mendatar)
 vec3 waterFogColor() { return waterFogColor(vec3(0.0, 0.0, 1.0)); }
@@ -114,8 +122,7 @@ vec3 waterTransmittance(float d) {
 #define WATER_VIS_SCALE 1.0       // < 1 = bisa melihat lebih jauh
 vec3 waterFog(vec3 color, float d, vec3 dir) {
     float dd = max(d, 0.0) * WATER_VIS_SCALE;
-    vec3 S = waterInscatter(dir, min(dd, 200.0), waterEyeDepth(), gLig)
-        + UW_NIGHT_FLOOR * (1.0 - exp(-WATER_EXT * dd));
+    vec3 S = waterInscatter(dir, min(dd, 200.0), waterEyeDepth(), gLig);
     return color * exp(-WATER_EXT * dd) + S * UW_BRIGHT;
 }
 vec3 waterFog(vec3 color, float d) { return waterFog(color, d, vec3(0.0, 0.0, 1.0)); }

@@ -80,6 +80,7 @@ float calcFPShadow(vec3 worldPos, float nDotSd) {
 
 #define SHADOW_MIN_FILTER_TEXELS 1.0   // lebar filter minimum (texel): menahan kedip tepi bayangan
 #define SHADOW_CASCADE_MARGIN 0.99     // pindah cascade sebelum tap filter keluar tepi peta
+#define SHADOW_BIAS_MAX_BLOCKS 0.06    // fix 192: batas bias kedalaman (blok). Lebih besar = cahaya bocor di sudut; terlalu kecil = shadow acne
 vec2 calcCascadeShadow(int cascadeIdx, vec3 worldPos, float nDotSd) {
     vec3 projPos = (CascadesShadowProj[cascadeIdx] * vec4(worldPos, 1.0)).xyz;
 
@@ -88,6 +89,12 @@ vec2 calcCascadeShadow(int cascadeIdx, vec3 worldPos, float nDotSd) {
     float slopeMask = clamp(nDotSd, max(NdLFloor[cascadeIdx], 1e-3), 1.0);
     float zbias = CascadesParameters[cascadeIdx].g
         + CascadesParameters[cascadeIdx].b * (sqrt(1.0 - (slopeMask * slopeMask)) / slopeMask);
+    // falloff = blok per satuan z proyeksi; di GLSL kedalaman peta = z * 0.5 + 0.5, jadi 1 satuan = 2 * falloff blok
+#if TRANSPILE_TARGET__GLSL
+    zbias = min(zbias, SHADOW_BIAS_MAX_BLOCKS / max(2.0 * falloff, 1e-4));
+#else
+    zbias = min(zbias, SHADOW_BIAS_MAX_BLOCKS / max(falloff, 1e-4));
+#endif
 
 #if TRANSPILE_TARGET__GLSL
     vec2 uvShadow = projPos.xy * 0.5 + 0.5;

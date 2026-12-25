@@ -19,7 +19,7 @@
 #define SPACE_STEPS 10                // langkah march langit (HTML: 10); 6 - 8 kalau FPS turun
 #define AERIAL_STEPS 5                // langkah march kabut benda (HTML: 5)
 #define ATM_AIRGLOW vec3(0.0015, 0.0024, 0.0042)
-#define ATM_MOON_TINT vec3(1.0)
+#define ATM_MOON_TINT kelvinTint(MOON_KELVIN, 5778.0)
 
 // arah matahari (y < 0 = malam), hujan 0..1, bawah air 0/1
 vec3 gLig;

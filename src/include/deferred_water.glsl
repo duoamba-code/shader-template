@@ -191,11 +191,6 @@ void main() {
 #if CLOUD_ENABLED
                 glint *= cloudSunTransmittance(pos, L);
 #endif
-                // tempat yang memantulkan benda: tidak ada kilau di atas pantulan itu
-                vec2 hitUvG;
-                float hitDistG;
-                glint *= 1.0 - smoothstep(WATER_CLOUD_HIT_LO, WATER_CLOUD_HIT_HI,
-                    clamp01(traceSSR(s_SceneDepth, s_Normal, pos + n * 0.03, R, hitUvG, hitDistG)));
                 color += glint;
             }
         }

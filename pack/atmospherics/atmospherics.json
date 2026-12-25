@@ -8,7 +8,7 @@
     "sky_horizon_color": "#000000",
     "horizon_blend_stops": {
       "min": 0.0,
-      "start": 0.1,
+      "start": 0.15,
       "mie_start": 0.5,
       "max": 0.25
     },

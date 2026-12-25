@@ -345,17 +345,24 @@ bool isNetherworld(float val) { return false; }
 bool isEndworld(float val) { return false; }
 bool isOverworld(float val) { return true; }
 #else
-bool isNetherworld(float val) { return val > 0.19 && val < 0.21; }
-bool isEndworld(float val) { return val > 0.29 && val < 0.31; }
-bool isOverworld(float val) { return !isNetherworld(val) && !isEndworld(val); }
+bool isNetherworld(float val) { return val >= 0.2 && val < 0.3; }
+bool isEndworld(float val) { return val >= 0.3 && val < 0.4; }
+bool isOverworld(float val) { return !(val >= 0.2 && val < 0.4); }
 #endif
 
-// kabut Nether (rumus jarak Mirai) dan warna langit End
-#define NETHER_FOG_MUL 0.25
+// kabut Nether: kerapatan eksponensial + pijar lava dari bawah. Warna per bioma datang dari pack/fogs (FogColor)
+#define NETHER_FOG_BRIGHT 0.6    // terang kabut
+#define NETHER_GLOW 0.8          // pijar saat melihat ke bawah
 #define END_SKY_COLOR vec3(0.004, 0.002, 0.007)
-vec3 netherFog(vec3 color, vec3 fogColor, float dist, vec4 control, float fogAlpha) {
-    float f = clamp((dist / max(control.z, 1.0) + fogAlpha - control.x) * control.y, 0.0, 1.0);
-    return mix(color, pow(max(fogColor, vec3(0.0)), vec3(2.2)) * NETHER_FOG_MUL, f);
+vec3 netherFog(vec3 color, vec3 fogColor, vec3 dir, float dist) {
+    vec3 c = max(fogColor, vec3(0.0));
+    float hi = max(max(c.r, c.g), c.b);
+    float sat = (hi - min(min(c.r, c.g), c.b)) / max(hi, 0.001);
+    float density = mix(0.022, 0.012, sat);   // warna kelabu (abu basalt) lebih tebal
+    vec3 fogLin = pow(c, vec3(2.2)) * NETHER_FOG_BRIGHT;
+    vec3 glow = fogLin * vec3(1.6, 0.9, 0.5) * (NETHER_GLOW * smoothstep(0.15, -0.7, dir.y));
+    float f = min(1.0 - exp(-max(dist - 8.0, 0.0) * density), 0.96);
+    return mix(color, fogLin + glow, f);
 }
 
 #endif

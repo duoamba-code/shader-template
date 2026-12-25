@@ -1,8 +1,8 @@
 {
-  "format_version": "1.21.70",
+  "format_version": "1.21.120",
   "minecraft:client_biome": {
     "description": {
-      "identifier": "mangrove_swamp"
+      "identifier": "minecraft:mangrove_swamp"
     },
     "components": {
       "minecraft:fog_appearance": {

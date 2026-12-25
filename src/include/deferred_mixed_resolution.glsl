@@ -624,7 +624,7 @@ void main() {
     } else if (!hasGeo) {
         gHazeOwn = hazeOwn;
         if (isOverworld(FogSkyBlend.g)) outColor = calcSkyOrFogColor(viewDir);
-        else if (isNetherworld(FogSkyBlend.g)) outColor = netherFog(vec3(0.0), FogColor.rgb, 1e6, FogAndDistanceControl, 0.0);
+        else if (isNetherworld(FogSkyBlend.g)) outColor = netherFog(vec3(0.0), FogColor.rgb, viewDir, 1e6);
         else outColor = END_SKY_COLOR;
         gHazeOwn = 0.0;
     } else if (!waterBody) {
@@ -643,7 +643,7 @@ void main() {
 #endif
         gHazeOwn = hazeOwn;   // sesudah refleksi: refleksi tidak dikomposit froxel
         if (isOverworld(FogSkyBlend.g)) outColor = applyAerial(outColor, viewDir, dist);
-        else if (isNetherworld(FogSkyBlend.g)) outColor = netherFog(outColor, FogColor.rgb, dist, FogAndDistanceControl, RenderChunkFogAlpha.x);
+        else if (isNetherworld(FogSkyBlend.g)) outColor = netherFog(outColor, FogColor.rgb, viewDir, dist);
         gRainFogOpen = 1.0;
         gSunVis = 1.0;
         if (isOverworld(FogSkyBlend.g)) {

@@ -452,8 +452,7 @@ vec3 refractFetch(vec2 uvc, vec2 slide, float blurPx) {
 // fix 181: kebocoran air lewat vol light. Froxel vanilla juga berisi hamburan AIR (biru) dan satu selnya besar: interpolasi trilinear menyebarkan
 // kolom yang menatap air ke tembok / langit di atas garis air. Kolom yang pusatnya di badan air dibuang dari interpolasi (bobot dinormalkan lagi);
 // kalau keempatnya air, diambil kolom kering dari baris di atasnya. Vol light di udara tidak berubah.
-#define VOL_FROXEL_WATER_REJECT 1
-#define VOL_FROXEL_TINT_GUARD 1.2   // sisa campuran (riwayat temporal froxel): cahaya froxel tidak boleh lebih berwarna dari cahaya matahari x ini (0 = mati)
+#define VOL_FROXEL_WATER_REJECT 0   // fix 207: froxel sendiri tidak berisi hamburan air
 
 // fix 183: rekonstruksi froxel tajam. Temporal tetap dari froxel engine; yang diubah hanya cara membaca grid: Catmull-Rom (5 tap bilinear per slice)
 // sebagai ganti bilinear, lalu selisihnya ke bilinear diperkuat. Detail tidak bisa lebih kecil dari satu sel froxel.
@@ -607,8 +606,8 @@ void main() {
     float volKeep = 1.0 - smoothstep(0.01, max(VOL_RAIN_FADE_END, 0.02), 1.0 - clamp01(SunColor.r));
     if (VOL_RAIN_FADE_END <= 0.0) volKeep = 1.0;
     // fix 192: matahari rendah (subuh / senja) = engine punya kabut tebalnya sendiri di froxel, dobel dengan kabut pack. Dipudarkan seperti saat hujan.
-    volKeep *= smoothstep(VOL_HORIZON_OFF, VOL_HORIZON_FULL, abs(SunDir.y));   // fix 199: mati total saat matahari <-> bulan berganti
-    bool froxelData = VOL_USE_FROXEL == 1 && volOn && volKeep > 0.001 && VolumeDimensions.z > 1.0 && textureSize(s_ScatteringBuffer, 0).x > 1;
+    volKeep *= mix(VOL_DUSK_KEEP, 1.0, smoothstep(0.0, 0.3, abs(SunDir.y)));   // fix 202: froxel tetap hidup di subuh / senja
+    bool froxelData = VOL_USE_FROXEL == 1 && volOn && isOverworld(FogSkyBlend.g) && volKeep > 0.001 && VolumeDimensions.z > 1.0 && textureSize(s_ScatteringBuffer, 0).x > 1;
     // semua berkas (bayangan + berkas awan) hanya jalan kalau ada sumber penghalang
     bool raysActive = froxelData || (volOn && VOL_FALLBACK == 1);
 
@@ -628,19 +627,25 @@ void main() {
 #endif
     if (hasGeo && !wetGeo && !uwCam && gVolDark > 0.0 && isOverworld(FogSkyBlend.g)) {
         // bagian jalur pandang yang teduh: memblokir SELURUH hamburan matahari (Rayleigh, Mie, haze), bukan haze saja
-        float len = clamp(dist, 1.0, froxelData ? 128.0 : VOL_MAX_DIST);
-        float darkLen = gVolDark / max(volHazeDensity(vec3(0.0)) * (froxelData ? VOL_FROXEL_STRENGTH : 1.0), 1e-6);
+        float len = clamp(dist, 1.0, VOL_MAX_DIST);
+        float darkLen = gVolDark / max(volHazeDensity(vec3(0.0)), 1e-6);
         froxelVis = mix(1.0, VOL_BLOCK_FLOOR, clamp01(darkLen / len * VOL_BLOCK_STRENGTH));
         gVolDark = 0.0;   // sudah dipakai di sini, jangan dikurangi dua kali
     }
 
     if (!froxelData) gVolDark *= VOL_MARCH_STRENGTH;   // langit: kejelasan berkas, setara VOL_FROXEL_STRENGTH
 
+    // fix 204: serahkan kabut dekat ke froxel (hanya piksel yang memang dikomposit froxel di bawah)
+    float hazeOwn = froxelData && !uwCam && !wetGeo && (hasGeo || VOL_ON_SKY == 1) && isOverworld(FogSkyBlend.g) ? volKeep : 0.0;
+    gHazeOwnKm = VolumeNearFar.y / max(abs((u_view * vec4(viewDir, 0.0)).z), 0.2) * BLOCK_METERS * 0.001;
+
     float skyEdge = 0.0;
     if (uwWater) {
         // sudah diberi kabut air di atas
     } else if (!hasGeo) {
+        gHazeOwn = hazeOwn;
         outColor = calcSkyOrFogColor(viewDir);
+        gHazeOwn = 0.0;
     } else if (!waterBody) {
         if (isOverworld(FogSkyBlend.g)) {
             gSunVis = froxelVis;   // bayangan benda x awan
@@ -656,15 +661,17 @@ void main() {
 #if CLOUD_ENABLED && PBR_CLOUD_REFL
         gRainFogOpen = smoothstep(0.1, 0.7, skyLight);
 #endif
+        gHazeOwn = hazeOwn;   // sesudah refleksi: refleksi tidak dikomposit froxel
         outColor = applyAerial(outColor, viewDir, dist);
         gRainFogOpen = 1.0;
         gSunVis = 1.0;
         if (isOverworld(FogSkyBlend.g)) {
             float edge = atmEdge(worldPos, FogAndDistanceControl.z);
-            if (edge > 0.0) outColor = mix(outColor, calcSkyColor(viewDir), edge);
+            if (edge > 0.0) outColor = mix(outColor, calcSkyColor(viewDir), edge);   // sama dengan piksel langit
             skyEdge = edge;
         }
     }
+    gHazeOwn = 0.0;
     // dasar air dilihat dari luar: extinction = pass WaterExtinction, fog = pass DeferredWater
 
 #if CLOUD_ENABLED
@@ -716,22 +723,21 @@ void main() {
             float viewDepth = hasGeo ? abs((u_view * vec4(worldPos, 1.0)).z) : VolumeNearFar.y;
             float w = clamp((viewDepth - VolumeNearFar.x) / (VolumeNearFar.y - VolumeNearFar.x), 0.0, 1.0);
             vec4 fog = froxelDry(v_projPos * 0.5 + 0.5, linearToLogDepth(w));   // fix 181
-            // lux engine -> satuan cahaya shader ini
-            float lux = DirectionalLightSourceDiffuseColorAndIlluminance.w;
-            float sunLight = dot(DirectionalLightSourceWorldSpaceDirection.xyz, SunDir.xyz) > 0.0 ? 10.0 : 0.1;
-            // fix 198: dulu lux ~0 (subuh, ganti matahari <-> bulan) memberi pengali 1.0 atau ribuan = silau / kedip
-            float toScene = sunLight / max(lux, 1e-3) * smoothstep(1e-3, 1e-2, lux);
-            vec3 fogRgb = max(san(fog.rgb), vec3(0.0));
-            if (VOL_FROXEL_TINT_GUARD > 0.0) {
-                vec3 sunTint = v_absorbColor / max(luminance(v_absorbColor), 1e-4);
-                fogRgb = min(fogRgb, sunTint * (luminance(fogRgb) * VOL_FROXEL_TINT_GUARD));
-            }
-            vec3 shaft = fogRgb * (toScene * VOL_SHAFT_BOOST * volKeep);
-            // fix 198: batas lembut memakai terang langit pack (berubah halus sepanjang hari), lebih kecil untuk benda dekat
-            float cap = max(luminance(skyIrradiance(gLig)) * INV_PI * VOL_FROXEL_MAX, VOL_FROXEL_MIN_CAP)
-                * mix(0.2, 1.0, 1.0 - exp(-viewDepth / 48.0));
-            shaft /= 1.0 + luminance(shaft) / cap;
-            volFog = vec4(shaft, mix(1.0, clamp01(san(fog.a)), volKeep));
+            // fix 207: froxel dari PopulateVolume sendiri. r = integral hamburan berbayangan, a = transmitansi; tanpa warna.
+            // r tidak pernah lebih besar dari 1 - a; jepitan ini juga membuat data asing (bin vanilla masih terpasang) tidak bisa meledak.
+            float media = clamp01(1.0 - san(fog.a));
+            float lit = clamp(san(fog.r), 0.0, media);
+            float tmaxKm = hasGeo ? dist * BLOCK_METERS * 0.001 : 1e9;
+            float hKm = max(gCamAlt, 1.0) * 0.001;
+            float mu = dot(viewDir, gLig);
+            if (hasGeo) mu = atmGeoMu(mu, tmaxKm);
+            vec3 light = 10.0 * atmSunT(hKm, gLig.y) * sunFade(gLig) * atmHG(mu, FOG_G) * (1.0 - 0.9 * gWet);
+            float mw = moonWeight(gLig);
+            if (mw > 0.0) light += mw * ATM_MOON_TINT * 10.0 * atmSunT(hKm, -gLig.y) * atmHG(-mu, FOG_G);
+            vec3 ambient = skyIrradiance(gLig) / (2.0 * PI);             // sama dengan suku sA di atmosMarch
+            if (mw > 0.0) ambient += mw * ATM_MOON_TINT * skyIrradiance(-gLig) / (2.0 * PI);
+            vec3 scatter = atmRainFog(light * (lit * VOL_SHAFT_BOOST) + ambient * media, gWet) * SKY_BRIGHT;
+            volFog = vec4(scatter * volKeep, mix(1.0, 1.0 - media, volKeep));
             outColor = max(san(outColor), vec3(0.0)) * volFog.a + volFog.rgb;
         }
 #endif

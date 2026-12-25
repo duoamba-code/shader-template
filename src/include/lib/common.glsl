@@ -87,14 +87,12 @@ vec3 kelvinTint(float T, float wb) {
 #define VOL_USE_FROXEL 1                   // fix 183: tetap froxel (temporal dari engine, bukan TAA).  fix 182: 0 = berkas dihitung per piksel (tajam, jitter temporal + TAA), 1 = grid froxel engine (kasar / blur, lebih ringan)
 #define VOL_FALLBACK 0                     //  1 = ray march per piksel kalau froxel PopulateVolume kosong (setting game tetap harus menyala)
 #define VOL_ON_SKY 1                       // 1 = berkas juga terlihat di langit
-#define VOL_FROXEL_MAX 1.2                 // fix 198: batas terang kabut froxel, kali rata-rata terang langit (turunkan kalau masih silau)
-#define VOL_FROXEL_MIN_CAP 0.15            // fix 198: batas minimum, supaya berkas obor / malam tidak ikut hilang
-#define VOL_SHAFT_BOOST 3.0                // Kejelasan berkas froxel vanilla (1 = sama kuat dengan fisiknya)
+#define VOL_SHAFT_BOOST 1.0                // Kejelasan berkas froxel vanilla (1 = sama kuat dengan fisiknya)
 #define VOL_RAIN_FADE_END 0.20             // fix 186: nilai hujan engine (1 - SunColor.r) di mana froxel engine sudah MATI. Engine punya kabut hujannya sendiri di froxel; kabut hujan pack
                                            // (rainFogAmount) sudah ada: keduanya bersamaan = kabut dobel (putih menyilaukan saat masuk hujan). 0 = froxel tetap menyala saat hujan
-#define VOL_HORIZON_OFF 0.25               // fix 199: |SunDir.y| di bawah ini froxel engine MATI (subuh / senja)
-#define VOL_HORIZON_FULL 0.50              // di atas ini froxel penuh
-#define VOL_AERIAL_SUN 0.25                // Sisa pendar matahari kabut jarak di depan benda saat froxel aktif (1 = penuh)
+#define METAL_ROUGH_MAX 0.18               // fix 201: kekasaran terbesar untuk logam (naik = logam lebih buram)
+#define VOL_DUSK_KEEP 1.0                  // fix 206: froxel tidak perlu dipudarkan saat matahari rendah
+#define VOL_AERIAL_SUN 0.6                 // Sisa pendar matahari kabut jarak di depan benda saat froxel aktif (1 = penuh)
 #define VOL_STRENGTH 0.11                  // Terang berkas cahaya
 
 // ---------------- HUJAN dan GENANGAN ----------------

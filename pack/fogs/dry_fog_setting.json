@@ -51,8 +51,8 @@
     "volumetric": {
       "density": {
         "air": {
-          "max_density": 0.05,
-          "zero_density_height": 320.0,
+          "max_density": 0.09,
+          "zero_density_height": 128.0,
           "max_density_height": 64.0
         }
       },

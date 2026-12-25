@@ -4,17 +4,15 @@
 // Atmosfer baked (bedrock_atmos_lut). Bagian tanpa tekstur: transmitansi / irradiance (sky_data.glsl)
 // dan aerial perspective. Langit (butuh tekstur) ada di sky_view.glsl.
 
+#include "lib/haze.glsl"
 #include "common.glsl"
 #include "sky_data.glsl"
 
 #define SKY_ALTITUDE 50.0             // ketinggian kamera (m)
 #define SKY_BRIGHT 1.0                // skala radiansi langit + kabut ke scene (1 = fisik, matahari = 10)
 // Skala HTML: 1 blok = 24 m, dipakai untuk ketinggian DAN jarak (langit dan kabut memakai satu march)
-#define BLOCK_METERS 24.0
 #define MIE_HAZE 1.0                  // kepekatan aerosol: berlaku ke langit dan kabut sekaligus
-#define FOG_EXT_BASE 0.00018          // haze / aerosol dekat tanah, cerah (1/m; 0.00018 = jarak pandang ~22 km, 0 = persis HTML tanpa haze).
                                       // MEDIUM YANG SAMA dipakai langit, kabut benda, pantulan, dan berkas cahaya (bayangan di haze ini)
-#define FOG_HEIGHT 600.0              // tinggi skala kabut hujan (m)
 #define FOG_G 0.75
 #define SPACE_STEPS 10                // langkah march langit (HTML: 10); 6 - 8 kalau FPS turun
 #define AERIAL_STEPS 5                // langkah march kabut benda (HTML: 5)
@@ -54,7 +52,6 @@ vec3 spaceTrans(float h, float mu) {
 }
 
 #define SKY_SPACE 1
-#define SEA_LEVEL_Y 62.0
 #define SPACE_START_Y 320.0          // di atas Y ini 1 blok = 100 m
 #define SPACE_METERS_PER_BLOCK 100.0
 #define SPACE_MAX_KM 1000.0
@@ -112,8 +109,17 @@ vec3 gPhaseRd = vec3(0.0);
 // udara di DEPAN benda yang searah matahari ada di bayangan benda itu: puncak Mie dibatasi (jauh: kembali penuh)
 #define ATM_GEO_MU 0.8
 float atmGeoMu(float mu, float distKm) {
-    return min(mu, mix(ATM_GEO_MU, 1.0, smoothstep(2.0, 6.0, distKm)));
+    float cap = mix(ATM_GEO_MU, 1.0, smoothstep(2.0, 6.0, distKm));
+    // fix 201: batas LEMBUT. min() membuat dataran datar bertepi = bulatan kabut di sekitar matahari
+    const float knee = 0.4;
+    float room = max(cap - knee, 1e-3);
+    return mu <= knee ? mu : knee + room * (1.0 - exp(-(mu - knee) / room));
 }
+
+// fix 204: pembagian medium. Kabut dekat tanah (dF) sejauh jangkauan froxel milik froxel vol light (berbayangan);
+// march analitik hanya menghitung sisanya, jadi tidak dobel. gHazeOwn 0 = semua analitik (froxel mati / refleksi / air).
+float gHazeOwn = 0.0;     // 0..1
+float gHazeOwnKm = 0.0;   // jarak jangkauan froxel sepanjang sinar (km)
 
 // atmosMarch() HTML: hamburan tunggal di planet bulat, satuan km. Dipakai langit (tmax 1e9) DAN kabut (tmax = jarak).
 // Tambahan: lapisan tetes air saat hujan. ground = jarak kena permukaan laut (-1 = tidak kena).
@@ -144,6 +150,7 @@ vec3 atmosMarch(float hKm, vec3 rd, vec3 sd, float tmax, int ns, out vec3 T, out
             float r = length(p), h = max(r - 6360.0, 0.0);
             float dR = exp(-h / 8.0), dM = exp(-h / 1.836) * MIE_HAZE, dO = max(0.0, 1.0 - abs(h - 25.0) / 15.0);
             float dF = fogExt * exp(-h / fogHeightKm);
+            if (gHazeOwn > 0.0) dF *= 1.0 - gHazeOwn * clamp((gHazeOwnKm - (ta - 0.5 * dt)) / max(dt, 1e-6), 0.0, 1.0);
             vec3 e = (vec3(36.888, 85.86, 210.516) * dR + vec3(146.916 * dM) + vec3(4.134, 11.96316, 0.5406) * dO) / 6360.0 + vec3(dF);
             vec3 st = exp(-e * dt), w0 = part * (1.0 - st) / max(e, vec3(1e-7)), w = w0 * atmSunT(h, dot(p, sd) / r);
             pr += w * dR;

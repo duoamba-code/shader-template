@@ -279,6 +279,8 @@ void main() {
     normal = normalize(normal);
     if (!(dot(albedo.rgb, albedo.rgb) < 1e6)) albedo.rgb = vec3(0.0);
     if (!(dot(mers, mers) < 1e6)) mers = vec4(0.0, 0.0, 1.0, 0.0);
+    // fix 201: logam = kekasaran dibatasi, supaya SSR tidak hanya muncul di texel tertentu (0.0 .. 1.0; 1.0 = seperti dulu)
+    mers.b = mix(mers.b, min(mers.b, METAL_ROUGH_MAX), smoothstep(0.5, 0.9, mers.r));
     if (!(vanillaAO < 1e3)) vanillaAO = 1.0;
 
     vanillaAO *= pomCavity;   // deep texels also get less ambient light

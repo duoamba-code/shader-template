@@ -139,6 +139,7 @@ vec4 getReflectedColor(vec4 hit) {
 #define SSR_THICKNESS_MIN 0.08   // floor of the thickness (share of the depth)
 #define SSR_WATER_WAVE 1.0       // share of the wave slope the SSR ray sees (< 1 = calmer reflection)
 #define SSR_FILL_RADIUS 3        // largest hole (pixels, each side) that is filled
+#define SSR_MIN_HIT_DEPTH 0.9   // blok: tumbukan lebih dekat dari ini diabaikan (0 = mati)
 #define SSR_FILL_SAME 0.02       // jarak uv hit yang masih dianggap permukaan yang sama
 #define SSR_REJECT_STILL 0.25    // porsi penolakan history saat gambar diam (1 = seperti dulu)
 
@@ -319,6 +320,8 @@ void main() {
         }
     }
     if (!found) return;
+    // fix 189: tangan / benda yang dipegang (sangat dekat kamera) bukan bagian dunia: jangan dipantulkan
+    if (abs(projToLinearDepth(foundCoord.z)) < SSR_MIN_HIT_DEPTH && abs(viewPos.z) > SSR_MIN_HIT_DEPTH) return;
 
     // confidence = min(screen edge fade, end of ray fade, facing of the hit, roughness fade)
     vec2 edge = foundCoord.xy * 2.0 - 1.0;

@@ -98,11 +98,6 @@ USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 #if SKY_REFL_ATLAS
 #include "lib/sky_view.glsl"
 #include "lib/pbr.glsl"
-
-// kilau matahari / bulan di air (GGX memanjang)
-#define WATER_GLINT_STRENGTH 1.0   // 0 = mati
-#define WATER_GLINT_ROUGH 0.22     // kecil = titik tajam, besar = jalur lebar
-#define WATER_GLINT_MAX 20.0
 #endif
 
 layout(location = 0) in vec2 v_texcoord0;
@@ -205,7 +200,7 @@ void main() {
         f0 = mix(f0, max(f0, vec3(WET_FILM_F0)), gWetFilm * (1.0 - metalness) * (1.0 - puddleK));
         setupAtmosphere(SunDir.xyz, 1.0 - clamp(SunColor.r, 0.0, 1.0), 0.0);
 
-        float exposure = texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r;
+        float exposure = san(texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
         float preExpMul = 1.0;
 
         vec4 ssr = vec4(0.0);
@@ -280,14 +275,7 @@ void main() {
                 vec3 wSky = analyticReflSky(wR, wn, 0.0) * wVis;
                 float wSSR = clamp(ssr.a * INDIRECT_SSR_ALPHA_GAIN, 0.0, 1.0);
                 outColor = wF * mix(wSky, ssr.rgb, wSSR);
-                // tidak ada shadow map di pass ini: dibatasi skylight dan hilang di tempat yang memantulkan benda
-                vec3 sunC, ambC;
-                calcBaseLighting(SunDir.xyz, -SunDir.xyz, SunColor.r, sunC, ambC);
-                vec3 L = gLig.y > 0.0 ? gLig : -gLig;
-                float stretch = mix(3.0, 1.0, smoothstep(0.0, 0.5, L.y));
-                outColor += specularGGXStretched(wn, -worldDir, L, WATER_GLINT_ROUGH, vec3(0.02),
-                        stretch, 0.015, 0.5, WATER_GLINT_MAX)
-                    * sunC * (WATER_GLINT_STRENGTH * occluder * (1.0 - wSSR) * smoothstep(0.0, 0.05, L.y));
+                // fix 190: kilau matahari digambar DeferredWater (di sana ada shadow map)
                 outColor *= 1.0 - atmEdge(worldPos, FogAndDistanceControl.z);
             } else
             if (!(isWaterSurface && INDIRECT_WATER_ABOVE == 0)) {
@@ -321,6 +309,11 @@ void main() {
                 outColor = mix(outColor, env * fw, filmK);
             }
             // fix 188: bagian ini digambar pass akhir (SSR + awan). Hanya dikurangi kalau pass itu memang jalan.
+// fix 189: pantulan lingkungan di celah / sudut teduh dibatasi AO (tidak bocor)
+            if (!isWaterSurface) {
+                float specAO = vanillaAOTerm(float(data16.a >> 8) / 255.0);
+                outColor *= specularOcclusion(clamp(dot(normal, -worldDir), 0.0, 1.0), specAO, roughness);
+            }
 #if CLOUD_ENABLED && PBR_CLOUD_REFL
             if (isOverworld(FogSkyBlend.g)) outColor *= 1.0 - wetReflShare(puddleK);
 #endif
@@ -335,7 +328,7 @@ void main() {
 #elif INDIRECT_DEBUG == 2
         outColor = ssr.rgb * ssr.a;
 #endif
-        outColor = preExposeLighting(outColor.rgb * preExpMul, exposure);
+        outColor = preExposeLighting(max(san(outColor.rgb), vec3(0.0)) * preExpMul, exposure);   // fix 189: tanpa NaN
     }
 
     fragColor = vec4(outColor, 1.0);

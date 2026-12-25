@@ -183,6 +183,7 @@ void main() {
                 * (shadowLambertFactor(shadow, lambert, skyLightmap) - 1.0)
                 * AMBIENT_LIGHT_MULTIPLIER;
         }
+        fragData0.rgb = max(san(fragData0.rgb), vec3(0.0));   // fix 189: tanpa NaN
     }
 }
 #endif //DIRECTIONAL_LIGHTING_PASS
@@ -396,7 +397,7 @@ bool waterBodyAt(vec2 uv) {
 #define REFRACT_ABERR 0            // fix 160: 0 = satu sampel.  1 = SEUS chromatic aberration: R / G / B slide by 1.82 / 2.02 / 2.22 (3 fetches per tap)
 #define REFRACT_ABERR_G 1.1099
 #define REFRACT_ABERR_B 1.2198
-#define REFRACT_BLUR 0.0           // fix 160: 0 = satu sampel (dulu 3.0 = 5 tap).  pixels of blur at full depth (0 = off)
+#define REFRACT_BLUR 3.0           // fix 160: 0 = satu sampel (dulu 3.0 = 5 tap).  pixels of blur at full depth (0 = off)
 #define REFRACT_BLUR_DENSITY 0.4   // blur = REFRACT_BLUR * (1 - exp(-water path * this))
 #define REFRACT_BELOW 0.4          // blocks below the surface over which the slide is let in (no cut at the waterline of a shore)
 #define REFRACT_EDGE 0.18          // screen border (uv) over which the bend fades to nothing

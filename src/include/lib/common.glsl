@@ -44,7 +44,7 @@
 #define WATER_REFL_STRENGTH 1.0            // Kekuatan pantulan keseluruhan
 #define WATER_SURFACE_ALPHA 0.5            // Kepekatan air dilihat dari atas
 #define WATER_ALPHA_MAX 0.65               // Batas kepekatan air dalam
-#define REFRACT_AMOUNT 1.0                 // Belokan dasar air (refraksi). 0 = mati
+#define REFRACT_AMOUNT 1.4                 // Belokan dasar air (refraksi). 0 = mati
 #define WATER_TURBIDITY 4.0                // Kekeruhan air
 #define UW_BRIGHT 2.0                      // Terang warna air
 

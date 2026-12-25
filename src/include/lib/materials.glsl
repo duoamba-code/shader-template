@@ -34,7 +34,7 @@
 //   2. RGB normal map    : the height is rebuilt from the slopes (POM_NORMAL_*)
 //   3. nothing at all    : height from the brightness of the colour texture (POM_ALBEDO_FALLBACK), so plain 16x packs
 //                          without any PBR data still get relief (dark mortar / cracks = deep, bright = raised)
-#define POM_ALBEDO_FALLBACK 1
+#define POM_ALBEDO_FALLBACK 0
 #define POM_ALBEDO_GAIN 8.0         // brightness difference -> depth contrast
 #define POM_ALBEDO_DEPTH 0.8        // depth multiplier of the brightness height (x POM_DEPTH)
 #define POM_GREY_TOLERANCE 0.012    // max channel difference (~3/255) that still counts as a grey texel
@@ -50,7 +50,7 @@
 // Each texel stores how much higher it is than its 4 neighbours (g = +u, a = -u, b = +v, r = -v, 0.5 = flat). The
 // height is rebuilt by walking POM_ENC_RADIUS texels in the 4 axis directions and summing those differences.
 // Before v10 these textures got NO parallax at all (only the normal map), which is why 16x showed no POM.
-#define POM_ENC_HEIGHT 1            // 1 = rebuild the height from the edge texels, 0 = use the brightness of the colour texture
+#define POM_ENC_HEIGHT 0            // 1 = rebuild the height from the edge texels, 0 = use the brightness of the colour texture
 #define POM_ENC_RADIUS 3            // texels walked per direction (4 dirs x RADIUS texel fetches per height lookup)
 #define POM_ENC_GAIN 3.0            // height -> depth contrast (higher = deeper gaps)
 #define POM_ENC_DEPTH 1.0           // depth multiplier (x POM_DEPTH)
@@ -66,7 +66,7 @@
 #define POM_SHADOW_STRENGTH 1.0    // 0 = off .. 1 = shadowed texels get no direct light
 #define POM_SHADOW_NORMAL_TILT 1.0 // how far the normal of a shadowed texel is turned away from the light
 
-#define POM_NORMAL_ONLY 1       // 1 = also fake depth for textures that only have an RGB normal map
+#define POM_NORMAL_ONLY 0       // 1 = also fake depth for textures that only have an RGB normal map
 #define POM_NORMAL_ONLY_DEPTH 1.0 // depth multiplier (x POM_DEPTH) for those textures
 #define POM_NORMAL_RADIUS 0.12  // integration radius in tiles: ~0.6 x the distance between two pebbles
                                 //   (5 pebbles per block -> 0.12, 3 per block -> 0.20, 8 per block -> 0.08)
@@ -773,8 +773,7 @@ vec2 pomParallax(
 #if POM_ENC_HEIGHT
             tile.fromEnc = true;
 #else
-            fromAlbedo = true;
-            tile.fromAlbedo = true;
+            return uv;   // fix 189: tidak ada heightmap asli -> tanpa POM (jangan menebak dari warna)
 #endif
         }
     }

@@ -63,6 +63,12 @@ USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 #include "lib/clouds.glsl"
 #include "lib/volumetric_rays.glsl"
 #include "lib/water_light.glsl"
+#include "lib/pbr.glsl"
+
+// kilau matahari / bulan di air (GGX memanjang), dibatasi shadow map + awan seperti Mirai
+#define WATER_GLINT_STRENGTH 1.0   // 0 = mati
+#define WATER_GLINT_ROUGH 0.22     // kecil = titik tajam, besar = jalur lebar
+#define WATER_GLINT_MAX 20.0
 
 layout(location = 0) in vec2 v_texcoord0;
 layout(location = 1) in vec2 v_projPos;
@@ -171,6 +177,28 @@ void main() {
             color += max(withClouds - sky, vec3(0.0)) * cloudW;
         }
 #endif
+        // fix 190: specular matahari = BRDF x shadow map x awan. F > 0 hanya pada permukaan air.
+        if (F > 0.0 && isOverworld(FogSkyBlend.g)) {
+            vec3 sunC, ambC;
+            calcBaseLighting(SunDir.xyz, -SunDir.xyz, SunColor.r, sunC, ambC);
+            vec3 L = gLig.y > 0.0 ? gLig : -gLig;
+            float stretch = mix(3.0, 1.0, smoothstep(0.0, 0.5, L.y));
+            vec3 glint = specularGGXStretched(n, -dir, L, WATER_GLINT_ROUGH, vec3(0.02),
+                    stretch, 0.015, 0.5, WATER_GLINT_MAX)
+                * sunC * (WATER_GLINT_STRENGTH * linearstep(0.85, 1.0, skyLm) * smoothstep(0.0, 0.05, L.y));
+            if (max(glint.r, max(glint.g, glint.b)) > 0.002) {
+                glint *= calcShadowMap(pos, vec3(0.0, 1.0, 0.0)).r;
+#if CLOUD_ENABLED
+                glint *= cloudSunTransmittance(pos, L);
+#endif
+                // tempat yang memantulkan benda: tidak ada kilau di atas pantulan itu
+                vec2 hitUvG;
+                float hitDistG;
+                glint *= 1.0 - smoothstep(WATER_CLOUD_HIT_LO, WATER_CLOUD_HIT_HI,
+                    clamp01(traceSSR(s_SceneDepth, s_Normal, pos + n * 0.03, R, hitUvG, hitDistG)));
+                color += glint;
+            }
+        }
         alpha = F + (1.0 - F) * alpha;
         if (isOverworld(FogSkyBlend.g)) {
             float edge = atmEdge(pos, FogAndDistanceControl.z);

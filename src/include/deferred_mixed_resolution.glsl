@@ -27,7 +27,7 @@ layout(location = 0) out vec2 v_texcoord0;
 #if DISCRETE_INDIRECT_COMBINED_LIGHTING_PASS || DIRECTIONAL_LIGHTING_PASS
 layout(location = 1) flat out vec3 v_scatterColor;
 #endif
-#if DIRECTIONAL_LIGHTING_PASS || SURFACE_RADIANCE_UPSCALE_PASS
+#if DIRECTIONAL_LIGHTING_PASS
 layout(location = 2) flat out vec3 v_absorbColor;
 #endif
 #if DIRECTIONAL_LIGHTING_PASS || SURFACE_RADIANCE_UPSCALE_PASS || DISCRETE_INDIRECT_COMBINED_LIGHTING_PASS
@@ -40,7 +40,7 @@ void main() {
     vec3 absorbColor, scatterColor;
     calcBaseLighting(SunDir.xyz, MoonDir.xyz, SunColor.r, absorbColor, scatterColor);
 #endif
-#if DIRECTIONAL_LIGHTING_PASS || SURFACE_RADIANCE_UPSCALE_PASS
+#if DIRECTIONAL_LIGHTING_PASS
     v_absorbColor = absorbColor;
 #endif
 #if DIRECTIONAL_LIGHTING_PASS || SURFACE_RADIANCE_UPSCALE_PASS || DISCRETE_INDIRECT_COMBINED_LIGHTING_PASS
@@ -397,7 +397,6 @@ vec3 pbrCloudReflection(vec4 data, vec3 n, float roughness, float rawRough, floa
     return max(withClouds - sky, vec3(0.0)) * (1.0 - hit) * weight;
 }
 
-layout(location = 2) flat in vec3 v_absorbColor;   // colour of the light, computed once per vertex
 layout(location = 3) in vec2 v_projPos;
 layout(location = 0) in vec2 v_texcoord0;
 out vec4 fragData0;

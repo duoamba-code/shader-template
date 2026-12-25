@@ -7,6 +7,9 @@
     "components": {
       "minecraft:fog_appearance": {
         "fog_identifier": "mirai:fog_jungle_edge"
+      },
+      "minecraft:atmosphere_identifier": {
+        "atmosphere_identifier": "mirai:default_atmospherics"
       }
     }
   }

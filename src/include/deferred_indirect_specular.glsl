@@ -190,7 +190,7 @@ void main() {
 
         vec3 normal = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
         float roughRaw = roughness;
-        applyRainDeferred(data, normal, roughness, skyLightmap, worldPos);
+        if (isOverworld(FogSkyBlend.g)) applyRainDeferred(data, normal, roughness, skyLightmap, worldPos);
         albedo = toLinear(data.rgb);
         f0 = mix(DEFAULT_F0, albedo, metalness);
         // fix 159: genangan = permukaan kasar yang dibuat mulus oleh air. Fresnel-nya penuh (F0 lebih tinggi), tidak dipotong

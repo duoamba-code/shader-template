@@ -90,6 +90,8 @@ vec3 applyForwardShading(
     }
 
     outColor += alwaysLit;
+    if (isNetherworld(FogSkyBlend.g)) return netherFog(outColor, FogColor.rgb, length(worldPos), FogAndDistanceControl, 0.0);
+    if (isEndworld(FogSkyBlend.g)) return outColor;
     return applyAerialFog(outColor, worldPos);
 }
 

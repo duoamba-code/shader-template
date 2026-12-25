@@ -80,7 +80,7 @@ vec3 kelvinTint(float T, float wb) {
 #define CAUSTIC_CONTRAST 1.8               // Naik = garis lebih terang, celah lebih gelap
 
 // ---------------- AWAN dan BERKAS CAHAYA ----------------
-#define CLOUD_ENABLED 1                    // 1 = awan hidup, 0 = mati
+#define CLOUD_ENABLED 0                    // 1 = awan hidup, 0 = mati
 #define CLOUD_COVERAGE 0.234               // Banyaknya awan
 #define CLOUD_DENSITY 0.15                 // Tebalnya awan
 #define VOL_ENABLED 1                      // 1 = berkas cahaya hidup, 0 = mati
@@ -153,7 +153,7 @@ vec3 kelvinTint(float T, float wb) {
 #define WATER_RAIN_DIM 0.70                // Air saat hujan: terang hamburan
 
 // ---------------- BLOK: PBR dan relief ----------------
-#define POM_ENABLED 1                      // 1 = relief 3D (parallax) hidup
+#define POM_ENABLED 0                      // 1 = relief 3D (parallax) hidup
 #define POM_DEPTH 0.15                     // Dalamnya relief (1 = satu blok)
 
 // ---------------- LANJUTAN (jarang diubah) ----------------
@@ -175,13 +175,10 @@ vec3 kelvinTint(float T, float wb) {
 #define ORENNAYAR_ROUGHNESS 1.0            // pengali kekasaran untuk Oren-Nayar
 #define BLOOM_ENABLED 1
 #define BLOOM_STRENGTH 0.12                // kekuatan pada slider 50%
-#define BLOOM_THRESHOLD 0.40               // terang SESUDAH eksposur yang mulai berpendar (naik = bloom makin sedikit)
+#define BLOOM_THRESHOLD 0.70               // terang SESUDAH eksposur yang mulai berpendar (naik = bloom makin sedikit)
 #define BLOOM_REF_LUM 2.5                  // luminansi siang terang
 #define BLOOM_ADAPT 0.35                   // adegan gelap = bloom lebih kuat, silau = lebih lemah (0 = mati)
 #define BLOOM_DEBUG 0                      // 1 = batang nilai BloomParams x y z w di kiri atas
-#define FLARE_ENABLED 1
-#define FLARE_STRENGTH 0.035               // kekuatan lens flare pada slider 50%
-#define FLARE_THRESHOLD 2.5                // hanya sumber seterang ini (sesudah eksposur) yang memicu flare
 #define SSAO_ENABLED 1
 #define SSAO_SAMPLES 8                     // 6 = lebih ringan, 12 = lebih halus
 #define SSAO_RADIUS 0.9                    // jangkauan (blok)
@@ -222,7 +219,7 @@ vec3 kelvinTint(float T, float wb) {
 #define WATER_F0 vec3(0.14)                // Pantulan air (dipakai pass blok)
 #define HDR_MAX 60.0                       // Batas warna terang
 #define HDR_REFL_MAX 24.0                  // Batas terang pantulan
-#define FORCE_OVERWORLD 1                  // 1 = selalu anggap Overworld (cegah kedip)
+#define FORCE_OVERWORLD 0                  // 1 = selalu anggap Overworld (cegah kedip)
 
 // ================================ FUNGSI ================================
 
@@ -348,9 +345,17 @@ bool isNetherworld(float val) { return false; }
 bool isEndworld(float val) { return false; }
 bool isOverworld(float val) { return true; }
 #else
-bool isNetherworld(float val) { return val > 0.15 && val < 0.25; }
-bool isEndworld(float val) { return val > 0.25 && val < 0.35; }
+bool isNetherworld(float val) { return val > 0.19 && val < 0.21; }
+bool isEndworld(float val) { return val > 0.29 && val < 0.31; }
 bool isOverworld(float val) { return !isNetherworld(val) && !isEndworld(val); }
 #endif
+
+// kabut Nether (rumus jarak Mirai) dan warna langit End
+#define NETHER_FOG_MUL 0.25
+#define END_SKY_COLOR vec3(0.004, 0.002, 0.007)
+vec3 netherFog(vec3 color, vec3 fogColor, float dist, vec4 control, float fogAlpha) {
+    float f = clamp((dist / max(control.z, 1.0) + fogAlpha - control.x) * control.y, 0.0, 1.0);
+    return mix(color, pow(max(fogColor, vec3(0.0)), vec3(2.2)) * NETHER_FOG_MUL, f);
+}
 
 #endif

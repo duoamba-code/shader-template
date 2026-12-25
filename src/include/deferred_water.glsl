@@ -62,6 +62,11 @@ USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 #include "lib/ssr.glsl"
 #include "lib/clouds.glsl"
 #include "lib/volumetric_rays.glsl"
+uniform vec4 VolumeDimensions;
+uniform vec4 VolumeNearFar;
+uniform vec4 VolumeScatteringEnabledAndPointLightVolumetricsEnabled;
+SAMPLER2DARRAY(s_ScatteringBuffer);
+#include "lib/froxel_utils.glsl"
 #include "lib/water_light.glsl"
 #include "lib/pbr.glsl"
 
@@ -98,6 +103,9 @@ void main() {
     float dist = length(pos);
     vec3 dir = pos / max(dist, EPS_4);
     initAtmosphere();
+    bool froxelOn = VOL_ENABLED == 1 && VolumeScatteringEnabledAndPointLightVolumetricsEnabled.x != 0.0
+        && VolumeDimensions.z > 1.0 && textureSize(s_ScatteringBuffer, 0).x > 1;
+    float volKeep = froxelOn ? 1.0 - smoothstep(0.01, max(VOL_RAIN_FADE_END, 0.02), 1.0 - clamp01(SunColor.r)) : 0.0;
 
     float alpha;
     vec3 color = waterFogColor(isUnderwaterFog() ? dir : vec3(0.0, 0.0, 1.0));
@@ -136,7 +144,13 @@ void main() {
         // dims it. WATER_SHADE_MIN = what is left in the deepest shade (cave).
         float skyLmBody = float(texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(gl_FragCoord.xy), 0).a & 0xFFu) / 255.0;
         color *= mix(WATER_SHADE_MIN, 1.0, smoothstep(WATER_SHADE_LO, WATER_SHADE_HI, skyLmBody));
-        color = applyAerial(color, dir, dist) * alpha;
+        if (isOverworld(FogSkyBlend.g)) {
+            gHazeOwn = volKeep;
+            gHazeOwnKm = VolumeNearFar.y / max(abs((u_view * vec4(dir, 0.0)).z), 0.2) * BLOCK_METERS * 0.001;
+            color = applyAerial(color, dir, dist);
+            gHazeOwn = 0.0;
+        }
+        color *= alpha;
 
         // fix 104: from above, A = F + (1 - F) * alpha: the stronger the Fresnel reflection, the less of the water body / bed shows. The reflection itself
         // (SSR where it hit, otherwise the sky) is added by DeferredIndirectSpecular * F, AFTER the SSR pass (SSRTexture does not exist yet in this pass).
@@ -204,11 +218,18 @@ void main() {
         }
     }
 
-    // Under water the final pass already adds the shafts to EVERY pixel (water surface seen from below included): adding them here as well doubled them.
-    if (!isUnderwaterFog()) color += waterRays(pos, dir, rayLen, 0.0, gl_FragCoord.xy, vec4(0.0));
-    // ... but this pass then multiplies the frame by (1 - alpha): at the mirror of the surface (alpha ~ 1) the shafts the final pass put there are gone, and the mirror
-    // looked darker / flatter than the water around it. Give back exactly the part that is taken: shafts * alpha (the total is then the shafts once, not twice).
-    else if (isOverworld(FogSkyBlend.g)) color += waterRays(vec3(0.0), dir, dist, waterEyeDepth(), gl_FragCoord.xy, vec4(0.0)) * alpha;
+    // vol light dari froxel, seperti Mirai. Dari atas: hamburan UDARA sampai permukaan. Menyelam: berkas air (pass akhir sudah
+    // menambahkannya, di sini hanya dikembalikan bagian yang tertutup blending = x alpha).
+    if (isOverworld(FogSkyBlend.g)) {
+        float surfDepth = abs((u_view * vec4(pos, 1.0)).z);
+        if (isUnderwaterFog()) {
+            color += froxelWaterRays(v_projPos * 0.5 + 0.5, surfDepth, dir) * alpha;
+        } else if (volKeep > 0.0) {
+            vec4 air = froxelAir(v_projPos * 0.5 + 0.5, surfDepth, dir, dist, volKeep);
+            color = color * air.a + air.rgb;
+            alpha = 1.0 - (1.0 - alpha) * air.a;
+        }
+    }
     color = preExposeLighting(color, texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
     fragColor = vec4(san(color), alpha);
 #if WATER_WAVE_DEBUG

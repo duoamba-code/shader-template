@@ -123,7 +123,7 @@ void main() {
     vec3 normal = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
     float wetRough = float(data16.r >> 8) / 255.0;
     gInWater = textureSize(s_CausticsMultiplier, 0).x > 4 && texture(s_CausticsMultiplier, v_texcoord0).r < 1.0;
-    applyRainDeferred(data, normal, wetRough, skyLightmap, worldPos);
+    if (isOverworld(FogSkyBlend.g)) applyRainDeferred(data, normal, wetRough, skyLightmap, worldPos);
     albedo = toLinear(data.rgb);
 
     // derivatives: computed before any branch
@@ -234,7 +234,7 @@ void main() {
     float wetRough = float(data16.r >> 8) / 255.0;
     vec3 wetPos = projToWorld(vec3(v_projPos, sampleDepth(s_SceneDepth, v_texcoord0)), u_invViewProj);
     gInWater = textureSize(s_CausticsMultiplier, 0).x > 4 && texture(s_CausticsMultiplier, v_texcoord0).r < 1.0;
-    applyRainDeferred(data, normal, wetRough, skyLightmap, wetPos);
+    if (isOverworld(FogSkyBlend.g)) applyRainDeferred(data, normal, wetRough, skyLightmap, wetPos);
     albedo.rgb = toLinear(data.rgb) * (1.0 - metalness);
 
     // normal muka (bukan normal map) untuk SSAO; turunan dihitung di luar percabangan
@@ -540,7 +540,7 @@ void main() {
     vec3 matNormal = octToNdirSnorm(texture(s_Normal, uv).rg);
     float matRough = rawRough;
     gInWater = waterBodyAt(uv);
-    applyRainDeferred(matData, matNormal, matRough, skyLight, worldPos);
+    if (isOverworld(FogSkyBlend.g)) applyRainDeferred(matData, matNormal, matRough, skyLight, worldPos);
 #endif
 
     bool waterBody = waterBodyAt(uv);
@@ -611,30 +611,10 @@ void main() {
     // semua berkas (bayangan + berkas awan) hanya jalan kalau ada sumber penghalang
     bool raysActive = froxelData || (volOn && VOL_FALLBACK == 1);
 
-    // cadangan per piksel (VOL_FALLBACK 1): hanya kalau setting menyala tapi froxel kosong
-    gVolDark = 0.0;
-    if (!wetGeo && raysActive && !froxelData) {
-        bool raysAllowed = !uwCam && (hasGeo || VOL_ON_SKY == 1);
-        float sceneLum = hasGeo ? luminance(outColor) : luminance(skyIrradiance(gLig)) * INV_PI;
-        volPrepare(viewDir, hasGeo ? dist : 1e6, hasGeo, v_absorbColor, sceneLum,
-            raysAllowed, gl_FragCoord.xy, SubPixelOffset);
-    }
-
-    float froxelVis = 1.0;
     vec4 volFog = vec4(0.0, 0.0, 0.0, 1.0);
 #if VOL_DEBUG
     float dbgDark = gVolDark;
 #endif
-    if (hasGeo && !wetGeo && !uwCam && gVolDark > 0.0 && isOverworld(FogSkyBlend.g)) {
-        // bagian jalur pandang yang teduh: memblokir SELURUH hamburan matahari (Rayleigh, Mie, haze), bukan haze saja
-        float len = clamp(dist, 1.0, VOL_MAX_DIST);
-        float darkLen = gVolDark / max(volHazeDensity(vec3(0.0)), 1e-6);
-        froxelVis = mix(1.0, VOL_BLOCK_FLOOR, clamp01(darkLen / len * VOL_BLOCK_STRENGTH));
-        gVolDark = 0.0;   // sudah dipakai di sini, jangan dikurangi dua kali
-    }
-
-    if (!froxelData) gVolDark *= VOL_MARCH_STRENGTH;   // langit: kejelasan berkas, setara VOL_FROXEL_STRENGTH
-
     // fix 204: serahkan kabut dekat ke froxel (hanya piksel yang memang dikomposit froxel di bawah)
     float hazeOwn = froxelData && !uwCam && !wetGeo && (hasGeo || VOL_ON_SKY == 1) && isOverworld(FogSkyBlend.g) ? volKeep : 0.0;
     gHazeOwnKm = VolumeNearFar.y / max(abs((u_view * vec4(viewDir, 0.0)).z), 0.2) * BLOCK_METERS * 0.001;
@@ -644,11 +624,12 @@ void main() {
         // sudah diberi kabut air di atas
     } else if (!hasGeo) {
         gHazeOwn = hazeOwn;
-        outColor = calcSkyOrFogColor(viewDir);
+        if (isOverworld(FogSkyBlend.g)) outColor = calcSkyOrFogColor(viewDir);
+        else if (isNetherworld(FogSkyBlend.g)) outColor = netherFog(vec3(0.0), FogColor.rgb, 1e6, FogAndDistanceControl, 0.0);
+        else outColor = END_SKY_COLOR;
         gHazeOwn = 0.0;
     } else if (!waterBody) {
         if (isOverworld(FogSkyBlend.g)) {
-            gSunVis = froxelVis;   // bayangan benda x awan
             if (volOn) gSunVis *= mix(1.0, VOL_AERIAL_SUN, volKeep);      // sisanya datang dari berkas froxel (ada penghalang)
 #if CLOUD_ENABLED
             gSunVis *= cloudSunTransmittance(vec3(0.0), gLig);
@@ -662,7 +643,8 @@ void main() {
         gRainFogOpen = smoothstep(0.1, 0.7, skyLight);
 #endif
         gHazeOwn = hazeOwn;   // sesudah refleksi: refleksi tidak dikomposit froxel
-        outColor = applyAerial(outColor, viewDir, dist);
+        if (isOverworld(FogSkyBlend.g)) outColor = applyAerial(outColor, viewDir, dist);
+        else if (isNetherworld(FogSkyBlend.g)) outColor = netherFog(outColor, FogColor.rgb, dist, FogAndDistanceControl, RenderChunkFogAlpha.x);
         gRainFogOpen = 1.0;
         gSunVis = 1.0;
         if (isOverworld(FogSkyBlend.g)) {
@@ -698,26 +680,11 @@ void main() {
 
     if (isOverworld(FogSkyBlend.g)) {
         if (uwWater) {
-            outColor += waterRays(vec3(0.0), viewDir, hasGeo ? dist : WATER_RAY_MAX, waterEyeDepth(),
-                gl_FragCoord.xy, SubPixelOffset);
+            float rayDepth = hasGeo ? abs((u_view * vec4(worldPos, 1.0)).z) : VolumeNearFar.y;
+            outColor += froxelWaterRays(v_projPos * 0.5 + 0.5, rayDepth, viewDir);
             outColor = max(outColor, vec3(0.0));
         }
 #if VOL_ENABLED
-        if (raysActive && !froxelData && !uwCam && !wetGeo && (hasGeo || VOL_ON_SKY == 1)) {
-            float cloudVis = 1.0;
-#if CLOUD_ENABLED
-            cloudVis = mix(VOL_CLOUD_VIEW_MIN, 1.0, gCloudViewT);
-#endif
-            vec3 rays = volSceneRays(viewDir, hasGeo ? dist : 1e6, v_absorbColor, cloudVis,
-                gl_FragCoord.xy, SubPixelOffset);
-            rays = san(rays);
-            outColor = max(san(outColor), vec3(0.0));
-            // fix 175: bagian teduh meredupkan lewat luminansi, bukan mengurangi warna matahari per kanal
-            // (dulu merah / hijau habis lebih dulu: langit jadi biru pekat). Paling gelap VOL_SHADE_MAX.
-            float loss = luminance(max(-rays, vec3(0.0))) / max(luminance(outColor), 1e-4);
-            outColor *= 1.0 - VOL_SHADE_MAX * (1.0 - exp(-loss / VOL_SHADE_MAX));
-            outColor += max(rays, vec3(0.0));
-        }
         // froxel VANILLA: rgb = cahaya tersebar (satuan lux engine), a = transmitansi
         if (froxelData && !uwCam && !wetGeo && (hasGeo || VOL_ON_SKY == 1)) {
             float viewDepth = hasGeo ? abs((u_view * vec4(worldPos, 1.0)).z) : VolumeNearFar.y;

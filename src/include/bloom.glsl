@@ -84,56 +84,6 @@ vec4 bloomUp() {
     return vec4(bloomSafe(s.rgb), clamp(san(s.a), 0.0, 16.0));
 }
 
-#if BLOOM_BLEND_PASS && FLARE_ENABLED
-// Flare TIDAK menyalin gambar: cari dulu pusat dan kekuatan sumber paling terang, lalu gambar lingkaran lembut.
-// toExp = pengali dari warna pra-eksposur ke terang sesudah eksposur.
-vec3 flareFind(float toExp, out vec2 pos) {
-    vec3 col = vec3(0.0);
-    pos = vec2(0.0);
-    float total = 0.0;
-    float peak = 0.0;
-    for (int y = 0; y < 5; y++) {
-        for (int x = 0; x < 8; x++) {
-            vec2 uv = (vec2(float(x), float(y)) + 0.5) / vec2(8.0, 5.0);
-            vec4 t = bloomTap(uv * ViewportScale.xy);
-            vec3 c = bloomSafe(t.rgb) / max(san(t.a), 1.0);
-            float e = max(luminance(c) * toExp - FLARE_THRESHOLD, 0.0);
-            float w = e * e;
-            pos += uv * w;
-            col += c * toExp * w;
-            total += w;
-            peak = max(peak, e);
-        }
-    }
-    if (total <= 1e-6) return vec3(0.0);
-    pos /= total;
-    col /= total;
-    col /= max(max(col.r, max(col.g, col.b)), 1e-4);   // hanya warnanya
-    return col * (peak / (peak + 2.0));                // naik halus, tidak pernah lewat 1
-}
-
-float flareDisc(vec2 p, vec2 centre, float radius) {
-    float d = length(p - centre) / radius;
-    return exp(-d * d * 2.0);                          // tepi sangat lembut, tanpa garis
-}
-
-vec3 lensFlare(vec2 uvn, float toExp) {
-    vec2 src;
-    vec3 col = flareFind(toExp, src);
-    if (max(col.r, max(col.g, col.b)) <= 0.0) return vec3(0.0);
-    vec2 asp = vec2((ViewportScale.z * ViewportScale.x) / max(ViewportScale.w * ViewportScale.y, 1.0), 1.0);
-    vec2 p = (uvn - 0.5) * asp;
-    vec2 s = (src - 0.5) * asp;
-    vec3 f = vec3(0.9, 0.95, 1.0) * flareDisc(p, s * -0.45, 0.10) * 0.50
-           + vec3(1.0, 0.85, 0.7) * flareDisc(p, s * -0.90, 0.18) * 0.30
-           + vec3(0.7, 0.85, 1.0) * flareDisc(p, s * -1.50, 0.28) * 0.20
-           + vec3(1.0, 0.9, 0.8) * flareDisc(p, s * 0.45, 0.06) * 0.35;
-    float ring = (length(p) - 0.48) / 0.10;
-    f += exp(-ring * ring) * flareDisc(p, -s, 0.60) * 0.15;
-    return col * f;
-}
-#endif
-
 void main() {
     vec4 b = bloomUp();
 #if BLOOM_BLEND_PASS
@@ -150,10 +100,6 @@ void main() {
         float l = luminance(glow) * toExp;
         glow *= max(l - BLOOM_THRESHOLD, 0.0) / max(l, 1e-4);   // hanya yang terang di layar
         base += max(glow - base * 0.5, vec3(0.0)) * (BLOOM_STRENGTH * amount * adapt);
-#endif
-#if FLARE_ENABLED
-        vec3 fl = lensFlare(v_texcoord0 / max(ViewportScale.xy, vec2(1e-4)), toExp);
-        base += fl * (FLARE_STRENGTH * amount / max(toExp, 1e-4));
 #endif
     }
 #if BLOOM_DEBUG

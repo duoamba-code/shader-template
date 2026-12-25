@@ -17,6 +17,10 @@ uniform vec4 VolumeNearFar;
 uniform vec4 WorldOrigin;
 uniform mat4 u_invViewProj;
 uniform mat4 u_proj;
+uniform vec4 CameraUnderwaterAndWaterSurfaceBiasAndFalloff;
+
+SAMPLER2D(s_ScreenSpaceWaterFrontFaceDepthAndNormal);
+SAMPLER2D(s_ScreenSpaceWaterBackFaceDepthAndNormal);
 
 IMAGE2D_ARRAY_RO(s_CascadedShadowBuffer, r32f);
 IMAGE2D_ARRAY_WO(s_ScatteringBufferOut, rgba16f);
@@ -24,6 +28,8 @@ IMAGE2D_ARRAY_WO(s_ScatteringBufferOut, rgba16f);
 #include "lib/common.glsl"
 #include "lib/haze.glsl"
 #include "lib/froxel_utils.glsl"
+
+#define WATER_SHAFT_EXT 0.15
 
 void main() {
     ivec3 xyz = ivec3(gl_GlobalInvocationID);
@@ -41,6 +47,21 @@ void main() {
         float sigma = FOG_EXT_BASE * BLOCK_METERS * exp(-altM / FOG_HEIGHT) * slant;   // per blok
         float lit = clamp(imageLoad(s_CascadedShadowBuffer, xyz).r, 0.0, 1.0);
         cell = vec4(sigma * lit, 0.0, 0.0, sigma);
+
+        // sel di badan air (deteksi sama dengan Mirai): r, a = 0; g = cahaya matahari di air
+#if TRANSPILE_TARGET__GLSL
+        ivec2 wc = ivec2(xyz.xy);
+#else
+        ivec2 wc = ivec2(xyz.x, int(VolumeDimensions.y) - xyz.y);
+#endif
+        vec2 ff = texelFetch(s_ScreenSpaceWaterFrontFaceDepthAndNormal, wc, 0).rg;
+        float waterDist = uvw.z - ff.r;
+        float water = smoothstep(-0.5, 0.5, (waterDist * VolumeDimensions.z * ff.g
+            - CameraUnderwaterAndWaterSurfaceBiasAndFalloff.y) / CameraUnderwaterAndWaterSurfaceBiasAndFalloff.z);
+        if (water >= 0.0 && waterDist >= 0.0) water = 0.0;
+        if (CameraUnderwaterAndWaterSurfaceBiasAndFalloff.x > 0.0) water = 1.0 - water;
+        float shaft = lit * exp(-length(worldPos) * WATER_SHAFT_EXT) * slant;
+        cell = mix(cell, vec4(0.0, shaft, 0.0, 0.0), clamp(water, 0.0, 1.0));
     }
     imageStore(s_ScatteringBufferOut, xyz, cell);
 }

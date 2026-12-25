@@ -92,7 +92,8 @@ vec3 kelvinTint(float T, float wb) {
 #define VOL_SHAFT_BOOST 3.0                // Kejelasan berkas froxel vanilla (1 = sama kuat dengan fisiknya)
 #define VOL_RAIN_FADE_END 0.20             // fix 186: nilai hujan engine (1 - SunColor.r) di mana froxel engine sudah MATI. Engine punya kabut hujannya sendiri di froxel; kabut hujan pack
                                            // (rainFogAmount) sudah ada: keduanya bersamaan = kabut dobel (putih menyilaukan saat masuk hujan). 0 = froxel tetap menyala saat hujan
-#define VOL_DUSK_KEEP 0.15                 // fix 192: sisa froxel engine saat matahari di horizon (1 = seperti dulu, 0 = hanya kabut pack)
+#define VOL_HORIZON_OFF 0.25               // fix 199: |SunDir.y| di bawah ini froxel engine MATI (subuh / senja)
+#define VOL_HORIZON_FULL 0.50              // di atas ini froxel penuh
 #define VOL_AERIAL_SUN 0.25                // Sisa pendar matahari kabut jarak di depan benda saat froxel aktif (1 = penuh)
 #define VOL_STRENGTH 0.11                  // Terang berkas cahaya
 
@@ -172,11 +173,14 @@ vec3 kelvinTint(float T, float wb) {
 #define DIRECT_DIFFUSE_ORENNAYAR 1         // 1 = Oren-Nayar (permukaan kasar lebih rata), 0 = Lambert
 #define ORENNAYAR_ROUGHNESS 1.0            // pengali kekasaran untuk Oren-Nayar
 #define BLOOM_ENABLED 1
-#define BLOOM_STRENGTH 0.18               // kekuatan limpahan cahaya (0.10 halus, 0.35 kuat)
+#define BLOOM_STRENGTH 0.12                // kekuatan pada slider 50%
+#define BLOOM_THRESHOLD 0.70               // terang SESUDAH eksposur yang mulai berpendar (naik = bloom makin sedikit)
+#define BLOOM_REF_LUM 2.5                  // luminansi siang terang
+#define BLOOM_ADAPT 0.35                   // adegan gelap = bloom lebih kuat, silau = lebih lemah (0 = mati)
+#define BLOOM_DEBUG 0                      // 1 = batang nilai BloomParams x y z w di kiri atas
 #define FLARE_ENABLED 1
-#define FLARE_STRENGTH 0.045               // ketipisan lens flare (0.02 nyaris tak terlihat, 0.10 jelas)
-#define FLARE_THRESHOLD 1.6                // hanya yang lebih terang dari ini yang memicu flare (abu tengah = 0.18)
-#define FLARE_DISPERSION 0.04              // pinggiran warna tipis; 0 = netral
+#define FLARE_STRENGTH 0.035               // kekuatan lens flare pada slider 50%
+#define FLARE_THRESHOLD 2.5                // hanya sumber seterang ini (sesudah eksposur) yang memicu flare
 #define SSAO_ENABLED 1
 #define SSAO_SAMPLES 8                     // 6 = lebih ringan, 12 = lebih halus
 #define SSAO_RADIUS 0.9                    // jangkauan (blok)

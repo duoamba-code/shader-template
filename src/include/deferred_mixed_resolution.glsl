@@ -607,7 +607,7 @@ void main() {
     float volKeep = 1.0 - smoothstep(0.01, max(VOL_RAIN_FADE_END, 0.02), 1.0 - clamp01(SunColor.r));
     if (VOL_RAIN_FADE_END <= 0.0) volKeep = 1.0;
     // fix 192: matahari rendah (subuh / senja) = engine punya kabut tebalnya sendiri di froxel, dobel dengan kabut pack. Dipudarkan seperti saat hujan.
-    volKeep *= mix(VOL_DUSK_KEEP, 1.0, smoothstep(0.08, 0.45, abs(SunDir.y)));
+    volKeep *= smoothstep(VOL_HORIZON_OFF, VOL_HORIZON_FULL, abs(SunDir.y));   // fix 199: mati total saat matahari <-> bulan berganti
     bool froxelData = VOL_USE_FROXEL == 1 && volOn && volKeep > 0.001 && VolumeDimensions.z > 1.0 && textureSize(s_ScatteringBuffer, 0).x > 1;
     // semua berkas (bayangan + berkas awan) hanya jalan kalau ada sumber penghalang
     bool raysActive = froxelData || (volOn && VOL_FALLBACK == 1);

@@ -719,13 +719,19 @@ void main() {
             // lux engine -> satuan cahaya shader ini
             float lux = DirectionalLightSourceDiffuseColorAndIlluminance.w;
             float sunLight = dot(DirectionalLightSourceWorldSpaceDirection.xyz, SunDir.xyz) > 0.0 ? 10.0 : 0.1;
-            float toScene = lux > 1e-3 ? sunLight / lux : 1.0;
+            // fix 198: dulu lux ~0 (subuh, ganti matahari <-> bulan) memberi pengali 1.0 atau ribuan = silau / kedip
+            float toScene = sunLight / max(lux, 1e-3) * smoothstep(1e-3, 1e-2, lux);
             vec3 fogRgb = max(san(fog.rgb), vec3(0.0));
             if (VOL_FROXEL_TINT_GUARD > 0.0) {
                 vec3 sunTint = v_absorbColor / max(luminance(v_absorbColor), 1e-4);
                 fogRgb = min(fogRgb, sunTint * (luminance(fogRgb) * VOL_FROXEL_TINT_GUARD));
             }
-            volFog = vec4(fogRgb * (toScene * VOL_SHAFT_BOOST * volKeep), mix(1.0, clamp01(san(fog.a)), volKeep));
+            vec3 shaft = fogRgb * (toScene * VOL_SHAFT_BOOST * volKeep);
+            // fix 198: batas lembut memakai terang langit pack (berubah halus sepanjang hari), lebih kecil untuk benda dekat
+            float cap = max(luminance(skyIrradiance(gLig)) * INV_PI * VOL_FROXEL_MAX, VOL_FROXEL_MIN_CAP)
+                * mix(0.2, 1.0, 1.0 - exp(-viewDepth / 48.0));
+            shaft /= 1.0 + luminance(shaft) / cap;
+            volFog = vec4(shaft, mix(1.0, clamp01(san(fog.a)), volKeep));
             outColor = max(san(outColor), vec3(0.0)) * volFog.a + volFog.rgb;
         }
 #endif

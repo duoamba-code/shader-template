@@ -103,6 +103,24 @@ vec4 getReflectedColor(vec4 hit) {
     return ssrSan(vec4(texture(s_RasterColor, prevUV).rgb, hit.w));
 }
 
+// fix 198: satu titik yang jauh lebih terang dari 4 tetangganya (firefly) dibatasi ke tetangga paling terang
+#define SSR_FIREFLY_MAX 1.25   // 1 = paling ketat
+#define SSR_FIREFLY_PX 1.5     // jarak tetangga (piksel)
+vec4 despeckleReflection(vec4 hit, vec4 c) {
+    if (hit.w < 0.0) return c;
+    float depth = sampleDepth(s_GbufferDepth, hit.xy);
+    vec2 uv = getPreviousUV(vec3(hit.xy * 2.0 - 1.0, depth));
+    vec2 o = SSR_FIREFLY_PX / vec2(textureSize(s_RasterColor, 0));
+    float m = 0.0;
+    m = max(m, luminance(san(texture(s_RasterColor, uv + vec2(o.x, 0.0)).rgb)));
+    m = max(m, luminance(san(texture(s_RasterColor, uv - vec2(o.x, 0.0)).rgb)));
+    m = max(m, luminance(san(texture(s_RasterColor, uv + vec2(0.0, o.y)).rgb)));
+    m = max(m, luminance(san(texture(s_RasterColor, uv - vec2(0.0, o.y)).rgb)));
+    float l = luminance(c.rgb);
+    c.rgb *= min(1.0, m * SSR_FIREFLY_MAX / max(l, 1e-6));
+    return c;
+}
+
 // Quality floors: the engine values (SSRRayMarchingParams) are tuned for a cheap vanilla pass; below these the picture gets noisy / full of holes.
 #define SSR_TEMPORAL_ENABLED 1  // fix 112 set 0 (raw result): the hit / no hit decision of every pixel changes with the sub pixel jitter of the camera every frame, so the reflection
                                 // twitched (kedut). 1 = history + clamp, with the weight of the new frame adapting to the motion (below)
@@ -375,7 +393,7 @@ void main() {
 
 #if SSR_GET_REFLECTED_COLOR_PASS
     vec4 hitData = texture(s_InputTexture, v_texcoord0);
-    vec4 reflColor = getReflectedColor(hitData);
+    vec4 reflColor = despeckleReflection(hitData, getReflectedColor(hitData));
     vec4 history = reflColor;
 
     // a pixel without a hit has no reflection: nothing to resolve (the old resolve blended it with its neighbours, ghosts and speckles)

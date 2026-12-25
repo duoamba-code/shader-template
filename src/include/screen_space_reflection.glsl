@@ -140,7 +140,7 @@ vec4 despeckleReflection(vec4 hit, vec4 c) {
 #define SSR_REFINE_MIN 5         // binary search steps (fix 117: 8 -> 5; only the last SSR_REFINE_SURFACE of them read the 4 texel surface depth, the first ones one texel)
 #define SSR_REFINE_SURFACE 2
 #define SSR_STRIDE_MAX_PX 1.5    // first stride, in pixels
-#define SSR_FAR_HIT_MIN 48.0     // fix 153: on a miss, one sample along the ray at infinity; geometry farther than this (blocks) counts as a hit
+#define SSR_FAR_HIT_MIN 24.0     // fix 153: on a miss, one sample along the ray at infinity; geometry farther than this (blocks) counts as a hit
 #define SSR_MAX_VIEW_DIST 128.0  // blocks: farther pixels get no SSR (a few pixels on the screen, the cost of a whole ray each)
 #define SSR_REACH_MAX 480.0      // strides: longest ray (was 800)
 // STRETCH: instead of a hole where the ray passes behind an object (thin tree, post, edge: the crossing is rejected), the object's colour is STRETCHED over the gap.
@@ -153,6 +153,10 @@ vec4 despeckleReflection(vec4 hit, vec4 c) {
 #define SSR_SKIN_TRIES 1         // at most this many second chances per ray (cost)
 #define SSR_FACING_START 0.35    // hit normals pointing along the ray (back faces) lose confidence from this dot product ...
 #define SSR_FACING_LOSS 0.6      // ... down to 1 - this share (the engine formula went to 0: leaves with an up normal under a ray that goes up became holes)
+#define SSR_MIRAI 1
+#define SSR_MIRAI_STEPS 50
+#define SSR_MIRAI_REFINE 4
+#define SSR_MIRAI_THICKNESS 1.0  // kecil = lebih sedikit tarikan / garis, tetapi lebih banyak lubang
 #define SSR_JITTER 1             // fixed per pixel offset of the steps: what is left of the bands becomes fine grain (no flicker)
 #define SSR_THICKNESS_MIN 0.08   // floor of the thickness (share of the depth)
 #define SSR_WATER_WAVE 1.0       // share of the wave slope the SSR ray sees (< 1 = calmer reflection)
@@ -248,80 +252,44 @@ void main() {
     float tExit = clamp(min(min(tx, ty), tz), 0.0, 4096.0);
     float tEnd = max(min(tExit, SSR_REACH_MAX), 1.0);   // end fade stays inside the march
     float stride = max(1.0, tEnd / float(SSR_STEPS_MAX));
-    // linear search; a crossing is refined at once and REJECTED if the ray only passed behind an object, then the march goes on
-    float thickness = max(SSRFadingParamsAndThickness.w, SSR_THICKNESS_MIN);
     bool found = false;
     float hitT = 0.0;
-    float beforeT = 0.0;
     vec3 foundCoord = vec3(0.0);
-    bool wasBehind = false;
-    float t = 0.0;
-#if SSR_JITTER
-    float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-#else
-    float jitter = 1.0;
-#endif
-    int skinTries = 0;
-    bool hasCand = false;
-    float candT = 0.0;
-    float candRatio = 1.0;
-    vec3 candCoord = vec3(0.0);
-    for (int i = 1; i <= SSR_STEPS_MAX + 1; i++) {
-        t += stride;
-        float ts = min(t + (jitter - 1.0) * stride, tEnd);    // jitter as wide as the stride, near and far
-        vec3 posSS = rayStartSS + rayStepSS * ts;
-        float rayLinearDepth = projToLinearDepth(posSS.z);
-        float sceneLinearDepth = projToLinearDepth(sampleDepth(s_GbufferDepth, posSS.xy));
-        // the ray went from in front of the scene to behind it. The old test compared the previous ray depth with the scene depth of the
-        // CURRENT pixel: on surfaces seen at a slant it failed for whole runs of pixels (stripes). The thickness is tested after refining.
-        bool isBehind = sceneLinearDepth <= rayLinearDepth;
-        bool crossing = isBehind && !wasBehind;
-        // second chance: the ray passed behind a silhouette (crossing rejected) and now runs behind a surface that it touches within a thin skin.
-        // Without it a ray that went behind one object could never hit the next one (no front -> behind change): holes behind every pole / tree trunk.
-        bool skin = isBehind && wasBehind && skinTries < SSR_SKIN_TRIES
-            && (rayLinearDepth - sceneLinearDepth) < abs(sceneLinearDepth) * SSR_BEHIND_SKIN;
-        if (crossing || skin) {
-            if (skin) skinTries++;
-            float lo = beforeT;
-            float hi = ts;
-            for (int k = 0; k < binarySteps; k++) {
+    float stretchK = 1.0;
+#if SSR_MIRAI
+    // fix 208: pencarian sinar cara Mirai (bambosan, MIT: LICENSE_MIRAI). Tumbukan pertama dalam ketebalan diterima, tanpa penolakan
+    // "di belakang benda" yang dulu membuat pantulan putus-putus. Ketebalan relatif terhadap kedalaman (0..1).
+    const mat4 bayer = mat4(
+        vec4(0.0, 12.0, 3.0, 15.0), vec4(8.0, 4.0, 11.0, 7.0),
+        vec4(2.0, 14.0, 1.0, 13.0), vec4(10.0, 6.0, 9.0, 5.0));
+    float dither = bayer[int(gl_FragCoord.x) % 4][int(gl_FragCoord.y) % 4] / 16.0;
+    float mStride = max(1.0, tEnd / float(SSR_MIRAI_STEPS));
+    float prevRay = projToLinearDepth(rayStartSS.z);
+    float prevT = 0.0;
+    for (int i = 1; i <= SSR_MIRAI_STEPS; i++) {
+        float t = mStride * (float(i) + dither);
+        if (t > tEnd) break;
+        vec3 p = rayStartSS + rayStepSS * t;
+        float ray = projToLinearDepth(p.z);
+        float scene = projToLinearDepth(sampleDepth(s_GbufferDepth, p.xy));
+        float thick = (smoothstep(0.0, 0.005, scene) * 0.9 + 0.1) * SSR_MIRAI_THICKNESS;
+        if (scene <= ray && prevRay <= scene * (1.0 + thick)) {
+            float lo = prevT;
+            float hi = t;
+            for (int k = 0; k < SSR_MIRAI_REFINE; k++) {   // di Mirai dikomentari; di sini beberapa langkah supaya tidak bergerigi
                 float mid = (lo + hi) * 0.5;
-                vec3 p = rayStartSS + rayStepSS * mid;
-                // the first steps only need to know on which side the surface is: ONE texel; the last ones refine on the interpolated surface
-                float sdm = (k < binarySteps - SSR_REFINE_SURFACE) ? projToLinearDepth(sampleDepth(s_GbufferDepth, p.xy)) : ssrSurfaceDepth(p.xy);
-                if (projToLinearDepth(p.z) > sdm) hi = mid;
+                vec3 m = rayStartSS + rayStepSS * mid;
+                if (projToLinearDepth(sampleDepth(s_GbufferDepth, m.xy)) <= projToLinearDepth(m.z)) hi = mid;
                 else lo = mid;
             }
-            vec3 p = rayStartSS + rayStepSS * hi;
-            float sd = ssrSurfaceDepth(p.xy);
-            float pen = abs(projToLinearDepth(p.z) - sd);
-            if (pen <= abs(sd) * thickness) {
-                found = true;
-                hitT = hi;
-                foundCoord = p;
-                break;
-            }
-#if SSR_STRETCH
-            // rejected (the ray went behind a thin object): remember the FIRST one, it is the surface the ray passed behind
-            if (!hasCand) {
-                hasCand = true;
-                candT = hi;
-                candCoord = p;
-                candRatio = pen / max(abs(sd), 1e-4);
-            }
-#endif
+            found = true;
+            hitT = hi;
+            foundCoord = rayStartSS + rayStepSS * hi;
+            foundCoord.z = sampleDepth(s_GbufferDepth, foundCoord.xy);
+            break;
         }
-        if (ts >= tEnd) break;
-        beforeT = ts;
-        wasBehind = isBehind;
-    }
-    float stretchK = 1.0;
-#if SSR_STRETCH
-    if (!found && hasCand && candRatio < SSR_STRETCH_RATIO) {
-        found = true;
-        hitT = candT;
-        foundCoord = candCoord;
-        stretchK = mix(1.0, SSR_STRETCH_CONF, smoothstep(0.0, SSR_STRETCH_RATIO, candRatio));
+        prevRay = ray;
+        prevT = t;
     }
 #endif
     // fix 153: distant mountains. The march missed: look ONCE where the ray ends up at infinity; far geometry there is the reflection.
@@ -329,7 +297,7 @@ void main() {
         vec2 farUv = (viewToProj(reflectedView * 10000.0, u_proj) * vpScale).xy;
         if (all(greaterThan(farUv, vec2(0.0))) && all(lessThan(farUv, vpScale.xy))) {
             float farDepth = sampleDepth(s_GbufferDepth, farUv);
-            if (farDepth < 1.0 && abs(projToLinearDepth(farDepth)) > SSR_FAR_HIT_MIN) {
+            if (farDepth < 1.0 && length(projToView(vec3(farUv / vpScale.xy * 2.0 - 1.0, farDepth), u_invProj)) > SSR_FAR_HIT_MIN) {
                 found = true;
                 hitT = 0.0;
                 foundCoord = vec3(farUv, farDepth);

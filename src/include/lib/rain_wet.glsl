@@ -58,7 +58,7 @@ void applyRainWetness(float rainRaw, float skyLight, vec3 faceNormal, vec2 world
     gWetPuddle = 0.0;
     gWetPool = 0.0;
     gWetFilm = 0.0;
-    float wet = rainAmount(rainRaw) * wetSkyGate(skyLight);
+    float wet = rainAmount(rainRaw) * wetSkyGate(skyLight) * RAIN_WETNESS;
     if (wet <= 0.0) return;
     float up = smoothstep(0.6, 0.95, faceNormal.y);
     float film = wet * mix(WET_WALL, 1.0, up) * smoothstep(-0.6, -0.1, faceNormal.y);
@@ -78,6 +78,7 @@ void applyRainWetness(float rainRaw, float skyLight, vec3 faceNormal, vec2 world
         pud = max(pud, crevice);
         mirror = smoothstep(WET_MIRROR_START, 1.0, wet) * up;
     }
+    pud *= RAIN_PUDDLE_AMOUNT;
     gWetPool = pud;
     gWetPuddle = max(pud, mirror * WET_MIRROR);
     // gelap: satu kali saja

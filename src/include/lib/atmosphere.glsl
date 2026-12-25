@@ -171,10 +171,17 @@ vec3 atmosMarch(float hKm, vec3 rd, vec3 sd, float tmax, int ns, out vec3 T, out
         + 10.0 * sF * pF * (1.0 - 0.9 * gWet) + sA * skyIrradiance(sd) / (2.0 * PI);
 }
 
+// fix 208: abu-abu hujan diwarnai transmitansi matahari (luminansi tetap): siang netral, senja hangat, malam netral
+vec3 rainTint() {
+    vec3 t = atmSunT(max(gCamAlt, 1.0) * 0.001, max(gLig.y, 0.0));
+    t = min(t / max(luminance(t), 1e-3), vec3(2.0));
+    return mix(vec3(1.0), t, RAIN_SUN_TINT * smoothstep(-0.05, 0.10, gLig.y));
+}
+
 // hujan: warna hamburan memudar ke abu-abu (sama untuk langit dan kabut)
-vec3 atmRain(vec3 c, float wet) { return mix(c, vec3(luminance(c)) * RAIN_SKY_DIM, wet * 0.85); }
+vec3 atmRain(vec3 c, float wet) { return wet > 0.0 ? mix(c, rainTint() * (luminance(c) * RAIN_SKY_DIM), wet * 0.80) : c; }
 // kabut hujan: abu-abu seperti langit, tetapi lebih terang (RAIN_FOG_DIM): benda jauh larut ke putih kelabu
-vec3 atmRainFog(vec3 c, float wet) { return mix(c, vec3(luminance(c)) * RAIN_FOG_DIM, wet); }
+vec3 atmRainFog(vec3 c, float wet) { return wet > 0.0 ? mix(c, rainTint() * (luminance(c) * RAIN_FOG_DIM), wet) : c; }
 
 // bagian cahaya matahari yang sampai ke udara di depan benda (diisi pass yang punya shadow map)
 float gSunVis = 1.0;
@@ -218,7 +225,7 @@ float gRainFogOpen = 1.0;   // 0 = permukaan tertutup atap / gua (diisi pass akh
 // SATU warna untuk kabut dan langit hujan (menurut arah): benda jauh larut persis ke langit di belakangnya
 vec3 rainFogColor(vec3 rd) {
     float k = mix(RAIN_HORIZON_LIGHT, RAIN_ZENITH_LIGHT, smoothstep(0.0, 0.6, rd.y));
-    return vec3(luminance(skyIrradiance(gLig)) * INV_PI * SKY_BRIGHT * k) + ATM_AIRGLOW;
+    return rainTint() * (luminance(skyIrradiance(gLig)) * INV_PI * SKY_BRIGHT * k) + ATM_AIRGLOW;
 }
 float rainFogAmount(float dist) {
     float d = max(dist - RAIN_NEAR_FOG_START, 0.0);

@@ -303,7 +303,7 @@ void main() {
             // fix 165: tanah basah (bukan genangan, bukan logam) = Schlick dengan batas atas
             float filmK = gWetFilm * (1.0 - metalness);
             if (analyticSky && filmK > 0.0) {
-                float nv = clamp(dot(normal, -worldDir), 0.0, 1.0);
+                float nv = clamp(dot(normal, -worldDir), 0.12, 1.0);   // fix 208: tanpa tepi Fresnel terang di sudut sangat landai
                 float fw = WET_FILM_F0 + (WET_FILM_F_MAX - WET_FILM_F0) * pow(1.0 - nv, 5.0);
                 vec3 env = mix(reflSky, ssr.rgb, ssr.a) * occluder;
                 outColor = mix(outColor, env * fw, filmK);

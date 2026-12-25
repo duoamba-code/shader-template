@@ -15,7 +15,6 @@
                                       // MEDIUM YANG SAMA dipakai langit, kabut benda, pantulan, dan berkas cahaya (bayangan di haze ini)
 #define FOG_G 0.75
 #define SPACE_STEPS 10                // langkah march langit (HTML: 10); 6 - 8 kalau FPS turun
-#define AERIAL_STEPS 5                // langkah march kabut benda (HTML: 5)
 #define ATM_AIRGLOW vec3(0.0015, 0.0024, 0.0042)
 #define ATM_MOON_TINT kelvinTint(MOON_KELVIN, 5778.0)
 
@@ -234,16 +233,96 @@ float rainFogAmount(float dist) {
 }
 float rainSkyCover(vec3 rd) { return gWet * 0.85 * (1.0 - RAIN_CLOUD_DETAIL * smoothstep(0.10, 0.55, rd.y)); }
 
+// ---- Kabut benda: integral hamburan tunggal tanpa march (fix 211) ----------------------------------------------------
+// 1. Optical depth bentuk tertutup: kepadatan exp(-h/H) pada ketinggian yang berubah linear sepanjang sinar.
+// 2. Hamburan: kuadratur Gauss dalam ruang transmitansi (titik mengikuti letak cahaya benar-benar dihamburkan).
+// 3. Bobot dinormalkan sehingga total hamburan = Ta - Tb (kekekalan energi).
+float gAerSd = 0.0;   // dot(arah pandang, matahari)
+#define AER_BR vec3(36.888, 85.86, 210.516)
+#define AER_BO vec3(4.134, 11.96316, 0.5406)
+
+struct AerRay { float h0, mu, fogExt, fogH, own, ownKm; bool moon; };
+struct AerSum { vec3 R, M, F, A, mR, mM, mF, mA; };
+
+float aerHeight(AerRay a, float t) {   // ketinggian di planet bulat; bentuk ini stabil di presisi float
+    float r = 6360.0 + a.h0, n = t * (2.0 * r * a.mu + t);
+    return a.h0 + n / (sqrt(max(r * r + n, 0.0)) + r);
+}
+// rata-rata exp(-max(h, 0) / H) untuk h linear dari h0 ke h1
+float aerMean(float h0, float h1, float H) {
+    if (abs(h1 - h0) < 1e-3) return exp(-max(0.5 * (h0 + h1), 0.0) / H);
+    float g0 = h0 < 0.0 ? h0 : H * (1.0 - exp(-h0 / H));
+    float g1 = h1 < 0.0 ? h1 : H * (1.0 - exp(-h1 / H));
+    return (g1 - g0) / (h1 - h0);
+}
+vec3 aerTau(AerRay a, float t) {
+    float h = aerHeight(a, t), k = min(t, a.ownKm);
+    float tR = t * aerMean(a.h0, h, 8.0);
+    float tM = t * aerMean(a.h0, h, 1.836) * MIE_HAZE;
+    float tF = a.fogExt * (t * aerMean(a.h0, h, a.fogH) - a.own * k * aerMean(a.h0, aerHeight(a, k), a.fogH));
+    float dO = max(0.0, 1.0 - abs(aerHeight(a, 0.5 * t) - 25.0) / 15.0);
+    return (AER_BR * tR + vec3(146.916 * tM) + AER_BO * (t * dO)) / 6360.0 + vec3(tF);
+}
+void aerPoint(AerRay a, float t, float weight, float fogKeep, inout AerSum s, inout vec3 got) {
+    float h = aerHeight(a, t), hc = max(h, 0.0);
+    float dR = exp(-hc / 8.0), dM = exp(-hc / 1.836) * MIE_HAZE, dO = max(0.0, 1.0 - abs(hc - 25.0) / 15.0);
+    float dF = a.fogExt * exp(-hc / a.fogH) * fogKeep;
+    vec3 v = exp(-aerTau(a, t)) * weight;
+    got += v * ((AER_BR * dR + vec3(146.916 * dM) + AER_BO * dO) / 6360.0 + vec3(dF));
+    float r = 6360.0 + h;
+    float muL = ((6360.0 + a.h0) * gLig.y + t * gAerSd) / r;   // cosinus matahari terhadap zenit di titik ini
+    vec3 vs = v * atmSunT(hc, muL);
+    s.R += vs * dR; s.M += vs * dM; s.F += vs * dF; s.A += v * dF;
+    if (a.moon) {
+        vec3 vm = v * atmSunT(hc, -muL);
+        s.mR += vm * dR; s.mM += vm * dM; s.mF += vm * dF; s.mA += v * dF;
+    }
+}
+// satu ruas [t0, t1] tanpa lompatan kepadatan; two = 2 titik Gauss, selain itu 1 titik
+void aerSegment(AerRay a, float t0, float t1, float fogKeep, bool two, inout AerSum total) {
+    vec3 tau0 = aerTau(a, t0), dTau = max(aerTau(a, t1) - tau0, vec3(0.0));
+    float sig = max(dTau.g / max(t1 - t0, 1e-6), 1e-4);
+    float q = 1.0 - exp(-sig * (t1 - t0));
+    AerSum s = AerSum(vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0));
+    vec3 got = vec3(0.0);
+    float u = q * (two ? 0.2113249 : 0.5);
+    aerPoint(a, t0 - log(1.0 - u) / sig, (two ? 0.5 : 1.0) * q / (sig * (1.0 - u)), fogKeep, s, got);
+    if (two) {
+        u = q * 0.7886751;
+        aerPoint(a, t0 - log(1.0 - u) / sig, 0.5 * q / (sig * (1.0 - u)), fogKeep, s, got);
+    }
+    vec3 k = exp(-tau0) * (vec3(1.0) - exp(-dTau)) / max(got, vec3(1e-9));
+    total.R += s.R * k; total.M += s.M * k; total.F += s.F * k; total.A += s.A * k;
+    total.mR += s.mR * k; total.mM += s.mM * k; total.mF += s.mF * k; total.mA += s.mA * k;
+}
+// cahaya terhambur dari satu sumber (matahari / bulan): fase sama dengan atmosMarch
+vec3 aerLight(vec3 rd, vec3 sd, float d, vec3 sR, vec3 sM, vec3 sF, vec3 sA) {
+    float mu = atmGeoMu(dot(dot(gPhaseRd, gPhaseRd) > 0.5 ? gPhaseRd : rd, sd), d), g2 = 0.9076 * 0.9076;
+    float pR = 3.0 / (16.0 * PI) * (1.0 + mu * mu);
+    float pM = (1.0 - g2) / (4.0 * PI * pow(1.0 + g2 - 2.0 * 0.9076 * mu, 1.5));
+    float pF = (1.0 - FOG_G * FOG_G) / (4.0 * PI * pow(1.0 + FOG_G * FOG_G - 2.0 * FOG_G * mu, 1.5));
+    return 10.0 * (sR * AER_BR * pR + sM * 133.56 * pM) / 6360.0
+        + 10.0 * sF * pF * (1.0 - 0.9 * gWet) + sA * skyIrradiance(sd) / (2.0 * PI);
+}
+
 // permukaan sejauh `dist` blok, dilihat ke arah rd
 vec3 atmAerial(vec3 color, vec3 rd, float dist) {
     float h = max(gCamAlt, 1.0) * 0.001, d = dist * BLOCK_METERS * 0.001;
-    vec3 T; float tg;
-    vec3 S = gSunVis * atmosMarch(h, rd, gLig, d, AERIAL_STEPS, T, tg);
-    float m = moonWeight(gLig);
-    if (m > 0.0) {
-        vec3 Tm;
-        S += m * ATM_MOON_TINT * atmosMarch(h, rd, -gLig, d, AERIAL_STEPS, Tm, tg);
+    float mw = moonWeight(gLig);
+    AerRay a = AerRay(h, rd.y, (FOG_EXT_BASE + FOG_EXT_RAIN * gWet) * 1000.0, fogHeightM() * 0.001,
+        gHazeOwn, gHazeOwn > 0.0 ? gHazeOwnKm : 0.0, mw > 0.0);
+    gAerSd = dot(rd, gLig);
+    AerSum s = AerSum(vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0));
+    // kabut di dalam jangkauan froxel milik froxel: sinar dipotong di sana (kepadatan melompat)
+    if (a.own > 0.0 && a.ownKm < d) {
+        aerSegment(a, 0.0, a.ownKm, 1.0 - a.own, false, s);
+        aerSegment(a, a.ownKm, d, 1.0, true, s);
+    } else {
+        aerSegment(a, 0.0, d, 1.0 - a.own, true, s);
     }
+    vec3 T = exp(-aerTau(a, d));
+    vec3 S = gSunVis * aerLight(rd, gLig, d, s.R, s.M, s.F, s.A);
+    if (a.moon) S += mw * ATM_MOON_TINT * aerLight(rd, -gLig, d, s.mR, s.mM, s.mF, s.mA);
     S += ATM_AIRGLOW * exp(-h / 20.0) * (vec3(1.0) - T);
     vec3 res = atmMist(color * T + atmRainFog(S, gWet) * SKY_BRIGHT, rd, dist * BLOCK_METERS, gCamAlt, gSunVis);
     // hujan: kabut atmosfer (lebih terang dari langit) DIGANTI kabut hujan, tidak ditumpuk

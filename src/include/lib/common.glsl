@@ -62,6 +62,8 @@
 #define VOL_FALLBACK 0                     //  1 = ray march per piksel kalau froxel PopulateVolume kosong (setting game tetap harus menyala)
 #define VOL_ON_SKY 1                       // 1 = berkas juga terlihat di langit
 #define VOL_SHAFT_BOOST 3.0                // Kejelasan berkas froxel vanilla (1 = sama kuat dengan fisiknya)
+#define VOL_RAIN_FADE_END 0.20             // fix 186: nilai hujan engine (1 - SunColor.r) di mana froxel engine sudah MATI. Engine punya kabut hujannya sendiri di froxel; kabut hujan pack
+                                           // (rainFogAmount) sudah ada: keduanya bersamaan = kabut dobel (putih menyilaukan saat masuk hujan). 0 = froxel tetap menyala saat hujan
 #define VOL_AERIAL_SUN 0.25                // Sisa pendar matahari kabut jarak di depan benda saat froxel aktif (1 = penuh)
 #define VOL_STRENGTH 0.11                  // Terang berkas cahaya
 
@@ -71,44 +73,53 @@
 #define RAIN_START 0.08                    // Nilai hujan engine di bawah ini = cerah
 #define RAIN_FULL 0.60                     // Nilai hujan engine di atas ini = hujan penuh (awan paling tebal)
 #define RAIN_CLOUD_TAU 7.0                 // Tebal optik awan hujan untuk matahari. Cahaya langsung = exp(-TAU x hujan). 7 = tersisa 0.1%
-#define RAIN_AMBIENT_MIN 1.0              // Cahaya langit yang tersisa di bawah awan paling tebal (kegelapan awan, 0..1)
+#define RAIN_AMBIENT_MIN 0.70              // Cahaya langit yang tersisa di bawah awan paling tebal (kegelapan awan, 0..1)
 #define RAIN_AMBIENT_DESAT 0.85            // Seberapa abu-abu cahaya langit saat hujan
 #define RAIN_SKY_DIM 0.45                  // Terang langit saat hujan (awan gelap)
 #define RAIN_FOG_DIM 0.62                  // Terang kabut hujan (kabut lebih terang dari langit dan tanah: kabut putih kelabu, bukan gelap)
 #define FOG_HEIGHT_RAIN_MUL 10.0           // Saat hujan kabut naik tinggi (tinggi skala x angka ini). Kabut hujan menutup sampai bukit, bukan hanya dekat laut
 #define FOG_EXT_RAIN 0.00025                // Tebal kabut hujan di udara / vol light (1/m)
 // kabut hujan jarak dekat (lapisan tersendiri, dalam BLOK)
-#define RAIN_NEAR_FOG_DENSITY 0.006        // kabut = (1 - exp(-jarak x ini))^2: 10% di 64 blok, 29% di 128, 47% di 192, 81% di 384
+#define RAIN_NEAR_FOG_DENSITY 0.0085        // kabut = (1 - exp(-jarak x ini))^2: 10% di 64 blok, 29% di 128, 47% di 192, 81% di 384
 #define RAIN_NEAR_FOG_START 0.0            // blok di depan kamera yang masih jernih
-#define RAIN_NEAR_FOG_MAX 0.85             // porsi kabut tertinggi (1 = benda jauh hilang total)
-#define RAIN_HORIZON_LIGHT 0.62            // terang kabut / langit di horizon
-#define RAIN_ZENITH_LIGHT 0.46             // terang langit hujan di atas kepala
-#define RAIN_CLOUD_DETAIL 0.65             // porsi bentuk awan yang tersisa di langit atas (0 = polos)
+#define RAIN_NEAR_FOG_MAX 0.92             // porsi kabut tertinggi (1 = benda jauh hilang total)
+#define RAIN_HORIZON_LIGHT 0.80            // terang kabut / langit di horizon
+#define RAIN_ZENITH_LIGHT 0.34             // terang langit hujan di atas kepala
+#define RAIN_CLOUD_DETAIL 0.85             // porsi bentuk awan yang tersisa di langit atas (0 = polos)
 // genangan mengikuti PBR
 #define WET_PBR_SHAPE 0.35                 // pengaruh relief / tekstur pada bentuk genangan (0 = noise saja)
 #define WET_CREVICE 0.75                   // air di celah, juga di luar genangan (0 = mati)
-#define AE_RAIN_BIAS 0.75                  // Terang gambar saat hujan (auto exposure menutup sebagian redupnya adegan)
-#define RAIN_POST_DESAT 0.18               // Warna gambar akhir memudar saat hujan (0 = tidak)
+#define AE_RAIN_BIAS 0.62                  // Terang gambar saat hujan (auto exposure menutup sebagian redupnya adegan)
+#define RAIN_POST_DESAT 0.12               // Warna gambar akhir memudar saat hujan (0 = tidak)
 #define RAIN_POST_TINT vec3(0.96, 0.99, 1.04) // Warna dingin kelabu saat hujan
 #define RAIN_STREAK_SKY 2.2                // Terang garis hujan
 #define RAIN_STREAK_ALPHA 0.55             // Jelasnya garis hujan
-#define WET_FILM_DARK 0.78                 // Gelapnya tanah basah (1 = tidak gelap)
-#define WET_FILM_ROUGH 0.45                // Roughness permukaan basah x angka ini (kecil = lebih licin)
-#define WET_FILM_F0 0.06                   // Pantulan dasar permukaan basah (bukan logam), naik dari 0.04
-#define WET_PUDDLE_DARK 0.55               // Gelapnya genangan
+// fix 188: gelap basah = pangkat warna (gamma), dipakai SATU kali. Area gelap makin pekat, area terang hampir tetap.
+#define WET_FILM_DARK_POW 0.35             // 0 = tidak gelap; 0.5 -> 0.39 saat basah penuh
+#define WET_PUDDLE_DARK_POW 0.35           // tambahan di genangan
+#define WET_WALL 0.70                      // porsi basah dinding (atas = 1, bawah = 0)
+#define WET_FLATTEN 0.90                   // normal map rata saat basah (mengikuti film^4)
+#define WET_MIRROR 0.60                    // lapisan air saat basah penuh: pantulan SSR + awan di tanah (0 = hanya genangan)
+#define WET_MIRROR_START 0.45              // lapisan air mulai muncul di nilai hujan ini (0..1)
+#define WET_MIRROR_ROUGH 0.10              // roughness saat lapisan air penuh
+#define WET_FILM_SSR_GAIN 1.8              // kekuatan pantulan benda di lapisan air (kali Fresnel)
+// pass indirect perlu tahu apakah pass akhir menggambar pantulan basah
+#define PBR_CLOUD_REFL 1
+#define WET_FILM_ROUGH 0.32                // Roughness permukaan basah x angka ini (kecil = lebih licin)
+#define WET_FILM_F0 0.07                   // Pantulan dasar permukaan basah (bukan logam), naik dari 0.04
 #define WET_PUDDLE_F0 0.08                 // Pantulan (Fresnel dasar) genangan
-#define WET_PUDDLE_F_MAX 0.70              // Fresnel tertinggi pantulan langit di genangan (sudut landai)
+#define WET_PUDDLE_F_MAX 0.80              // Fresnel tertinggi pantulan langit di genangan (sudut landai)
 #define WET_PUDDLE_SSR 0.90                // Kekuatan pantulan benda (SSR) di genangan
-#define WET_FILM_F_MAX 0.30                // Fresnel tertinggi tanah basah di luar genangan
+#define WET_FILM_F_MAX 0.45                // Fresnel tertinggi tanah basah di luar genangan
 #define WET_PUDDLE_TILE 32.0               // Blok per satu petak fbm genangan (besar = genangan lebih lebar)
-#define WET_PUDDLE_LEVEL 0.47              // Batas fbm: kecil = genangan lebih banyak (0.52 = ~28% tanah)
+#define WET_PUDDLE_LEVEL 0.46              // Batas fbm: kecil = genangan lebih banyak (0.52 = ~28% tanah)
 #define WET_PUDDLE_SOFT 0.18               // Lembut tepi genangan (besar = tepi menyatu dengan tanah basah)
-#define WATER_RAIN_F0 0.06                 // Air saat hujan: pantulan dasar naik dari WATER_SURF_F0
+#define WATER_RAIN_F0 0.08                 // Air saat hujan: pantulan dasar naik dari WATER_SURF_F0
 #define WATER_RAIN_FRESNEL_POW 2.0         // Air saat hujan: eksponen Fresnel (kecil = pantulan lebih cepat naik)
 #define WATER_RAIN_FRESNEL_FULL 1.4        // Air saat hujan: lebih cepat jadi cermin penuh
 #define WATER_RAIN_TURBID 2.5              // Air saat hujan: tambahan kekeruhan (aliran air hujan), pengali di penuh hujan
 #define WATER_RAIN_DESAT 0.55              // Air saat hujan: warna hamburan memudar ke abu-abu
-#define WATER_RAIN_DIM 0.80                // Air saat hujan: terang hamburan
+#define WATER_RAIN_DIM 0.70                // Air saat hujan: terang hamburan
 
 // ---------------- BLOK: PBR dan relief ----------------
 #define POM_ENABLED 1                      // 1 = relief 3D (parallax) hidup

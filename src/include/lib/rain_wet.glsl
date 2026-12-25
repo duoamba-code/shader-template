@@ -4,7 +4,7 @@
 #define RAIN_WET_DEBUG 0         // 1 = area yang terdeteksi basah diwarnai biru (untuk tes)
 // (WET_PUDDLE_TILE / LEVEL / SOFT ada di common.glsl)
 #define WET_PUDDLE_ROUGH 0.05    // jangan 0: roughness 0 dianggap air oleh SSR
-// (WET_FILM_ROUGH / WET_FILM_DARK / WET_FILM_F0 ada di common.glsl)
+// (WET_FILM_* / WET_MIRROR_* ada di common.glsl)
 
 // worley dari atlas rand.png (layer 1, slice pertama 64 px): 4 texelFetch, tanpa hitungan noise
 #include "caustics_atlas.glsl"   // s_CausticsTexture + WorldOrigin
@@ -42,42 +42,57 @@ float wetPuddle(vec2 worldXZ, float shape) {
 
 // Hasil terakhir applyRainWetness di piksel ini (0..1), dibaca pass pantulan / indirect supaya genangan dan lapisan basah dibedakan
 // SECARA KONTINU (dulu: roughness < 0.35 dianggap genangan, jadi tanah basah biasa ikut jadi cermin putih dengan tepi keras)
-float gWetPuddle = 0.0;
+float gWetPuddle = 0.0;   // bobot pantulan (genangan ATAU lapisan air)
+float gWetPool = 0.0;     // genangan asli saja
 float gWetFilm = 0.0;
 bool gInWater = false;       // diisi pass sebelum applyRainDeferred: piksel di dalam badan air tidak dibasahi
-#define WET_METAL_DARK 0.35  // seberapa banyak diffuse hilang di permukaan yang memantulkan (0 = seperti fix 171)
-#define WET_GLOSS 0.25       // "metalness" tambahan saat basah: tanah basah di luar genangan ikut memantulkan SSR / awan (0 = mati)
+
+// satu pembagi untuk pass indirect (mengurangi) dan pass akhir (menambah): tidak dobel, tidak bolong
+float wetReflShare(float pk) { return smoothstep(0.08, 0.50, pk); }
+// satu gerbang skylight untuk basah DAN pantulannya
+float wetSkyGate(float skyLight) { return smoothstep(0.82, 0.93, skyLight); }
 
 // rainRaw = 1 - SunColor.r (nilai yang sama dengan kabut hujan / gWet)
 void applyRainWetness(float rainRaw, float skyLight, vec3 faceNormal, vec2 worldXZ, bool puddles,
     inout vec3 albedo, inout vec3 normal, inout float roughness, float metalness) {
     gWetPuddle = 0.0;
+    gWetPool = 0.0;
     gWetFilm = 0.0;
-    float wet = rainAmount(rainRaw) * smoothstep(0.86, 0.93, skyLight);
+    float wet = rainAmount(rainRaw) * wetSkyGate(skyLight);
     if (wet <= 0.0) return;
     float up = smoothstep(0.6, 0.95, faceNormal.y);
-    float film = wet * mix(0.5, 1.0, up);
+    float film = wet * mix(WET_WALL, 1.0, up) * smoothstep(-0.6, -0.1, faceNormal.y);
+    if (film <= 0.0) return;
     gWetFilm = film;
-    // PBR: bahan kasar berpori (menyerap, jadi gelap), bahan halus hampir tidak berubah warnanya
+    // PBR: bahan kasar berpori menyerap (gelap), bahan halus hampir tidak berubah
     float porous = smoothstep(0.15, 0.75, roughness);
     // "rendah" 0..1: celah = normal map miring dari muka blok, atau texel gelap (nat, sela batu)
     float tilt = clamp((1.0 - dot(normal, faceNormal)) * 6.0, 0.0, 1.0);
     float dark = clamp((0.40 - dot(albedo, vec3(0.299, 0.587, 0.114))) / 0.30, 0.0, 1.0);
     float low = 0.6 * tilt + 0.4 * dark;
-    albedo *= mix(1.0, WET_FILM_DARK, film * (1.0 - metalness) * mix(0.35, 1.0, porous));
+    float pud = 0.0;
+    float mirror = 0.0;
+    if (puddles && up > 0.0) {   // puddles = false untuk daun / tanaman
+        pud = wetPuddle(worldXZ, WET_PBR_SHAPE * (low - 0.3)) * wet * up;
+        float crevice = smoothstep(0.35, 0.80, low) * wet * up * WET_CREVICE;
+        pud = max(pud, crevice);
+        mirror = smoothstep(WET_MIRROR_START, 1.0, wet) * up;
+    }
+    gWetPool = pud;
+    gWetPuddle = max(pud, mirror * WET_MIRROR);
+    // gelap: satu kali saja
+    float k = (WET_FILM_DARK_POW * film * mix(0.35, 1.0, porous) + WET_PUDDLE_DARK_POW * pud) * (1.0 - metalness);
+    albedo = pow(max(albedo, vec3(0.0)), vec3(1.0 + k));
     roughness *= mix(1.0, WET_FILM_ROUGH, film);
-    if (!puddles || up <= 0.0) return;
-    float pud = wetPuddle(worldXZ, WET_PBR_SHAPE * (low - 0.3)) * wet * up;
-    float crevice = smoothstep(0.35, 0.80, low) * wet * up * WET_CREVICE;   // air di celah, di mana saja
-    pud = max(pud, crevice);
-    gWetPuddle = pud;
-    albedo *= mix(1.0, WET_PUDDLE_DARK, pud * (1.0 - metalness));
+    roughness = mix(roughness, min(roughness, WET_MIRROR_ROUGH), mirror);
     roughness = mix(roughness, WET_PUDDLE_ROUGH, pud);
-    normal = normalize(mix(normal, faceNormal, pud));   // air meratakan relief
+    // air mengisi celah: relief baru rata menjelang basah penuh
+    float f2 = film * film;
+    normal = normalize(mix(normal, faceNormal, max(pud, WET_FLATTEN * f2 * f2)));
 }
 
 // ---- Riak tetes hujan (prosedural, tanpa tekstur) ----
-#define RAIN_RIPPLE_STRENGTH 0.35   // 0 = mati
+#define RAIN_RIPPLE_STRENGTH 0.60   // 0 = mati
 #define RAIN_RIPPLE_CELL 0.55       // blok per satu titik tetes
 #define RAIN_RIPPLE_RATE 1.6        // tetes per detik per titik
 #ifndef TIME_UNIFORM
@@ -114,6 +129,7 @@ vec2 rainRipples(vec2 xz) {
 // Dipanggil di pass deferred (di sana SunColor terisi; di prepass G-buffer tidak). Harus di alur seragam (dFdx).
 void applyRainDeferred(inout vec4 data, inout vec3 normal, inout float roughness, float skyLight, vec3 worldPos) {
     gWetPuddle = 0.0;
+    gWetPool = 0.0;
     gWetFilm = 0.0;
 #if RAIN_WET_ENABLED
     vec3 faceN = cross(dFdx(worldPos), dFdy(worldPos));
@@ -127,18 +143,10 @@ void applyRainDeferred(inout vec4 data, inout vec3 normal, inout float roughness
     applyRainWetness(rain, skyLight, faceN, worldPos.xz - WorldOrigin.xz, !foliage,
         data.rgb, normal, roughness, unpackMetalness(data.a));
     float flatUp = smoothstep(0.8, 0.98, faceN.y);
-    float amt = (gWetPuddle + 0.3 * gWetFilm * (1.0 - gWetPuddle)) * flatUp / (1.0 + pxSize * 12.0);
+    float amt = (gWetPool + 0.3 * gWetFilm * (1.0 - gWetPool)) * flatUp / (1.0 + pxSize * 12.0);
     if (amt > 0.01) {
         vec2 r = rainRipples(worldPos.xz - WorldOrigin.xz) * (RAIN_RIPPLE_STRENGTH * amt);
         normal = normalize(normal + vec3(r.x, 0.0, r.y));
-    }
-    if (!foliage) {
-        float gloss = WET_GLOSS * gWetFilm * smoothstep(0.6, 0.95, faceN.y);
-        normal = normalize(mix(normal, faceN, gloss));
-        gWetPuddle = max(gWetPuddle, gloss);
-        // yang memantulkan harus lebih gelap di diffuse, supaya pantulan tidak tampak ditempel (data.rgb = ruang gamma)
-        float refl = max(gWetFilm * smoothstep(0.6, 0.95, faceN.y), smoothstep(0.08, 0.5, gWetPuddle));
-        data.rgb *= pow(1.0 - WET_METAL_DARK * refl, 1.0 / 2.2);
     }
 #if RAIN_WET_DEBUG
     data.rgb = mix(data.rgb, vec3(0.0, 0.3, 1.0), rainAmount(rain) * smoothstep(0.90, 0.97, skyLight));

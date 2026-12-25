@@ -332,7 +332,6 @@ SAMPLER2DARRAY(s_ScatteringBuffer);
 
 // Refleksi awan pada blok PBR. Langitnya ditambahkan DeferredIndirectSpecular; di sini hanya selisih awan,
 // karena pass ini pasti mem-bind rand.png.
-#define PBR_CLOUD_REFL 1
 #define PBR_CLOUD_REFL_MAX_ROUGH 0.35   // lebih kasar dari ini: tidak dihitung
 #define METAL_REFL_MAX_ROUGH 0.60       // logam: pantulan benda / awan sampai roughness ini (bukan logam: PBR_CLOUD_REFL_MAX_ROUGH)
 
@@ -344,7 +343,7 @@ vec3 pbrCloudReflection(vec4 data, vec3 n, float roughness, float rawRough, floa
     float pk = gWetPuddle;
     bool puddle = pk > 0.08;
     if (!puddle && (roughness >= mix(PBR_CLOUD_REFL_MAX_ROUGH, METAL_REFL_MAX_ROUGH, metal) || (rawRough >= PBR_CLOUD_REFL_MAX_ROUGH && metal < 0.5))) return vec3(0.0);
-    float occluder = linearstep(0.85, 1.0, skyLight);
+    float occluder = puddle ? wetSkyGate(skyLight) : linearstep(0.85, 1.0, skyLight);
     if (occluder <= 0.0) return vec3(0.0);
     vec3 R = reflect(viewDir, n);
     if (R.y <= (puddle ? 0.0 : 0.03)) return vec3(0.0);
@@ -366,13 +365,16 @@ vec3 pbrCloudReflection(vec4 data, vec3 n, float roughness, float rawRough, floa
         CLOUD_REFL_STEPS, CLOUD_REFL_LSTEPS);
     if (puddle) {
         float nv = clamp01(dot(-viewDir, n));
-        float fw = WET_PUDDLE_F0 + (WET_PUDDLE_F_MAX - WET_PUDDLE_F0) * pow(1.0 - nv, 5.0);
+        // lapisan air tipis memantul lebih lemah daripada genangan, berpindah halus
+        float wf0 = mix(WET_FILM_F0, WET_PUDDLE_F0, gWetPool);
+        float fw = wf0 + (mix(WET_FILM_F_MAX, WET_PUDDLE_F_MAX, gWetPool) - wf0) * pow(1.0 - nv, 5.0);
+        float objW = mix(min(fw * WET_FILM_SSR_GAIN, WET_PUDDLE_SSR), WET_PUDDLE_SSR, gWetPool);
         vec3 skyW = mix(vec3(fw), f0, metal);
         vec3 refl = max(san(withClouds), vec3(0.0)) * skyW * (1.0 - hit);
         if (hit > 0.0)   // benda: pantulan SSR penuh, tidak diredupkan Fresnel
             refl += max(san(textureLod(s_DiffuseLighting, hitUv, 0.0).rgb), vec3(0.0))
-                * mix(vec3(WET_PUDDLE_SSR), f0, metal) * hit;
-        return refl * (occluder * horizon * smoothstep(0.08, 0.5, pk));
+                * mix(vec3(objW), f0, metal) * hit;
+        return refl * (occluder * horizon * wetReflShare(pk));
     }
     return max(withClouds - sky, vec3(0.0)) * (1.0 - hit) * weight;
 }
@@ -461,7 +463,10 @@ vec4 froxelSharp(vec2 uv, float wz) {
         + sampleVolume(s_ScatteringBuffer, vec3(t3.x, t12.y, wz), slices) * (w3.x * w12.y)
         + sampleVolume(s_ScatteringBuffer, vec3(t12.x, t3.y, wz), slices) * (w12.x * w3.y);
     sum /= w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
-    return max(bil + (sum - bil) * VOL_FROXEL_SHARP, vec4(0.0));
+    // fix 186: di kabut pekat selisih antar sel besar dan Catmull-Rom melampaui nilai di siluet (garis tepi gelap di sekeliling pohon / bangunan).
+    // Penajaman hanya di udara yang jernih (transmitansi tinggi).
+    float amt = VOL_FROXEL_SHARP * smoothstep(0.30, 0.85, bil.a);
+    return max(bil + (sum - bil) * amt, vec4(0.0));
 }
 
 vec4 froxelDry(vec2 fuv, float wz) {
@@ -580,7 +585,10 @@ void main() {
 
     // Volumetric Light di setting game. Tekstur froxel pengganti (kosong) berukuran 1x1x2.
     bool volOn = VOL_ENABLED == 1 && VolumeScatteringEnabledAndPointLightVolumetricsEnabled.x != 0.0;   // sama dengan vanilla
-    bool froxelData = VOL_USE_FROXEL == 1 && volOn && VolumeDimensions.z > 1.0 && textureSize(s_ScatteringBuffer, 0).x > 1;
+    // fix 186: hujan = kabut pack (rainFogAmount), froxel engine dimatikan (engine juga memberi kabut hujan: dobel, dan masuk hujan terlihat menyilaukan)
+    float volKeep = 1.0 - smoothstep(0.01, max(VOL_RAIN_FADE_END, 0.02), 1.0 - clamp01(SunColor.r));
+    if (VOL_RAIN_FADE_END <= 0.0) volKeep = 1.0;
+    bool froxelData = VOL_USE_FROXEL == 1 && volOn && volKeep > 0.001 && VolumeDimensions.z > 1.0 && textureSize(s_ScatteringBuffer, 0).x > 1;
     // semua berkas (bayangan + berkas awan) hanya jalan kalau ada sumber penghalang
     bool raysActive = froxelData || (volOn && VOL_FALLBACK == 1);
 
@@ -616,7 +624,7 @@ void main() {
     } else if (!waterBody) {
         if (isOverworld(FogSkyBlend.g)) {
             gSunVis = froxelVis;   // bayangan benda x awan
-            if (volOn) gSunVis *= VOL_AERIAL_SUN;      // sisanya datang dari berkas froxel (ada penghalang)
+            if (volOn) gSunVis *= mix(1.0, VOL_AERIAL_SUN, volKeep);      // sisanya datang dari berkas froxel (ada penghalang)
 #if CLOUD_ENABLED
             gSunVis *= cloudSunTransmittance(vec3(0.0), gLig);
 #endif
@@ -697,7 +705,7 @@ void main() {
                 vec3 sunTint = v_absorbColor / max(luminance(v_absorbColor), 1e-4);
                 fogRgb = min(fogRgb, sunTint * (luminance(fogRgb) * VOL_FROXEL_TINT_GUARD));
             }
-            volFog = vec4(fogRgb * (toScene * VOL_SHAFT_BOOST), clamp01(san(fog.a)));
+            volFog = vec4(fogRgb * (toScene * VOL_SHAFT_BOOST * volKeep), mix(1.0, clamp01(san(fog.a)), volKeep));
             outColor = max(san(outColor), vec3(0.0)) * volFog.a + volFog.rgb;
         }
 #endif

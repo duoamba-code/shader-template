@@ -320,8 +320,10 @@ void main() {
                 vec3 env = mix(reflSky, ssr.rgb, ssr.a) * occluder;
                 outColor = mix(outColor, env * fw, filmK);
             }
-            // genangan: seluruh pantulannya digambar pass akhir (SSR sendiri), supaya tidak dobel
-            outColor *= 1.0 - smoothstep(0.08, 0.5, puddleK);
+            // fix 188: bagian ini digambar pass akhir (SSR + awan). Hanya dikurangi kalau pass itu memang jalan.
+#if CLOUD_ENABLED && PBR_CLOUD_REFL
+            if (isOverworld(FogSkyBlend.g)) outColor *= 1.0 - wetReflShare(puddleK);
+#endif
             }
             // DeferredWater then draws over the frame with alpha 0.5 .. 0.65: dst * (1 - alpha). The reflection written here (probe + SSR) is part of dst
             // and came out at 35 .. 50 %, "covered" by the water colour. Put back what the water pass takes away.

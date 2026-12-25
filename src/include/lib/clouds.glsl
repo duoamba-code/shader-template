@@ -67,8 +67,8 @@
 #define CLOUD_WARP 260.0           // domain warp strength (cloud units)
 #define CLOUD_RAIN_GAP 0.33        // naik = celah langit saat hujan lebih lebar (0 = tertutup penuh)
 #define CLOUD_COVERAGE_RAIN 0.85   // coverage in full rain
-#define CLOUD_RAIN_SMOOTH 0.70     // fix 164: hujan = lapisan awan merata, halus. Erosi tepi, benjolan 3D dan variasi terang dikurangi sebesar ini
-#define CLOUD_RAIN_AMBIENT 0.95    // fix 164: cahaya langit pada awan hujan (awan kelabu gelap, tanpa cahaya matahari)
+#define CLOUD_RAIN_SMOOTH 0.45     // fix 164: hujan = lapisan awan merata, halus. Erosi tepi, benjolan 3D dan variasi terang dikurangi sebesar ini
+#define CLOUD_RAIN_AMBIENT 0.75    // fix 164: cahaya langit pada awan hujan (awan kelabu gelap, tanpa cahaya matahari)
 #define CLOUD_AIR_RAIN 12.0        // fix 164: awan jauh larut ke kabut lebih cepat saat hujan (pengali CLOUD_AIR)
 
 #define CL_W 16384.0

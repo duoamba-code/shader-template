@@ -223,9 +223,6 @@ void main() {
         float roughRaw = roughness;
         albedo = toLinear(data.rgb);
         f0 = mix(DEFAULT_F0, albedo, metalness);
-        // fix 159: genangan = permukaan kasar yang dibuat mulus oleh air. Fresnel-nya penuh (F0 lebih tinggi), tidak dipotong
-        // fix 164: genangan dan lapisan basah dari applyRainWetness (kontinu), bukan dari roughness (tanah basah biasa ikut jadi cermin)
-        f0 = mix(f0, max(f0, vec3(WET_FILM_F0)), gWetFilm * (1.0 - metalness) * (1.0 - puddleK));
         setupAtmosphere(SunDir.xyz, 1.0 - clamp(SunColor.r, 0.0, 1.0), 0.0);
         // fix 220: G-buffer sudah basah dari prepass; genangan dikenali dari roughness kecil saat hujan
         float puddleK = isWaterSurface ? 0.0 : gWet * wetSkyGate(skyLightmap) * (1.0 - smoothstep(0.08, 0.20, roughness))

@@ -95,31 +95,93 @@ float calcRoughnessFading(float roughness) {
     return mix(1.0, 0.0, roughnessLerpAlpha);
 }
 
+#if !SSR_RAY_MARCH_HZB_PASS
+layout(location = 0) in vec2 v_texcoord0;
+#endif
+
+// ---- fix 219: emissive (obor, lampu) ----  GbufferRoughness: byte atas = roughness, byte bawah = emissive
+#define SSR_EMISSIVE_BOOST 1.5     // tambahan terang benda menyala di pantulan (0 = fisik)
+#define SSR_EMISSIVE_PX 2.0        // radius pencarian texel menyala di sekitar titik kena
+#define SSR_EMISSIVE_THICK 0.08    // benda menyala tipis: diterima walau sinar lewat sedikit di belakangnya
+float ssrEmissiveTexel(vec2 uv) {
+    ivec2 size = textureSize(s_GbufferRoughness, 0);
+    ivec2 p = clamp(ivec2(uv * vec2(size)), ivec2(0), size - 1);
+    return float(texelFetch(s_GbufferRoughness, p, 0).r & 0xFFu) / 255.0;
+}
+float ssrEmissiveNear(vec2 uv) {
+    vec2 o = SSR_EMISSIVE_PX / vec2(textureSize(s_GbufferRoughness, 0));
+    float e = ssrEmissiveTexel(uv);
+    e = max(e, max(ssrEmissiveTexel(uv + vec2(o.x, 0.0)), ssrEmissiveTexel(uv - vec2(o.x, 0.0))));
+    e = max(e, max(ssrEmissiveTexel(uv + vec2(0.0, o.y)), ssrEmissiveTexel(uv - vec2(0.0, o.y))));
+    return e;
+}
+
 // colour of the previous frame at the point hit by the ray stored in `hit` (alpha < 0 = no hit = black)
 vec4 getReflectedColor(vec4 hit) {
     if (hit.w < 0.0) return vec4(0.0);
     float depth = sampleDepth(s_GbufferDepth, hit.xy);
     vec2 prevUV = getPreviousUV(vec3(hit.xy * 2.0 - 1.0, depth));
-    return ssrSan(vec4(texture(s_RasterColor, prevUV).rgb, hit.w));
+    vec3 c = texture(s_RasterColor, prevUV).rgb * (1.0 + SSR_EMISSIVE_BOOST * ssrEmissiveTexel(hit.xy));
+    return ssrSan(vec4(c, hit.w));
 }
 
 // fix 198: satu titik yang jauh lebih terang dari 4 tetangganya (firefly) dibatasi ke tetangga paling terang
 #define SSR_FIREFLY_MAX 1.25   // 1 = paling ketat
 #define SSR_FIREFLY_PX 1.5     // jarak tetangga (piksel)
-vec4 despeckleReflection(vec4 hit, vec4 c) {
+#if SSR_GET_REFLECTED_COLOR_PASS
+// fix 219: pantulan specular. Warna diambil sepanjang kerucut lobus GGX: radius = jarak sinar x roughness^2, diproyeksikan
+// ke layar. Permukaan licin tetap tajam, permukaan kasar melebar, obor jauh jadi pendar lembut. Pola tap tetap (tanpa noise),
+// jadi temporal tidak perlu diubah. Firefly hanya dibatasi untuk titik yang BUKAN emissive.
+#define SSR_LOBE_TAPS 12
+#define SSR_LOBE_SCALE 0.75      // lebar lobus (0 = cermin)
+#define SSR_LOBE_MAX_PX 32.0
+vec4 specularReflection(vec4 hit, vec4 c) {
     if (hit.w < 0.0) return c;
-    float depth = sampleDepth(s_GbufferDepth, hit.xy);
-    vec2 uv = getPreviousUV(vec3(hit.xy * 2.0 - 1.0, depth));
-    vec2 o = SSR_FIREFLY_PX / vec2(textureSize(s_RasterColor, 0));
-    float m = 0.0;
-    m = max(m, luminance(san(texture(s_RasterColor, uv + vec2(o.x, 0.0)).rgb)));
-    m = max(m, luminance(san(texture(s_RasterColor, uv - vec2(o.x, 0.0)).rgb)));
-    m = max(m, luminance(san(texture(s_RasterColor, uv + vec2(0.0, o.y)).rgb)));
-    m = max(m, luminance(san(texture(s_RasterColor, uv - vec2(0.0, o.y)).rgb)));
-    float l = luminance(c.rgb);
-    c.rgb *= min(1.0, m * SSR_FIREFLY_MAX / max(l, 1e-6));
-    return c;
+    float hitDepth = sampleDepth(s_GbufferDepth, hit.xy);
+    vec2 uv = getPreviousUV(vec3(hit.xy * 2.0 - 1.0, hitDepth));
+    vec2 size = vec2(textureSize(s_RasterColor, 0));
+    bool emissive = ssrEmissiveNear(hit.xy) > 0.02;
+
+    if (!emissive) {   // firefly: satu titik terang yang tidak menyala sendiri
+        vec2 o = SSR_FIREFLY_PX / size;
+        float m = 0.0;
+        m = max(m, luminance(san(texture(s_RasterColor, uv + vec2(o.x, 0.0)).rgb)));
+        m = max(m, luminance(san(texture(s_RasterColor, uv - vec2(o.x, 0.0)).rgb)));
+        m = max(m, luminance(san(texture(s_RasterColor, uv + vec2(0.0, o.y)).rgb)));
+        m = max(m, luminance(san(texture(s_RasterColor, uv - vec2(0.0, o.y)).rgb)));
+        c.rgb *= min(1.0, m * SSR_FIREFLY_MAX / max(luminance(c.rgb), 1e-6));
+    }
+
+    ivec2 rs = textureSize(s_GbufferRoughness, 0);
+    float rough = float((texelFetch(s_GbufferRoughness, ivec2(vec2(rs) * v_texcoord0), 0).r & 0xFFFFu) >> 8) / 255.0;
+    float d0 = sampleDepth(s_GbufferDepth, v_texcoord0);
+    vec3 P = projToView(vec3(v_texcoord0 / ViewportScale.xy * 2.0 - 1.0, d0), u_invProj);
+    vec3 H = projToView(vec3(hit.xy / ViewportScale.xy * 2.0 - 1.0, hitDepth), u_invProj);
+    float ray = length(H - P);
+    float radius = ray * rough * rough * SSR_LOBE_SCALE / max(length(P) + ray, 0.1)
+        * abs(u_proj[1][1]) * 0.5 * size.y;
+    radius = min(radius, SSR_LOBE_MAX_PX);
+    if (radius < 0.75) return ssrSan(c);
+
+    vec3 sum = c.rgb;
+    float wsum = 1.0;
+    for (int i = 0; i < SSR_LOBE_TAPS; i++) {
+        float k = (float(i) + 0.5) / float(SSR_LOBE_TAPS);
+        float ang = float(i) * 2.39996323;
+        vec2 off = vec2(cos(ang), sin(ang)) * (sqrt(k) * radius);
+        vec2 tuv = uv + off / size;
+        if (any(lessThan(tuv, vec2(0.0))) || any(greaterThan(tuv, vec2(1.0)))) continue;
+        vec2 huv = hit.xy + off / size;
+        float em = ssrEmissiveTexel(huv);
+        vec3 s = max(san(texture(s_RasterColor, tuv).rgb), vec3(0.0)) * (1.0 + SSR_EMISSIVE_BOOST * em);
+        float w = exp(-2.0 * k);
+        if (em <= 0.02) w /= 1.0 + 0.5 * luminance(s);
+        sum += s * w;
+        wsum += w;
+    }
+    return ssrSan(vec4(sum / wsum, c.a));
 }
+#endif
 
 // Quality floors: the engine values (SSRRayMarchingParams) are tuned for a cheap vanilla pass; below these the picture gets noisy / full of holes.
 #define SSR_TEMPORAL_ENABLED 1  // fix 112 set 0 (raw result): the hit / no hit decision of every pixel changes with the sub pixel jitter of the camera every frame, so the reflection
@@ -154,7 +216,7 @@ vec4 despeckleReflection(vec4 hit, vec4 c) {
 #define SSR_FACING_START 0.35    // hit normals pointing along the ray (back faces) lose confidence from this dot product ...
 #define SSR_FACING_LOSS 0.6      // ... down to 1 - this share (the engine formula went to 0: leaves with an up normal under a ray that goes up became holes)
 #define SSR_MIRAI 1
-#define SSR_MIRAI_STEPS 50
+#define SSR_MIRAI_STEPS 72
 #define SSR_MIRAI_REFINE 4
 #define SSR_MIRAI_THICKNESS 1.0  // kecil = lebih sedikit tarikan / garis, tetapi lebih banyak lubang
 #define SSR_JITTER 1             // fixed per pixel offset of the steps: what is left of the bands becomes fine grain (no flicker)
@@ -195,9 +257,6 @@ float ssrSurfaceDepth(vec2 uv) {
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
-#if !SSR_RAY_MARCH_HZB_PASS
-layout(location = 0) in vec2 v_texcoord0;
-#endif
 #if SSR_RAY_MARCH_PASS
 layout(location = 1) in vec2 v_projPos;
 #endif
@@ -227,7 +286,10 @@ void main() {
     vec3 viewNormal = normalize((u_view * vec4(normal, 0.0)).xyz);
     if (dot(viewNormal, viewPos) > 0.0) viewNormal = -viewNormal;    // under water: start the ray on the camera side
 
-    vec3 reflectedView = normalize(reflect(normalize(viewPos), viewNormal));
+    // fix 219: arah dominan lobus GGX (permukaan kasar condong ke normal)
+    float alpha = roughness * roughness;
+    vec3 mirrorView = reflect(normalize(viewPos), viewNormal);
+    vec3 reflectedView = normalize(mix(viewNormal, mirrorView, (1.0 - alpha) * (sqrt(1.0 - alpha) + alpha)));
     vec3 rayStartView = viewPos + viewNormal * SSRRayMarchingParams.z;
     vec3 rayEndView = rayStartView + reflectedView;
 
@@ -286,6 +348,13 @@ void main() {
             hitT = hi;
             foundCoord = rayStartSS + rayStepSS * hi;
             foundCoord.z = sampleDepth(s_GbufferDepth, foundCoord.xy);
+            break;
+        }
+        // fix 219: obor / lampu tipis sering terlewat karena sinar lewat di belakangnya
+        if (scene <= ray && ray - scene <= abs(scene) * SSR_EMISSIVE_THICK && ssrEmissiveTexel(p.xy) > 0.02) {
+            found = true;
+            hitT = t;
+            foundCoord = vec3(p.xy, sampleDepth(s_GbufferDepth, p.xy));
             break;
         }
         prevRay = ray;
@@ -361,7 +430,7 @@ void main() {
 
 #if SSR_GET_REFLECTED_COLOR_PASS
     vec4 hitData = texture(s_InputTexture, v_texcoord0);
-    vec4 reflColor = despeckleReflection(hitData, getReflectedColor(hitData));
+    vec4 reflColor = specularReflection(hitData, getReflectedColor(hitData));
     vec4 history = reflColor;
 
     // a pixel without a hit has no reflection: nothing to resolve (the old resolve blended it with its neighbours, ghosts and speckles)

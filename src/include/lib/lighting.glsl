@@ -75,15 +75,29 @@ float diffuseSoft(vec3 n, vec3 l) {
     return clamp((soft - base) / max(1.0 - base, EPS_4), 0.0, 1.0);
 }
 
-// Oren-Nayar (bentuk Fujii, tanpa trigonometri) sebagai PENGALI Lambert: matte, tidak menggelap di tepi seperti Lambert.
-float orenNayarFactor(vec3 n, vec3 l, vec3 v, float roughness) {
-    float sigma = clamp(roughness * ORENNAYAR_ROUGHNESS, 0.0, 1.0);
-    float nl = dot(n, l);
-    float nv = clamp(dot(n, v), 0.0, 1.0);
+// fix 219: EON (energy-preserving Oren-Nayar, Portsmouth dkk. 2024). Hamburan tunggal Fujii + hamburan ganda antar
+// tonjolan mikro, jadi blok kasar tidak kusam dan warna albedo makin pekat (bukan abu-abu). Hasil = PENGALI Lambert (per kanal).
+#define EON_C1 (0.5 - 2.0 / (3.0 * 3.14159265))
+#define EON_C2 (2.0 / 3.0 - 28.0 / (15.0 * 3.14159265))
+float eonAlbedo(float mu, float r) {   // albedo arah (pendekatan polinomial)
+    float m = 1.0 - mu;
+    float gOverPi = m * (0.0571085289 + m * (0.491881867 + m * (-0.332181442 + m * 0.0714429953)));
+    return (1.0 + r * gOverPi) / (1.0 + EON_C1 * r);
+}
+vec3 orenNayarFactor(vec3 n, vec3 l, vec3 v, float roughness, vec3 rho) {
+    float r = clamp(roughness * ORENNAYAR_ROUGHNESS, 0.0, 1.0);
+    float nl = clamp(dot(n, l), 0.0, 1.0);
+    float nv = clamp(dot(n, v), 0.0, 1.0);   // normal map bisa membelakangi kamera
     float s = dot(l, v) - nl * nv;
-    float t = s > 0.0 ? max(max(nl, nv), 0.1) : 1.0;
-    float A = 1.0 / (1.0 + 0.2878 * sigma);
-    return max(A * (1.0 + sigma * s / t), 0.0);
+    float sOverT = s > 0.0 ? s / max(max(nl, nv), 1e-4) : s;
+    float AF = 1.0 / (1.0 + EON_C1 * r);
+    float single = AF * (1.0 + r * sOverT);
+    float avgE = AF * (1.0 + EON_C2 * r);
+    vec3 msColor = clamp(rho, 0.0, 1.0) * avgE / max(vec3(1.0) - rho * (1.0 - avgE), vec3(1e-4));
+    float multi = max(1.0 - eonAlbedo(nv, r), 1e-6) * max(1.0 - eonAlbedo(nl, r), 1e-6) / max(1.0 - avgE, 1e-6);
+    if (r < 1e-3) multi = 0.0;
+    // rho * faktor = rho * single + msColor * multi
+    return max(vec3(single) + msColor * multi / max(rho, vec3(1e-4)), vec3(0.0));
 }
 
 // Direct diffuse term used by the sun/moon. Pure Lambert keeps the full contrast of the normal map;

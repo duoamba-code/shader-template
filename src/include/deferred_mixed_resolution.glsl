@@ -123,7 +123,6 @@ void main() {
     vec3 normal = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
     float wetRough = float(data16.r >> 8) / 255.0;
     gInWater = textureSize(s_CausticsMultiplier, 0).x > 4 && texture(s_CausticsMultiplier, v_texcoord0).r < 1.0;
-    if (isOverworld(FogSkyBlend.g)) applyRainDeferred(data, normal, wetRough, skyLightmap, worldPos);
     albedo = toLinear(data.rgb);
 
     // derivatives: computed before any branch
@@ -179,8 +178,9 @@ void main() {
             // this removes the part that a surface turned away from the light does not get.
             // Never larger than the sky ambient itself, so the total cannot go negative.
             fragData0.rgb += diffuseColor
-                * calcSkyAmbientOverworld(v_scatterColor, skyLightmap, normal)
-                * (shadowLambertFactor(shadow, lambert, skyLightmap) - 1.0)
+                * calcSkyAmbientOverworld(v_scatterColor, skyLightmap, foliageNormal(normal, unpackSubsurface(data.a)))
+                * (mix(shadowLambertFactor(shadow, lambert, skyLightmap), 1.0,
+                    max(rainAmount(1.0 - clamp(SunColor.r, 0.0, 1.0)), 0.7 * unpackSubsurface(data.a))) - 1.0)   // fix 218: mendung / daun
                 * AMBIENT_LIGHT_MULTIPLIER;
         }
         fragData0.rgb = max(san(fragData0.rgb), vec3(0.0));   // fix 189: tanpa NaN
@@ -234,7 +234,6 @@ void main() {
     float wetRough = float(data16.r >> 8) / 255.0;
     vec3 wetPos = projToWorld(vec3(v_projPos, sampleDepth(s_SceneDepth, v_texcoord0)), u_invViewProj);
     gInWater = textureSize(s_CausticsMultiplier, 0).x > 4 && texture(s_CausticsMultiplier, v_texcoord0).r < 1.0;
-    if (isOverworld(FogSkyBlend.g)) applyRainDeferred(data, normal, wetRough, skyLightmap, wetPos);
     albedo.rgb = toLinear(data.rgb) * (1.0 - metalness);
 
     // normal muka (bukan normal map) untuk SSAO; turunan dihitung di luar percabangan
@@ -246,7 +245,7 @@ void main() {
 
     if (isOverworld(FogSkyBlend.g)) {
         ambientLight = calcAmbientLightOverworld(albedo, blockAmbient, v_scatterColor,
-            skyLightmap, normal);
+            skyLightmap, foliageNormal(normal, unpackSubsurface(data.a)));
     } else if (isNetherworld(FogSkyBlend.g)) {
         ambientLight = calcAmbientLightNether(albedo, blockAmbient);
     } else if (isEndworld(FogSkyBlend.g)) {
@@ -347,55 +346,6 @@ SAMPLER2DARRAY(s_ScatteringBuffer);
 #include "lib/clouds.glsl"
 #include "lib/water_light.glsl"
 #include "lib/rain_wet.glsl"
-
-// Refleksi awan pada blok PBR. Langitnya ditambahkan DeferredIndirectSpecular; di sini hanya selisih awan,
-// karena pass ini pasti mem-bind rand.png.
-#define PBR_CLOUD_REFL_MAX_ROUGH 0.35   // lebih kasar dari ini: tidak dihitung
-#define METAL_REFL_MAX_ROUGH 0.60       // logam: pantulan benda / awan sampai roughness ini (bukan logam: PBR_CLOUD_REFL_MAX_ROUGH)
-
-// data / n / roughness sudah termasuk efek basah; rawRough = roughness asli G-buffer
-vec3 pbrCloudReflection(vec4 data, vec3 n, float roughness, float rawRough, float skyLight, vec3 worldPos, vec3 viewDir) {
-    if (all(lessThan(data, vec4(EPS_4)))) return vec3(0.0);   // permukaan air: sudah di pass air
-    float metal = unpackMetalness(data.a);
-    // fix 164: genangan dari applyRainWetness (kontinu). Dulu `rawRough >= 0.35` menganggap SEMUA permukaan basah yang jadi licin sebagai genangan
-    float pk = gWetPuddle;
-    bool puddle = pk > 0.08;
-    if (!puddle && (roughness >= mix(PBR_CLOUD_REFL_MAX_ROUGH, METAL_REFL_MAX_ROUGH, metal) || (rawRough >= PBR_CLOUD_REFL_MAX_ROUGH && metal < 0.5))) return vec3(0.0);
-    float occluder = puddle ? wetSkyGate(skyLight) : linearstep(0.85, 1.0, skyLight);
-    if (occluder <= 0.0) return vec3(0.0);
-    vec3 R = reflect(viewDir, n);
-    if (R.y <= (puddle ? 0.0 : 0.03)) return vec3(0.0);
-    vec3 f0 = mix(DEFAULT_F0, toLinear(data.rgb), metal);
-    if (puddle) f0 = mix(f0, max(f0, vec3(WET_PUDDLE_F0)), pk);
-    // fix 159: Fresnel genangan tidak dibatasi (tanpa pengali (1 - sqrt(roughness)), tanpa potongan sudut landai); logam tidak meredup oleh roughness
-    float ri = puddle ? 1.0 : mix(1.0 - sqrt(roughness), 1.0 - 0.5 * roughness, metal);
-    float horizon = puddle ? smoothstep(0.0, 0.06, R.y) : smoothstep(0.03, 0.15, R.y);
-    vec3 weight = envBRDFApprox(f0, roughness, clamp01(dot(-viewDir, n))) * (occluder * ri * horizon * 1.0);
-    if (!puddle && max(weight.r, max(weight.g, weight.b)) < 0.01) return vec3(0.0);
-    vec2 hitUv;
-    float hitDist;
-    float hit = clamp01(traceSSR(s_SceneDepth, s_Normal, worldPos + n * 0.03, R, hitUv, hitDist));
-    if (!puddle && hit > 0.95) return vec3(0.0);   // memantulkan benda, bukan langit
-    vec3 sky = calcAerialColor(R);
-    // fix 165: saat hujan pantulan langit genangan = mendung rata (dulu pendar matahari ikut terpantul jadi bercak putih)
-    if (puddle) sky = mix(sky, rainFogColor(R), gWet);
-    vec3 withClouds = applyClouds(sky, worldPos, R, 1e6, gl_FragCoord.xy, SubPixelOffset.xy,
-        CLOUD_REFL_STEPS, CLOUD_REFL_LSTEPS);
-    if (puddle) {
-        float nv = clamp01(dot(-viewDir, n));
-        // lapisan air tipis memantul lebih lemah daripada genangan, berpindah halus
-        float wf0 = mix(WET_FILM_F0, WET_PUDDLE_F0, gWetPool);
-        float fw = wf0 + (mix(WET_FILM_F_MAX, WET_PUDDLE_F_MAX, gWetPool) - wf0) * pow(1.0 - nv, 5.0);
-        float objW = mix(min(fw * WET_FILM_SSR_GAIN, WET_PUDDLE_SSR), WET_PUDDLE_SSR, gWetPool);
-        vec3 skyW = mix(vec3(fw), f0, metal);
-        vec3 refl = max(san(withClouds), vec3(0.0)) * skyW * (1.0 - hit);
-        if (hit > 0.0)   // benda: pantulan SSR penuh, tidak diredupkan Fresnel
-            refl += max(san(textureLod(s_DiffuseLighting, hitUv, 0.0).rgb), vec3(0.0))
-                * mix(vec3(objW), f0, metal) * hit;
-        return refl * (occluder * horizon * wetReflShare(pk));
-    }
-    return max(withClouds - sky, vec3(0.0)) * (1.0 - hit) * weight;
-}
 
 layout(location = 3) in vec2 v_projPos;
 layout(location = 0) in vec2 v_texcoord0;
@@ -530,17 +480,8 @@ void main() {
     vec3 viewDir = worldPos / max(dist, EPS_4);
     bool hasGeo = depth < 1.0;
 
-#if CLOUD_ENABLED && PBR_CLOUD_REFL
-    // di awal main: applyRainDeferred memakai dFdx, harus di alur seragam
-    uvec4 data16 = texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(gl_FragCoord.xy), 0) & 0xFFFFu;
-    float rawRough = float(data16.r >> 8) / 255.0;
-    float skyLight = float(data16.a & 0xFFu) / 255.0;
-    vec4 matData = texture(s_ColorMetalnessSubsurface, uv);
-    vec3 matNormal = octToNdirSnorm(texture(s_Normal, uv).rg);
-    float matRough = rawRough;
-    gInWater = waterBodyAt(uv);
-    if (isOverworld(FogSkyBlend.g)) applyRainDeferred(matData, matNormal, matRough, skyLight, worldPos);
-#endif
+    // fix 220: di luar guard awan (CLOUD_ENABLED 0), supaya perbaikan bocor fix 218 benar-benar jalan
+    float skyLight = float(texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(gl_FragCoord.xy), 0).a & 0xFFu) / 255.0;
 
     bool waterBody = waterBodyAt(uv);
     bool uwWater = uwCam && waterBody;
@@ -629,18 +570,15 @@ void main() {
         gHazeOwn = 0.0;
     } else if (!waterBody) {
         if (isOverworld(FogSkyBlend.g)) {
-            if (volOn) gSunVis *= mix(1.0, VOL_AERIAL_SUN, volKeep);      // sisanya datang dari berkas froxel (ada penghalang)
+            // fix 218: kabut analitik tidak tahu ada tembok. Pendar matahari hanya untuk udara terbuka (piksel dan kamera melihat langit).
+            float openAir = 1.0;
+            openAir = smoothstep(0.1, 0.7, skyLight) * (1.0 - volIndoor());
+            gSunVis *= openAir * (froxelData ? mix(1.0, VOL_AERIAL_SUN, volKeep) : 1.0);
 #if CLOUD_ENABLED
             gSunVis *= cloudSunTransmittance(vec3(0.0), gLig);
 #endif
         }
-#if CLOUD_ENABLED && PBR_CLOUD_REFL
-        if (!uwCam && isOverworld(FogSkyBlend.g))
-            outColor = max(outColor + pbrCloudReflection(matData, matNormal, matRough, rawRough, skyLight, worldPos, viewDir), vec3(0.0));
-#endif
-#if CLOUD_ENABLED && PBR_CLOUD_REFL
         gRainFogOpen = smoothstep(0.1, 0.7, skyLight);
-#endif
         gHazeOwn = hazeOwn;   // sesudah refleksi: refleksi tidak dikomposit froxel
         if (isOverworld(FogSkyBlend.g)) outColor = applyAerial(outColor, viewDir, dist);
         else if (isNetherworld(FogSkyBlend.g)) outColor = netherFog(outColor, FogColor.rgb, viewDir, dist);

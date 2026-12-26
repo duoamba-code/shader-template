@@ -142,6 +142,7 @@ SAMPLER2D(s_SeasonsTexture);
 
 #include "lib/common.glsl"
 #include "lib/materials.glsl"
+#include "lib/rain_wet.glsl"
 
 
 layout(location = 0) flat in int v_pbrTextureId;
@@ -302,6 +303,10 @@ void main() {
         }
     }
 #endif
+
+    // fix 220: hujan (roughness genangan masuk G-buffer)
+    applyRainPrepass(albedo.rgb, normal, mers.b, unpackMetalness(packMetalnessSubsurface(mers.r, mers.a)),
+        mers.a > 0.5, v_lightmapUV.y, fNormal, v_worldPos);
 
     uvec2 packedLight = packLight(swLightColor(v_lightColor, v_lightmapUV.r));
 

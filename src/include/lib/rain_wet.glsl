@@ -50,7 +50,7 @@ bool gInWater = false;       // diisi pass sebelum applyRainDeferred: piksel di 
 // satu pembagi untuk pass indirect (mengurangi) dan pass akhir (menambah): tidak dobel, tidak bolong
 float wetReflShare(float pk) { return smoothstep(0.08, 0.50, pk); }
 // satu gerbang skylight untuk basah DAN pantulannya
-float wetSkyGate(float skyLight) { return smoothstep(0.82, 0.93, skyLight); }
+float wetSkyGate(float skyLight) { return smoothstep(0.65, 0.87, skyLight); }
 
 // rainRaw = 1 - SunColor.r (nilai yang sama dengan kabut hujan / gWet)
 void applyRainWetness(float rainRaw, float skyLight, vec3 faceNormal, vec2 worldXZ, bool puddles,
@@ -152,5 +152,25 @@ void applyRainDeferred(inout vec4 data, inout vec3 normal, inout float roughness
 #if RAIN_WET_DEBUG
     data.rgb = mix(data.rgb, vec3(0.0, 0.3, 1.0), rainAmount(rain) * smoothstep(0.90, 0.97, skyLight));
 #endif
+// ---- fix 220: basah ditulis ke G-buffer di prepass (seperti Mirai), jadi pass SSR membaca roughness yang sudah basah ----
+#define RAIN_PREPASS_DEBUG 0   // 1 = biru di tempat hujan terbaca di prepass (tes SunColor)
+void applyRainPrepass(inout vec3 albedo, inout vec3 normal, inout float roughness, float metalness, bool foliage,
+    float skyLight, vec3 faceN, vec3 worldPos) {
+#if RAIN_WET_ENABLED
+    float rain = 1.0 - clamp(SunColor.r, 0.0, 1.0);
+    vec2 xz = worldPos.xz - WorldOrigin.xz;
+    float pxSize = length(fwidth(worldPos.xz));
+    applyRainWetness(rain, skyLight, faceN, xz, !foliage, albedo, normal, roughness, metalness);
+    float amt = (gWetPool + 0.3 * gWetFilm * (1.0 - gWetPool)) * smoothstep(0.8, 0.98, faceN.y) / (1.0 + pxSize * 12.0);
+    if (amt > 0.01) {
+        vec2 r = rainRipples(xz) * (RAIN_RIPPLE_STRENGTH * amt);
+        normal = normalize(normal + vec3(r.x, 0.0, r.y));
+    }
+#if RAIN_PREPASS_DEBUG
+    albedo = mix(albedo, vec3(0.0, 0.3, 1.0), rainAmount(rain));
+#endif
+#endif
+}
+
 #endif
 }

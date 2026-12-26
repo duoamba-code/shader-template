@@ -23,6 +23,12 @@ vec3 calcSkyAmbientOverworld(vec3 scatterColor, float skyLightmap, vec3 normal) 
     return max(skyAmbient, vec3(AmbientLightParams.a * ENGINE_AMBIENT_FLOOR * floorKeep)) * hemi;
 }
 
+// fix 218: daun tipis menerima cahaya langit dari dua sisi, jadi sisi bawahnya tidak hitam
+vec3 foliageNormal(vec3 n, float subsurface) {
+    vec3 v = mix(n, vec3(0.0, 1.0, 0.0), 0.75 * clamp(subsurface, 0.0, 1.0));
+    return v / max(length(v), 1e-4);
+}
+
 vec3 calcAmbientLightOverworld(
     vec4 albedo,
     vec3 blockAmbient,

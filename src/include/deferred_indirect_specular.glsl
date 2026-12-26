@@ -190,15 +190,16 @@ void main() {
 
         vec3 normal = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
         float roughRaw = roughness;
-        if (isOverworld(FogSkyBlend.g)) applyRainDeferred(data, normal, roughness, skyLightmap, worldPos);
         albedo = toLinear(data.rgb);
         f0 = mix(DEFAULT_F0, albedo, metalness);
         // fix 159: genangan = permukaan kasar yang dibuat mulus oleh air. Fresnel-nya penuh (F0 lebih tinggi), tidak dipotong
         // fix 164: genangan dan lapisan basah dari applyRainWetness (kontinu), bukan dari roughness (tanah basah biasa ikut jadi cermin)
-        float puddleK = gWetPuddle;
-        f0 = mix(f0, max(f0, vec3(WET_PUDDLE_F0)), puddleK);
         f0 = mix(f0, max(f0, vec3(WET_FILM_F0)), gWetFilm * (1.0 - metalness) * (1.0 - puddleK));
         setupAtmosphere(SunDir.xyz, 1.0 - clamp(SunColor.r, 0.0, 1.0), 0.0);
+        // fix 220: G-buffer sudah basah dari prepass; genangan dikenali dari roughness kecil saat hujan
+        float puddleK = isWaterSurface ? 0.0 : gWet * wetSkyGate(skyLightmap) * (1.0 - smoothstep(0.08, 0.20, roughness))
+            * smoothstep(0.7, 0.95, normal.y) * (1.0 - metalness);
+        f0 = mix(f0, max(f0, vec3(WET_PUDDLE_F0)), puddleK);
 
         float exposure = san(texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
         float preExpMul = 1.0;
@@ -263,7 +264,7 @@ void main() {
         } else {
             // Mirai, above water: EVERY surface, the water surface included (its G-buffer data: albedo 0, roughness 0, the wave normal):
             // sky probe + SSR, weighted by the BRDF LUT Fresnel inside indirectSpecular(). The waves of water_prepass.glsl show up here.
-            float occluder = linearstep(0.85, 1.0, skyLightmap);
+            float occluder = max(linearstep(0.85, 1.0, skyLightmap), puddleK);
             // the water surface seen from above: its sky + cloud reflection is drawn by DeferredWater (the earlier shader's code), not here
             if (isWaterSurface && INDIRECT_WATER_COMPOSED == 1) {
                 // order: DeferredWater (alpha A = F + (1 - F) * alpha) -> SSR -> this pass, added. Reflection = SSR where it hit, otherwise the sky of the pack.
@@ -294,12 +295,6 @@ void main() {
                 reflSky,
                 analyticSky
             );
-            // fix 159: indirectSpecular meredupkan pantulan dengan (1 - sqrt(roughness)). Logam asli tidak kehilangan energi karena roughness
-            // (blur, bukan redup) dan genangan memantul penuh: angkat ke target itu. Tanpa sampel tambahan.
-            float riInd = max(1.0 - sqrt(roughness), 0.05);
-            float reflBoost = mix(1.0, (1.0 - 0.5 * roughness) / riInd, metalness);
-            reflBoost = mix(reflBoost, 1.0 / riInd, puddleK);
-            outColor *= clamp(reflBoost, 1.0, METAL_REFL_BOOST_MAX);
             // fix 165: tanah basah (bukan genangan, bukan logam) = Schlick dengan batas atas
             float filmK = gWetFilm * (1.0 - metalness);
             if (analyticSky && filmK > 0.0) {
@@ -314,9 +309,6 @@ void main() {
                 float specAO = vanillaAOTerm(float(data16.a >> 8) / 255.0);
                 outColor *= specularOcclusion(clamp(dot(normal, -worldDir), 0.0, 1.0), specAO, roughness);
             }
-#if CLOUD_ENABLED && PBR_CLOUD_REFL
-            if (isOverworld(FogSkyBlend.g)) outColor *= 1.0 - wetReflShare(puddleK);
-#endif
             }
             // DeferredWater then draws over the frame with alpha 0.5 .. 0.65: dst * (1 - alpha). The reflection written here (probe + SSR) is part of dst
             // and came out at 35 .. 50 %, "covered" by the water colour. Put back what the water pass takes away.

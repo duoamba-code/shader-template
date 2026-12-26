@@ -59,16 +59,17 @@ vec3 indirectSpecular(
             lastSpecIdx
         );
 
-        float reflIntensity = 1.0 - sqrt(roughness);
-        ilight = skyProbe * occluder * pow(max(reflIntensity, 0.0), useAnalyticSky ? INDIRECT_SKY_POWER : 2.0);
+        // fix 219: hanya langit yang diredupkan oleh roughness; SSR sudah difilter menurut lobusnya sendiri
+        ilight = skyProbe * occluder * clamp(1.0 - roughness * roughness, 0.0, 1.0);
     }
-    // Mirai has this line inside the gate above: with the IBL off (iblParams.r == 0) there was no reflection at all. The SSR of this
-    // pack is its own pass, so it applies on its own.
     ilight = mix(ilight, ssr.rgb, ssr.a);
 
+    // split-sum GGX + kompensasi hamburan ganda (logam kasar tidak kehilangan energi)
     float cost = clamp(dot(-worldDir, normal), 0.0, 1.0);
     vec2 envDFG = texture(s_BrdfLUT, vec2(cost, 1.0 - roughness)).rg;
-    return ilight * IBL_SCALE * (f0 * envDFG.r + envDFG.g);
+    float Ess = clamp(envDFG.r + envDFG.g, 0.05, 1.0);
+    vec3 multi = vec3(1.0) + f0 * (1.0 / Ess - 1.0);
+    return ilight * IBL_SCALE * (f0 * envDFG.r + envDFG.g) * multi;
 }
 
 #endif

@@ -317,12 +317,11 @@ vec4 ssptTrace(vec2 uv) {
         if (length(S) < SSPT_HAND_DIST && length(P) > SSPT_HAND_DIST) continue;
         float behind = length(q) - length(S);
         if (behind > 0.02 && behind < SSPT_THICK + SSPT_THICK_GROW * t) {
-            // oklusi hanya dari hit dekat (SSPT_AO_RADIUS); GI (z) hampir penuh sampai sepertiga jangkauan lalu memudar
-            float occ = 1.0 - smoothstep(0.25 * SSPT_AO_RADIUS, SSPT_AO_RADIUS, t);
+            // GI (z) hampir penuh sampai sepertiga jangkauan lalu memudar
             float giW = 1.0 - smoothstep(0.35 * SSPT_DIST, SSPT_DIST, t);
             // fix 229: muka yang membelakangi sinar (sisi balik dinding) tidak memberi cahaya = bocor
             giW *= 1.0 - smoothstep(-0.1, 0.15, dot(octToNdirSnorm(texture(s_GbufferNormal, s.xy).rg), dirW));
-            return vec4(s.xy, giW, -2.0 - occ);
+            return vec4(s.xy, giW, -3.0);   // w < -1.5 = texel GI
         }
     }
     return miss;

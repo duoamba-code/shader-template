@@ -138,7 +138,8 @@ vec4 fetchSSPT(vec2 uv, float depthC, float slope, vec3 nC) {
             wsum += w;
         }
     }
-    return wsum > 1e-4 ? acc / wsum : vec4(0.0, 0.0, 0.0, 1.0);
+    if (wsum <= 1e-4) return vec4(0.0, 0.0, 0.0, 1.0);
+    return acc / wsum;
 }
 
 vec4 fetchSSRUpsampled(vec2 uv, float depthC, float slope) {
@@ -272,7 +273,9 @@ void main() {
                 vec3 ambEst = aS * (skyLightmap * skyLightmap * SKY_AMBIENT_MULTIPLIER * hemi * aoVan * aoVan * AMBIENT_LIGHT_MULTIPLIER) * diffuse;
                 ssptSub = ambEst * (occ * SSPT_AO_STRENGTH);
                 vec3 giAdd = unExposeLighting(gi.rgb, exposure) * diffuse * (SSPT_GI_STRENGTH * fade);
-                ssptAdd = min(giAdd, ambEst * SSPT_GI_MAX + vec3(0.0));   // GI tidak lebih terang dari ambient piksel itu sendiri
+                // fix 227: tidak dibatasi ambient langit lagi (di tempat teduh / dalam ruangan batas itu hampir nol = GI hilang)
+                giAdd = max(mix(vec3(luminance(giAdd)), giAdd, SSPT_GI_SATURATION), vec3(0.0));
+                ssptAdd = giAdd / (1.0 + luminance(giAdd) / SSPT_GI_LIMIT);
 #if SSPT_DEBUG == 1
                 ssptAdd = unExposeLighting(gi.rgb, exposure);
 #elif SSPT_DEBUG == 2

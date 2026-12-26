@@ -178,12 +178,13 @@ void main() {
             // this removes the part that a surface turned away from the light does not get.
             // Never larger than the sky ambient itself, so the total cannot go negative.
             fragData0.rgb += diffuseColor
-                * calcSkyAmbientOverworld(v_scatterColor, skyLightmap, foliageNormal(normal, unpackSubsurface(data.a)))
+                * (calcSkyAmbientOverworld(v_scatterColor, skyLightmap, foliageNormal(normal, unpackSubsurface(data.a)))
+                    - calcSkyBounce(v_scatterColor, skyLightmap, foliageNormal(normal, unpackSubsurface(data.a))))
                 * (mix(shadowLambertFactor(shadow, lambert, skyLightmap), 1.0,
                     max(rainAmount(1.0 - clamp(SunColor.r, 0.0, 1.0)), 0.7 * unpackSubsurface(data.a))) - 1.0)   // fix 218: mendung / daun
                 * AMBIENT_LIGHT_MULTIPLIER;
         }
-        fragData0.rgb = max(san(fragData0.rgb), vec3(0.0));   // fix 189: tanpa NaN
+        fragData0.rgb = san(fragData0.rgb);   // fix 228: boleh negatif (koreksi bayangan), hanya NaN / inf yang dibuang
     }
 }
 #endif //DIRECTIONAL_LIGHTING_PASS

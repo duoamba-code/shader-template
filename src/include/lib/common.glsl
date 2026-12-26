@@ -170,6 +170,10 @@ vec3 kelvinTint(float T, float wb) {
 #define RELIEF_BLOCK_STRENGTH 0.45         // Bayangan dari tonjolan
 #define SHADOW_LAMBERT_STRENGTH 0.55       // Arah cahaya di dalam bayangan
 #define SHADOW_SKY_KEEP 0.60               // Terang di dalam bayangan (kecil = gelap)
+// fix 228: sky bounce = cahaya langit yang memantul dari tanah ke sisi samping dan bawah blok
+#define SKY_BOUNCE_STRENGTH 0.9            // 0 = mati
+#define SKY_BOUNCE_TINT vec3(1.0, 0.86, 0.65)  // warna tanah (hangat)
+#define SKY_BOUNCE_FILL 0.08               // porsi untuk muka atas
 #define HEMI_AMBIENT_STRENGTH 0.65         // Beda terang atas / samping blok
 #define DIRECT_DIFFUSE_ORENNAYAR 1         // 1 = Oren-Nayar (permukaan kasar lebih rata), 0 = Lambert
 #define ORENNAYAR_ROUGHNESS 1.0            // pengali kekasaran untuk Oren-Nayar
@@ -375,9 +379,11 @@ vec3 netherFog(vec3 color, vec3 fogColor, vec3 dir, float dist) {
 #define SSPT_THICK 0.5          // tebal benda di layar di dekat kamera (blok)
 #define SSPT_THICK_GROW 0.12    // + ini x jarak sinar (blok): hit jauh diterima lebih longgar (GI itu frekuensi rendah)
 #define SSPT_MAX_VIEW 96.0      // piksel lebih jauh dari ini (blok) tanpa GI
-#define SSPT_GI_STRENGTH 1.0    // pantulan warna (1 = fisik: rata-rata radiansi hit x albedo)
+#define SSPT_GI_SATURATION 1.5 // > 1 = warna pantulan lebih kentara
+#define SSPT_GI_LIMIT 2.0      // batas lembut terang GI
+#define SSPT_GI_STRENGTH 3.5    // pantulan warna (1 = fisik: rata-rata radiansi hit x albedo)
 #define SSPT_GI_MAX 3.0         // batas GI = ini x ambient langit piksel (cegah titik terang dari benda berpendar)
-#define SSPT_AO_STRENGTH 0.7    // porsi ambient langit piksel yang dihilangkan di oklusi penuh (dikali ambient ASLI piksel: tidak pernah melebihinya)
+#define SSPT_AO_STRENGTH 0.0    // porsi ambient langit piksel yang dihilangkan di oklusi penuh (dikali ambient ASLI piksel: tidak pernah melebihinya)
 #define SSPT_DEBUG 0            // 1 = tambah GI mentah, 2 = tambah oklusi (putih = tertutup)
 
 #endif

@@ -80,7 +80,7 @@ vec3 kelvinTint(float T, float wb) {
 #define CAUSTIC_CONTRAST 1.8               // Naik = garis lebih terang, celah lebih gelap
 
 // ---------------- AWAN dan BERKAS CAHAYA ----------------
-#define CLOUD_ENABLED 0                    // 1 = awan hidup, 0 = mati
+#define CLOUD_ENABLED 1                    // 1 = awan hidup, 0 = mati
 #define CLOUD_COVERAGE 0.234               // Banyaknya awan
 #define CLOUD_DENSITY 0.15                 // Tebalnya awan
 #define VOL_ENABLED 1                      // 1 = berkas cahaya hidup, 0 = mati
@@ -153,7 +153,7 @@ vec3 kelvinTint(float T, float wb) {
 #define WATER_RAIN_DIM 0.70                // Air saat hujan: terang hamburan
 
 // ---------------- BLOK: PBR dan relief ----------------
-#define POM_ENABLED 0                      // 1 = relief 3D (parallax) hidup
+#define POM_ENABLED 1                      // 1 = relief 3D (parallax) hidup
 #define POM_DEPTH 0.15                     // Dalamnya relief (1 = satu blok)
 
 // ---------------- LANJUTAN (jarang diubah) ----------------

@@ -9,6 +9,9 @@ uniform vec4 CascadesPerSet;
 uniform vec4 DirectionalLightSourceShadowDirection;
 uniform vec4 FirstPersonPlayerShadowsEnabledAndResolutionAndFilterWidthAndTextureDimensions;
 uniform vec4 NdLFloor;
+uniform vec4 DirectionalShadowModeAndCloudShadowToggleAndPointLightToggle;
+// x = mode bayangan engine; 0 = dimatikan di setelan (peta bayangan tidak digambar ulang -> jangan dibaca)
+bool shadowsOff() { return DirectionalShadowModeAndCloudShadowToggleAndPointLightToggle.x < 0.5; }
 uniform vec4 ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength;
 uniform vec4 SubsurfaceScatteringContributionAndDiffuseWrapValueAndFalloffScale;
 
@@ -161,10 +164,13 @@ vec2 calcTShadow(vec3 worldPos, float nDotSd) {
     return mix(vec2(1.0), result, shadowFarStrength(worldPos));
 }
 
+// fix 214: geser normal dari engine bisa terlalu jauh (titik baca keluar dari bawah atap = cahaya bocor di sudut blok)
+#define SHADOW_NORMAL_OFFSET_MAX 0.04   // blok. Ada bintik / garis bayangan (acne): naikkan ke 0.07
 vec2 calcShadowMap(vec3 worldPos, vec3 normal) {
+    if (shadowsOff()) return vec2(1.0);
     float nDotSd = clamp(dot(DirectionalLightSourceShadowDirection.xyz, normal), 0.0, 1.0);
     float offsetStrength =
-        ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.a * (1.0 - nDotSd);
+        min(ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.a * (1.0 - nDotSd), SHADOW_NORMAL_OFFSET_MAX);
     vec3 biasedWPos = worldPos + normal * offsetStrength;
 
     vec2 shadowMap = calcTShadow(biasedWPos, nDotSd);

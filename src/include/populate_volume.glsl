@@ -30,6 +30,7 @@ IMAGE2D_ARRAY_WO(s_ScatteringBufferOut, rgba16f);
 #include "lib/froxel_utils.glsl"
 
 #define WATER_SHAFT_EXT 0.15
+#define VOL_DUST_RANGE 32.0   // blok: debu yang terlihat hanya di sekitar pemain
 
 void main() {
     ivec3 xyz = ivec3(gl_GlobalInvocationID);
@@ -46,7 +47,9 @@ void main() {
         float altM = max(y - SEA_LEVEL_Y, 0.0) * BLOCK_METERS;
         float sigma = FOG_EXT_BASE * BLOCK_METERS * exp(-altM / FOG_HEIGHT) * slant;   // per blok
         float lit = clamp(imageLoad(s_CascadedShadowBuffer, xyz).r, 0.0, 1.0);
-        cell = vec4(sigma * lit, 0.0, 0.0, sigma);
+        // fix 216: b = panjang jalur KENA MATAHARI dekat kamera (blok), untuk hamburan debu udara di pass akhir
+        float dustPath = lit * slant * exp(-length(worldPos) / VOL_DUST_RANGE);
+        cell = vec4(sigma * lit, 0.0, dustPath, sigma);
 
         // sel di badan air (deteksi sama dengan Mirai): r, a = 0; g = cahaya matahari di air
 #if TRANSPILE_TARGET__GLSL

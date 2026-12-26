@@ -11,7 +11,7 @@
 #define SKY_ALTITUDE 50.0             // ketinggian kamera (m)
 #define SKY_BRIGHT 1.0                // skala radiansi langit + kabut ke scene (1 = fisik, matahari = 10)
 // Skala HTML: 1 blok = 24 m, dipakai untuk ketinggian DAN jarak (langit dan kabut memakai satu march)
-#define MIE_HAZE 1.0                  // kepekatan aerosol: berlaku ke langit dan kabut sekaligus
+#define MIE_HAZE 0.6                  // kepekatan aerosol: berlaku ke langit dan kabut sekaligus
                                       // MEDIUM YANG SAMA dipakai langit, kabut benda, pantulan, dan berkas cahaya (bayangan di haze ini)
 #define FOG_G 0.75
 #define SPACE_STEPS 10                // langkah march langit (HTML: 10); 6 - 8 kalau FPS turun
@@ -25,6 +25,22 @@ float gUw;
 float gCamAlt = SKY_ALTITUDE;         // m; diisi pass yang tahu ketinggian kamera (kabut menipis di ketinggian)
 // tinggi skala kabut (m). Hujan = awan rendah dan kabut tebal sampai ratusan blok: skala naik FOG_HEIGHT_RAIN_MUL kali
 float fogHeightM() { return FOG_HEIGHT * mix(1.0, FOG_HEIGHT_RAIN_MUL, gWet); }
+
+// fix 213: pengali haze cerah menurut waktu (tinggi dan sisi matahari), transisinya halus
+float hazeTime() {
+    float low = 1.0 - smoothstep(0.05, 0.45, abs(gLig.y));
+    float morning = smoothstep(-0.2, 0.2, gLig.x);
+    float night = 1.0 - smoothstep(-0.3, 0.0, gLig.y);
+    return 1.0 + low * mix(HAZE_EVENING, HAZE_MORNING, morning) + night * HAZE_NIGHT;
+}
+
+// fix 213: kepadatan froxel (dihitung dengan FOG_EXT_BASE) diskalakan k; mengembalikan cahaya ambient yang tersisa
+float hazeFroxel(inout float lit, inout float media, float k) {
+    float open = media > 1e-5 ? clamp(lit / media, 0.0, 1.0) : 1.0;
+    media = 1.0 - pow(max(1.0 - media, 1e-4), k);
+    lit = open * media;
+    return media * mix(HAZE_SHADE_AMBIENT, 1.0, open);
+}
 
 // ---- Transmitansi ke matahari. Pass yang mem-bind rand.png memakai tabel HTML (tinggi + sudut) -----------------------------
 #ifndef ATMOS_TEXTURE
@@ -134,7 +150,8 @@ vec3 atmosMarch(float hKm, vec3 rd, vec3 sd, float tmax, int ns, out vec3 T, out
     t1 = min(t1, tmax);
     if (t1 <= t0) return vec3(0.0);
     float tc = clamp(-dot(ro, rd), t0, t1);
-    float fogExt = (FOG_EXT_BASE + FOG_EXT_RAIN * gWet) * 1000.0;
+    // fix 213: langit (tmax tak hingga) hanya kena sebagian haze cerah; kabut hujan tetap utuh
+    float fogExt = (FOG_EXT_BASE * hazeTime() * (tmax >= 1e8 ? HAZE_SKY_SHARE : 1.0) + FOG_EXT_RAIN * gWet) * 1000.0;
     float fogHeightKm = fogHeightM() * 0.001;
     vec3 sR = vec3(0.0), sM = vec3(0.0), sF = vec3(0.0), sA = vec3(0.0);
     for (int s = 0; s < 2; s++) {
@@ -309,7 +326,7 @@ vec3 aerLight(vec3 rd, vec3 sd, float d, vec3 sR, vec3 sM, vec3 sF, vec3 sA) {
 vec3 atmAerial(vec3 color, vec3 rd, float dist) {
     float h = max(gCamAlt, 1.0) * 0.001, d = dist * BLOCK_METERS * 0.001;
     float mw = moonWeight(gLig);
-    AerRay a = AerRay(h, rd.y, (FOG_EXT_BASE + FOG_EXT_RAIN * gWet) * 1000.0, fogHeightM() * 0.001,
+    AerRay a = AerRay(h, rd.y, (FOG_EXT_BASE * hazeTime() + FOG_EXT_RAIN * gWet) * 1000.0, fogHeightM() * 0.001,
         gHazeOwn, gHazeOwn > 0.0 ? gHazeOwnKm : 0.0, mw > 0.0);
     gAerSd = dot(rd, gLig);
     AerSum s = AerSum(vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0));

@@ -65,9 +65,13 @@ vec3 waterRainTone(vec3 c) {
     return mix(c, vec3(luminance(c)), WATER_RAIN_DESAT * gWet) * mix(1.0, WATER_RAIN_DIM, gWet);
 }
 // hamburan tunggal sepanjang sinar; z0 = kedalaman titik awal (positif ke bawah)
-vec3 waterInscatter(vec3 rd, float d, float z0, vec3 sd) {
+vec3 waterInscatter(vec3 rd, float d, float z0, vec3 sd, bool toSurface) {
     z0 = max(z0, waterMinDepth());   // sama untuk semua arah, supaya tidak ada garis di horizon
-    d = min(d, z0 / max(rd.y, 1e-4));   // ke atas sinar berhenti di permukaan
+    // fix 214: dulu SEMUA sinar dipotong di bidang z0 blok di atas kamera, jadi benda punya garis batas yang ikut player.
+    // Hanya latar / permukaan yang dipotong; untuk benda jaraknya asli, cuma kemiringan naiknya dibatasi (halus).
+    float ry = rd.y;
+    if (toSurface) d = min(d, z0 / max(rd.y, 1e-4));   // ke atas sinar berhenti di permukaan
+    else if (ry > 0.0) ry /= 1.0 + ry * d / z0;
     vec2 hz = sd.xz / WATER_IOR;
     vec3 sw = vec3(hz.x, sqrt(1.0 - dot(hz, hz)), hz.y);   // matahari di dalam air
     float ci = max(sd.y, 0.0);
@@ -85,8 +89,8 @@ vec3 waterInscatter(vec3 rd, float d, float z0, vec3 sd) {
 #endif
     vec3 Ss = (WATER_B * pm + vec3(WATER_BP * pp)) * Es * exp(-WATER_KD * z0 / sw.y);
     vec3 Sa = (WATER_B + vec3(WATER_BP)) / (2.0 * PI) * Ea * exp(-WATER_KD * z0 / 0.83);
-    return waterRainTone(Ss * waterExpInt(WATER_EXT - WATER_KD * rd.y / sw.y, d)
-        + Sa * waterExpInt(WATER_EXT - WATER_KD * rd.y / 0.83, d));
+    return waterRainTone(Ss * waterExpInt(WATER_EXT - WATER_KD * ry / sw.y, d)
+        + Sa * waterExpInt(WATER_EXT - WATER_KD * ry / 0.83, d));
 }
 // koefisien sumber hamburan matahari di air (radiansi per meter pada kedalaman 0): S(z) = coef * exp(-KD * z / swY).
 // Sama dengan Ss di waterInscatter; dipakai juga berkas cahaya bawah air supaya warnanya identik dengan fog air.
@@ -110,7 +114,7 @@ vec3 waterSunSource(vec3 rd, vec3 sd, out float swY) {
 float waterEyeDepth() { return (1.0 - waterEye()) * UW_EYE_DEPTH; }
 
 vec3 waterFogColor(vec3 dir) {
-    return waterInscatter(dir, 200.0, waterEyeDepth(), gLig) * UW_BRIGHT;
+    return waterInscatter(dir, 200.0, waterEyeDepth(), gLig, true) * UW_BRIGHT;
 }
 // tanpa arah (mendatar)
 vec3 waterFogColor() { return waterFogColor(vec3(0.0, 0.0, 1.0)); }
@@ -122,7 +126,7 @@ vec3 waterTransmittance(float d) {
 #define WATER_VIS_SCALE 1.0       // < 1 = bisa melihat lebih jauh
 vec3 waterFog(vec3 color, float d, vec3 dir) {
     float dd = max(d, 0.0) * WATER_VIS_SCALE;
-    vec3 S = waterInscatter(dir, min(dd, 200.0), waterEyeDepth(), gLig);
+    vec3 S = waterInscatter(dir, min(dd, 200.0), waterEyeDepth(), gLig, false);
     return color * exp(-WATER_EXT * dd) + S * UW_BRIGHT;
 }
 vec3 waterFog(vec3 color, float d) { return waterFog(color, d, vec3(0.0, 0.0, 1.0)); }

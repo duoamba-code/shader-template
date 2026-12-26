@@ -28,6 +28,8 @@ SAMPLER2D(s_BlurPyramidTexture);
 #include "lib/common.glsl"
 #include "lib/exposure.glsl"
 
+#define BLOOM_KNEE 0.35     // lebar transisi ambang (halus, tanpa potongan keras)
+#define BLOOM_CORE 0.05     // pendar tambahan di sumber terang (0 = hanya halo). Terlalu besar = gambar pucat
 #define BLOOM_MAX 64.0      // batas nilai satu sampel: titik sangat terang tidak meledak jadi kotak
 
 in vec2 v_texcoord0;
@@ -50,7 +52,7 @@ vec4 bloomTap(vec2 uv) {
 // rata-rata berbobot 1 / (1 + luma): satu piksel sangat terang tidak membuat bloom berkedip
 void bloomAdd(vec2 uv, float w, inout vec3 sum, inout float total) {
     vec3 c = bloomSafe(bloomTap(uv).rgb);
-    float k = w / (1.0 + 0.25 * luminance(c));
+    float k = w / (1.0 + 0.05 * luminance(c));
     sum += c * k;
     total += k;
 }
@@ -98,8 +100,10 @@ void main() {
 #if BLOOM_ENABLED
         vec3 glow = b.rgb / max(b.a, 1.0);
         float l = luminance(glow) * toExp;
-        glow *= max(l - BLOOM_THRESHOLD, 0.0) / max(l, 1e-4);   // hanya yang terang di layar
-        base += max(glow - base * 0.5, vec3(0.0)) * (BLOOM_STRENGTH * amount * adapt);
+        // fix 215: glow adalah RATA-RATA yang sudah diburamkan, jadi sumber kecil (obor, lampu) nilainya rendah: ambang 0.70 membuang semuanya
+        glow *= smoothstep(BLOOM_THRESHOLD, BLOOM_THRESHOLD + BLOOM_KNEE, l);
+        // halo hanya tumpah ke piksel yang lebih gelap dari pendarnya, jadi langit / bidang rata tidak ikut memutih
+        base += (max(glow - base, vec3(0.0)) + glow * BLOOM_CORE) * (BLOOM_STRENGTH * amount * adapt);
 #endif
     }
 #if BLOOM_DEBUG

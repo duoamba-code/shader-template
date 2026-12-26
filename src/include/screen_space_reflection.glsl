@@ -124,11 +124,11 @@ vec4 despeckleReflection(vec4 hit, vec4 c) {
 // Quality floors: the engine values (SSRRayMarchingParams) are tuned for a cheap vanilla pass; below these the picture gets noisy / full of holes.
 #define SSR_TEMPORAL_ENABLED 1  // fix 112 set 0 (raw result): the hit / no hit decision of every pixel changes with the sub pixel jitter of the camera every frame, so the reflection
                                 // twitched (kedut). 1 = history + clamp, with the weight of the new frame adapting to the motion (below)
-#define SSR_STATS_MOVE_PX 0.6   // the colour statistics (neighbours) for the clamp of the history are only made when the pixel moves more than this (a still picture needs no clamp)
+#define SSR_STATS_MOVE_PX 0.1   // the colour statistics (neighbours) for the clamp of the history are only made when the pixel moves more than this (a still picture needs no clamp)
 #define SSR_STATS_RADIUS 1      // largest kernel radius of those statistics (the engine value can be larger)
-#define SSR_TEMPORAL_NEW 0.18   // weight of the current frame when the picture is STILL (low = stable, the history is clamped to the neighbourhood: no ghost)
-#define SSR_TEMPORAL_NEW_MOVING 0.90   // ... when the camera / the scene moves: almost raw, no smear (fix 152: 0.80 -> 0.90)
-#define SSR_TEMPORAL_MOVE_PX 1.5       // reprojection shift (pixels) at which a pixel counts as moving (full at this, starts at 0.4 px; fix 152: 3.0 -> 1.5)
+#define SSR_TEMPORAL_NEW 0.35   // weight of the current frame when the picture is STILL (low = stable, the history is clamped to the neighbourhood: no ghost)
+#define SSR_TEMPORAL_NEW_MOVING 1.0   // ... when the camera / the scene moves: almost raw, no smear (fix 152: 0.80 -> 0.90)
+#define SSR_TEMPORAL_MOVE_PX 0.6       // reprojection shift (pixels) at which a pixel counts as moving (full at this, starts at 0.4 px; fix 152: 3.0 -> 1.5)
 // Rejection by COLOUR (fix 152): the history is only trusted where it still looks like the current frame. Moving forward the reflected objects shift against the
 // surface (parallax of the mirror image): the reprojection of the SURFACE cannot know it, so the old colour stayed = the ghost. Where history and current frame differ the new frame wins.
 #define SSR_REJECT_LO 0.12             // relative colour difference at which the history starts to lose weight
@@ -162,7 +162,7 @@ vec4 despeckleReflection(vec4 hit, vec4 c) {
 #define SSR_WATER_WAVE 1.0       // share of the wave slope the SSR ray sees (< 1 = calmer reflection)
 #define SSR_FILL_RADIUS 3        // largest hole (pixels, each side) that is filled
 #define SSR_FILL_SAME 0.02       // jarak uv hit yang masih dianggap permukaan yang sama
-#define SSR_REJECT_STILL 0.25    // porsi penolakan history saat gambar diam (1 = seperti dulu)
+#define SSR_REJECT_STILL 0.7    // porsi penolakan history saat gambar diam (1 = seperti dulu)
 
 
 // Linear depth of the scene as a SURFACE. The plain sample is a staircase (one value per texel): on a slanted surface the crossing of the ray with it
@@ -375,7 +375,7 @@ void main() {
             vec4 pv = ssrSan(texture(s_PreviousReflectionBuffer, pUV * ViewportScale.zw));
             // only when the picture is STILL: while moving the old reflection is a ghost, not a hysteresis
             float mv = length((pUV - v_texcoord0) * ScreenSize.xy);
-            if (mv < 0.4 && pv.a > 0.02 && all(greaterThan(pUV, vec2(0.0))) && all(lessThan(pUV, vec2(1.0)))) fragData0 = vec4(pv.rgb, pv.a * SSR_NOHIT_KEEP);
+            if (mv < 0.1 && pv.a > 0.02 && all(greaterThan(pUV, vec2(0.0))) && all(lessThan(pUV, vec2(1.0)))) fragData0 = vec4(pv.rgb, pv.a * SSR_NOHIT_KEEP);
         }
 #endif
         return;
@@ -395,7 +395,7 @@ void main() {
         history = (prev.a > 0.0 && prevInside) ? prev : reflColor;
         float dCol = length(history.rgb - reflColor.rgb) / (max(length(reflColor.rgb), length(history.rgb)) + 0.08);
         reject = max(smoothstep(SSR_REJECT_LO, SSR_REJECT_HI, dCol), smoothstep(0.5 * SSR_REJECT_ALPHA, SSR_REJECT_ALPHA * 2.0, abs(history.a - reflColor.a)));
-        if (movePx > SSR_STATS_MOVE_PX) {
+        if (movePx > SSR_STATS_MOVE_PX && movePx < SSR_TEMPORAL_MOVE_PX) {
             // statistics of the reflected colour around this pixel (Welford). ONLY neighbours that have a hit count (black for the others made sigma huge at every edge).
             // A still picture has no ghost to clamp: this loop (9 taps, each a depth fetch and a reprojection) only runs where the pixel moves.
             int radius = min(int(SSRTemporalAccumulationParams.z), SSR_STATS_RADIUS);
@@ -420,10 +420,10 @@ void main() {
         }
     }
     // diam: perbedaan antar frame = noise jitter, bukan ghost, jadi history jangan langsung dibuang
-    float moveK = smoothstep(0.4, SSR_TEMPORAL_MOVE_PX, movePx);
+    float moveK = smoothstep(0.1, SSR_TEMPORAL_MOVE_PX, movePx);
     reject *= mix(SSR_REJECT_STILL, 1.0, moveK);
     // still picture: mostly history (stable); moving: mostly the new frame (no smear). The shift of the reprojection says which.
-    float newW = mix(SSR_TEMPORAL_NEW, SSR_TEMPORAL_NEW_MOVING, smoothstep(0.4, SSR_TEMPORAL_MOVE_PX, movePx));
+    float newW = mix(SSR_TEMPORAL_NEW, SSR_TEMPORAL_NEW_MOVING, smoothstep(0.1, SSR_TEMPORAL_MOVE_PX, movePx));
     newW = mix(max(newW, SSRTemporalAccumulationParams.w * moveK), 1.0, reject);
     fragData0 = ssrSan(mix(history, reflColor, newW));
 #else

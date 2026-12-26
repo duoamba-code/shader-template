@@ -174,8 +174,8 @@ vec3 kelvinTint(float T, float wb) {
 #define DIRECT_DIFFUSE_ORENNAYAR 1         // 1 = Oren-Nayar (permukaan kasar lebih rata), 0 = Lambert
 #define ORENNAYAR_ROUGHNESS 1.0            // pengali kekasaran untuk Oren-Nayar
 #define BLOOM_ENABLED 1
-#define BLOOM_STRENGTH 0.12                // kekuatan pada slider 50%
-#define BLOOM_THRESHOLD 0.70               // terang SESUDAH eksposur yang mulai berpendar (naik = bloom makin sedikit)
+#define BLOOM_STRENGTH 0.50                   // kekuatan halo pada slider 50% (100% = dua kali)
+#define BLOOM_THRESHOLD 0.05                   // terang pendar (sesudah eksposur) yang mulai terlihat; naik = bloom makin sedikit
 #define BLOOM_REF_LUM 2.5                  // luminansi siang terang
 #define BLOOM_ADAPT 0.35                   // adegan gelap = bloom lebih kuat, silau = lebih lemah (0 = mati)
 #define BLOOM_DEBUG 0                      // 1 = batang nilai BloomParams x y z w di kiri atas

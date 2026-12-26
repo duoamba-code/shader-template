@@ -43,9 +43,10 @@ float calcDirectionalShadow(vec3 worldPos, vec3 normal, vec3 lightDir, float sky
     );
 
     vec2 shadowTsm = calcShadowMap(worldPos, normal);
-    float shadow = shadowTsm.r;
     // soft sky-light gate (was a steep 0.9..1.0 ramp on an 8-bit value, which shimmers)
     float skyGate = smoothstep(0.55, 0.95, skyLightmap);
+    // bayangan mati: matahari hanya di tempat yang melihat langit (gua tidak ikut terang)
+    float shadow = shadowsOff() ? skyGate : shadowTsm.r;
     shadow = mix(min(skyGate, shadow), shadow, shadowDistFade);
 
     // Faces turned away from the light: the shadow map is unreliable at grazing angles (bias
@@ -105,7 +106,8 @@ vec3 calcDirectionalLightPBR(
     // subsurface: daun selalu; sisi samping blok hanya saat matahari (bukan bulan) tinggi
     float noon = smoothstep(NOON_SUN_Y0, NOON_SUN_Y1, lightDir.y) * smoothstep(0.2, 1.0, luminance(absorbColor));
     float side = (1.0 - smoothstep(0.2, 0.6, abs(nGeo.y))) * (1.0 - subsurface);
-    float noonSide = noon * side;
+    // fix 214: muka yang membelakangi matahari tidak diberi isian (di situ shadow map paling tidak bisa dipercaya)
+    float noonSide = noon * side * smoothstep(-0.05, 0.05, dot(nGeo, lightDir));
     float sssAmount = max(subsurface, noonSide);
 
     // muka yang sejajar sinar: shadow map tidak stabil, jadi piksel SSS dibaca sedikit di luar muka dengan bias searah cahaya

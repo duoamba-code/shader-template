@@ -693,6 +693,8 @@ void main() {
             // r tidak pernah lebih besar dari 1 - a; jepitan ini juga membuat data asing (bin vanilla masih terpasang) tidak bisa meledak.
             float media = clamp01(1.0 - san(fog.a));
             float lit = clamp(san(fog.r), 0.0, media);
+            // fix 213: piksel langit (dan tepi yang melebur ke langit) memakai porsi haze yang sama dengan langit
+            float ambAmt = hazeFroxel(lit, media, hazeTime() * mix(1.0, HAZE_SKY_SHARE, hasGeo ? skyEdge : 1.0));
             float tmaxKm = hasGeo ? dist * BLOCK_METERS * 0.001 : 1e9;
             float hKm = max(gCamAlt, 1.0) * 0.001;
             float mu = dot(viewDir, gLig);
@@ -702,8 +704,9 @@ void main() {
             if (mw > 0.0) light += mw * ATM_MOON_TINT * 10.0 * atmSunT(hKm, -gLig.y) * atmHG(-mu, FOG_G);
             vec3 ambient = skyIrradiance(gLig) / (2.0 * PI);             // sama dengan suku sA di atmosMarch
             if (mw > 0.0) ambient += mw * ATM_MOON_TINT * skyIrradiance(-gLig) / (2.0 * PI);
-            vec3 scatter = atmRainFog(light * (lit * VOL_SHAFT_BOOST) + ambient * media, gWet) * SKY_BRIGHT;
-            volFog = vec4(scatter * volKeep, mix(1.0, 1.0 - media, volKeep));
+            vec3 scatter = atmRainFog(light * (lit * VOL_SHAFT_BOOST) + ambient * ambAmt * (1.0 - volIndoor()), gWet) * SKY_BRIGHT;   // ambient langit tidak ada di ruangan
+            vec4 dust = volDust(fog.b, viewDepth, viewDir);
+            volFog = vec4((scatter * dust.a + dust.rgb) * volKeep, mix(1.0, (1.0 - media) * dust.a, volKeep));
             outColor = max(san(outColor), vec3(0.0)) * volFog.a + volFog.rgb;
         }
 #endif

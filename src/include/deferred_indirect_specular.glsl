@@ -110,6 +110,32 @@ out vec4 fragColor;
 // confidence (a texel with no hit adds nothing instead of pulling the colour towards black).
 #define INDIRECT_SSR_UPSAMPLE 1
 #define INDIRECT_WATER_BOOST 2.0   // = 1 / (1 - WATER_SURFACE_ALPHA); the water pass alpha goes up to WATER_ALPHA_MAX (0.65), then 2.9 is exact
+float roughAtPassUv(vec2 tuv) {
+    ivec2 size = textureSize(s_EmissiveAmbientLinearRoughness, 0);
+    ivec2 p = clamp(ivec2(tuv / ViewportScale.xy * vec2(size)), ivec2(0), size - 1);
+    return float((texelFetch(s_EmissiveAmbientLinearRoughness, p, 0).r & 0xFFFFu) >> 8) / 255.0;
+}
+
+// denoise spasial GI: 3x3 texel SSR berbobot depth, hanya texel GI
+vec4 fetchSSPT(vec2 uv, float depthC, float slope) {
+    vec2 sz = vec2(textureSize(s_SSRTexture, 0));
+    vec2 base = (floor(uv * ViewportScale.xy * sz) + 0.5) / sz;
+    vec4 acc = vec4(0.0);
+    float wsum = 0.0;
+    for (int j = -1; j <= 1; j++) {
+        for (int i = -1; i <= 1; i++) {
+            vec2 tuv = base + vec2(float(i), float(j)) * 1.5 / sz;
+            if (roughAtPassUv(tuv) < SSPT_ROUGH_MIN) continue;
+            float d = sampleDepth(s_SceneDepth, tuv / ViewportScale.xy);
+            float w = exp(-abs(d - depthC) / (slope * 6.0 + 1e-6));
+            vec4 s = texture(s_SSRTexture, tuv);
+            acc += vec4(max(san(s.rgb), vec3(0.0)), clamp(san(s.a), 0.0, 1.0)) * w;
+            wsum += w;
+        }
+    }
+    return wsum > 1e-4 ? acc / wsum : vec4(0.0, 0.0, 0.0, 1.0);
+}
+
 vec4 fetchSSRUpsampled(vec2 uv, float depthC, float slope) {
     vec2 suv = uv * ViewportScale.xy;
     vec2 sz = vec2(textureSize(s_SSRTexture, 0));
@@ -129,6 +155,9 @@ vec4 fetchSSRUpsampled(vec2 uv, float depthC, float slope) {
             float wd = exp(-abs(d - depthC) / tol);
             float w = wb * wd + 1e-5;
             float a = clamp(san(s.a), 0.0, 1.0);
+#if SSPT_ENABLED
+            if (roughAtPassUv(tuv) >= SSPT_ROUGH_MIN) a = 0.0;   // a di texel GI = visibilitas, bukan confidence
+#endif
             acc += vec4(max(san(s.rgb), vec3(0.0)) * a, a) * w;
             wAll += w;
         }
@@ -169,6 +198,8 @@ void main() {
     float depth = sampleDepth(s_SceneDepth, v_texcoord0);
     float depthSlope = abs(dFdx(depth)) + abs(dFdy(depth));   // uniform control flow (derivatives): how much the depth changes from pixel to pixel here
     vec3 outColor = vec3(0.0);
+    vec3 ssptAdd = vec3(0.0);
+    vec3 ssptSub = vec3(0.0);
 
     if (depth < 1.0) {
         vec3 projPos = vec3(v_projPos, depth);
@@ -217,6 +248,27 @@ void main() {
             ssr.rgb = unExposeLighting(ssr.rgb / preExpMul, exposure);
             ssr.a *= (INDIRECT_SSR_WEIGHT == 1 && SSRParameters.y > 0.0) ? SSRParameters.y : 1.0;
         }
+
+#if SSPT_ENABLED
+        if (roughness >= SSPT_ROUGH_MIN && !isWaterSurface) {
+            ssr = vec4(0.0);
+            if ((INDIRECT_SSR_GATE == 0 || SSRParameters.r != 0.0) && FogAndDistanceControl.r >= INDIRECT_UW_START_MAX) {
+                vec4 gi = fetchSSPT(v_texcoord0, depth, depthSlope);
+                float fade = 1.0 - smoothstep(SSPT_MAX_VIEW * 0.75, SSPT_MAX_VIEW, length(worldPos));
+                vec3 diffuse = albedo * (1.0 - metalness);
+                float occ = (1.0 - gi.a) * fade;
+                ssptAdd = unExposeLighting(gi.rgb, exposure) * diffuse * (SSPT_GI_STRENGTH * fade);
+                // perkiraan ambient langit yang tertutup (pass ini tidak punya nilai ambient aslinya)
+                ssptSub = diffuse * skyIrradiance(gLig) * (INV_PI * SKY_BRIGHT)
+                    * (skyLightmap * skyLightmap * occ * SSPT_AO_STRENGTH);
+#if SSPT_DEBUG == 1
+                ssptAdd = unExposeLighting(gi.rgb, exposure);
+#elif SSPT_DEBUG == 2
+                ssptAdd = vec3(occ);
+#endif
+            }
+        }
+#endif
 
         if (FogAndDistanceControl.r < INDIRECT_UW_START_MAX) {
             // Mirai, under water: only the water surface seen from below reflects (total internal reflection), SSR only, strongest beyond the
@@ -321,6 +373,8 @@ void main() {
         outColor = ssr.rgb * ssr.a;
 #endif
         outColor = preExposeLighting(max(san(outColor.rgb), vec3(0.0)) * preExpMul, exposure);   // fix 189: tanpa NaN
+        // fix 222: bagian pengurang (oklusi) sengaja boleh negatif
+        outColor += preExposeLighting(san(ssptAdd) * preExpMul, exposure) - preExposeLighting(san(ssptSub) * preExpMul, exposure);
     }
 
     fragColor = vec4(outColor, 1.0);

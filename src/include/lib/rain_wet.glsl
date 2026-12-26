@@ -152,6 +152,9 @@ void applyRainDeferred(inout vec4 data, inout vec3 normal, inout float roughness
 #if RAIN_WET_DEBUG
     data.rgb = mix(data.rgb, vec3(0.0, 0.3, 1.0), rainAmount(rain) * smoothstep(0.90, 0.97, skyLight));
 #endif
+#endif
+}
+
 // ---- fix 220: basah ditulis ke G-buffer di prepass (seperti Mirai), jadi pass SSR membaca roughness yang sudah basah ----
 #define RAIN_PREPASS_DEBUG 0   // 1 = biru di tempat hujan terbaca di prepass (tes SunColor)
 void applyRainPrepass(inout vec3 albedo, inout vec3 normal, inout float roughness, float metalness, bool foliage,
@@ -169,8 +172,5 @@ void applyRainPrepass(inout vec3 albedo, inout vec3 normal, inout float roughnes
 #if RAIN_PREPASS_DEBUG
     albedo = mix(albedo, vec3(0.0, 0.3, 1.0), rainAmount(rain));
 #endif
-#endif
-}
-
 #endif
 }

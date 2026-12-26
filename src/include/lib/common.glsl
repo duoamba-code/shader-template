@@ -365,4 +365,16 @@ vec3 netherFog(vec3 color, vec3 fogColor, vec3 dir, float dist) {
     return mix(color, fogLin + glow, f);
 }
 
+
+// ---- fix 222: SSPT (GI warna + oklusi) di pass SSR ----
+#define SSPT_ENABLED 1
+#define SSPT_ROUGH_MIN 0.80     // piksel sekasar ini atau lebih = GI; di bawahnya tetap SSR
+#define SSPT_STEPS 12
+#define SSPT_DIST 8.0           // panjang sinar (blok)
+#define SSPT_THICK 1.0          // tebal benda di layar (blok)
+#define SSPT_MAX_VIEW 64.0
+#define SSPT_GI_STRENGTH 1.0
+#define SSPT_AO_STRENGTH 0.5    // 0 = tanpa oklusi
+#define SSPT_DEBUG 0            // 1 = tambah GI mentah, 2 = tambah oklusi (putih = tertutup)
+
 #endif

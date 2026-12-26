@@ -184,7 +184,7 @@ vec4 specularReflection(vec4 hit, vec4 c) {
 #endif
 
 // Quality floors: the engine values (SSRRayMarchingParams) are tuned for a cheap vanilla pass; below these the picture gets noisy / full of holes.
-#define SSR_TEMPORAL_ENABLED 1  // fix 112 set 0 (raw result): the hit / no hit decision of every pixel changes with the sub pixel jitter of the camera every frame, so the reflection
+#define SSR_TEMPORAL_ENABLED 0  // fix 112 set 0 (raw result): the hit / no hit decision of every pixel changes with the sub pixel jitter of the camera every frame, so the reflection
                                 // twitched (kedut). 1 = history + clamp, with the weight of the new frame adapting to the motion (below)
 #define SSR_STATS_MOVE_PX 0.1   // the colour statistics (neighbours) for the clamp of the history are only made when the pixel moves more than this (a still picture needs no clamp)
 #define SSR_STATS_RADIUS 1      // largest kernel radius of those statistics (the engine value can be larger)
@@ -261,6 +261,47 @@ float ssrSurfaceDepth(vec2 uv) {
 layout(location = 1) in vec2 v_projPos;
 #endif
 
+#if SSR_RAY_MARCH_PASS && SSPT_ENABLED
+// hasil: xy = uv titik kena, w = -2 - oklusi (selalu negatif, jadi jalur SSR menganggapnya "tanpa hit")
+vec4 ssptTrace(vec2 uv) {
+    vec4 miss = vec4(0.0, 0.0, 0.0, -2.0);
+    float depth = sampleDepth(s_GbufferDepth, uv);
+    vec3 P = projToView(vec3(uv / ViewportScale.xy * 2.0 - 1.0, depth), u_invProj);
+    if (length(P) > SSPT_MAX_VIEW) return miss;
+    vec3 n = octToNdirSnorm(texture(s_GbufferNormal, uv).rg);
+
+    // noise per piksel; digeser per frame lewat jitter proyeksi (kalau ada)
+    float frame = fract(u_proj[2][0] * 4096.0 + u_proj[2][1] * 2731.0) * 64.0;
+    vec2 px = gl_FragCoord.xy + frame * 5.588238;
+    float x1 = fract(52.9829189 * fract(dot(px, vec2(0.06711056, 0.00583715))));
+    float x2 = fract(52.9829189 * fract(dot(px.yx + 17.0, vec2(0.06711056, 0.00583715))));
+    float z = x1 * 2.0 - 1.0;
+    float a = x2 * 6.2831853;
+    vec3 sph = vec3(sqrt(max(1.0 - z * z, 0.0)) * vec2(cos(a), sin(a)), z);
+    vec3 dirW = normalize(n + sph * 0.99);                 // hemisfer berbobot cosinus
+    vec3 dir = normalize((u_view * vec4(dirW, 0.0)).xyz);
+    vec3 nV = normalize((u_view * vec4(n, 0.0)).xyz);
+    vec3 O = P + nV * (0.03 + 0.002 * length(P));
+
+    for (int i = 0; i < SSPT_STEPS; i++) {
+        float k = (float(i) + x2) / float(SSPT_STEPS);
+        float t = SSPT_DIST * k * k + 0.05;
+        vec3 q = O + dir * t;
+        vec3 s = viewToProj(q, u_proj) * vec3(ViewportScale.xy, 1.0);
+        if (any(lessThan(s.xy, vec2(0.0))) || any(greaterThan(s.xy, ViewportScale.xy))) break;
+        float d = sampleDepth(s_GbufferDepth, s.xy);
+        if (d >= 1.0) continue;
+        vec3 S = projToView(vec3(s.xy / ViewportScale.xy * 2.0 - 1.0, d), u_invProj);
+        float behind = length(q) - length(S);
+        if (behind > 0.02 && behind < SSPT_THICK) {
+            float occ = 1.0 - smoothstep(0.5, 1.0, t / SSPT_DIST);
+            return vec4(s.xy, 0.0, -2.0 - occ);
+        }
+    }
+    return miss;
+}
+#endif
+
 out vec4 fragData0;
 
 void main() {
@@ -272,6 +313,12 @@ void main() {
 
     uvec4 data16 = texelFetch(s_GbufferRoughness, ivec2(vec2(textureSize(s_GbufferRoughness, 0)) * uv), 0) & 0xFFFFu;
     float roughness = float(data16.r >> 8) / 255.0;
+#if SSPT_ENABLED
+    if (roughness >= SSPT_ROUGH_MIN) {
+        fragData0 = ssptTrace(uv);
+        return;
+    }
+#endif
     if (roughness > SSRRoughnessCutoffParams.x) return;
 
     int binarySteps = max(int(SSRRayMarchingParams.w), SSR_REFINE_MIN);
@@ -404,6 +451,10 @@ void main() {
 // fill a pixel without hit: nearest hit on both sides, vertically and horizontally
 #if SSR_FILL_GAPS_PASS
     vec4 center = texture(s_InputTexture, v_texcoord0);
+    if (center.w < -1.5) {   // fix 222: texel SSPT
+        fragData0 = center;
+        return;
+    }
     if (!(center.w >= 0.0)) {
         // fix 166: isi data = KOORDINAT hit, jadi tidak boleh dirata-rata antar benda (dulu dua sumbu / dua sisi dicampur:
         // titik tengahnya menunjuk tempat acak dan berganti tiap frame). Vertikal didahulukan, horizontal hanya kalau gagal.
@@ -430,6 +481,26 @@ void main() {
 
 #if SSR_GET_REFLECTED_COLOR_PASS
     vec4 hitData = texture(s_InputTexture, v_texcoord0);
+#if SSPT_ENABLED
+    if (hitData.w < -1.5) {
+        vec3 rad = vec3(0.0);
+        if (hitData.x > 0.0) {
+            rad = max(getReflectedColor(vec4(hitData.xy, 0.0, 1.0)).rgb, vec3(0.0));
+            rad *= min(1.0, 4.0 / max(luminance(rad), 1e-4));        // batasi firefly
+        }
+        vec4 cur = vec4(rad, 1.0 - clamp(-2.0 - hitData.w, 0.0, 1.0));   // a = visibilitas
+        float gd = sampleDepth(s_GbufferDepth, v_texcoord0);
+        vec2 gPrev = getPreviousUV(vec3(v_texcoord0 / ViewportScale.xy * 2.0 - 1.0, gd));
+        if (SSRTemporalAccumulationParams.x > 0.0 && all(greaterThan(gPrev, vec2(0.0))) && all(lessThan(gPrev, vec2(1.0)))) {
+            vec4 h = ssrSan(texture(s_PreviousReflectionBuffer, gPrev * ViewportScale.zw));
+            h = vec4(max(h.rgb, vec3(0.0)), clamp(h.a, 0.0, 1.0));
+            float move = length((gPrev - v_texcoord0 / ViewportScale.xy) * ScreenSize.xy);
+            cur = mix(h, cur, mix(0.08, 0.35, smoothstep(0.5, 4.0, move)));
+        }
+        fragData0 = ssrSan(cur);
+        return;
+    }
+#endif
     vec4 reflColor = specularReflection(hitData, getReflectedColor(hitData));
     vec4 history = reflColor;
 

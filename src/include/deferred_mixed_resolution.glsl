@@ -178,8 +178,7 @@ void main() {
             // this removes the part that a surface turned away from the light does not get.
             // Never larger than the sky ambient itself, so the total cannot go negative.
             fragData0.rgb += diffuseColor
-                * (calcSkyAmbientOverworld(v_scatterColor, skyLightmap, foliageNormal(normal, unpackSubsurface(data.a)))
-                    - calcSkyBounce(v_scatterColor, skyLightmap, foliageNormal(normal, unpackSubsurface(data.a))))
+                * calcSkyAmbientOverworld(v_scatterColor, skyLightmap, foliageNormal(normal, unpackSubsurface(data.a)))
                 * (mix(shadowLambertFactor(shadow, lambert, skyLightmap), 1.0,
                     max(rainAmount(1.0 - clamp(SunColor.r, 0.0, 1.0)), 0.7 * unpackSubsurface(data.a))) - 1.0)   // fix 218: mendung / daun
                 * AMBIENT_LIGHT_MULTIPLIER;
@@ -275,9 +274,16 @@ void main() {
     }
 
 #if SSAO_ENABLED
-    if (depth < 1.0) {
-        float ssao = calcSSAO(wetPos, aoN, v_texcoord0, v_projPos);
-        ambientLight *= ssao;
+    {
+        // di luar percabangan supaya turunannya sah
+        float ssao = depth < 1.0 ? calcSSAO(wetPos, aoN, v_texcoord0, v_projPos) : 1.0;
+        float camDist = length(wetPos);
+        if (fwidth(camDist) < 0.02 * camDist) {   // jangan merata-ratakan lintas tepi benda
+            vec2 q = mod(floor(gl_FragCoord.xy), 2.0) - 0.5;
+            ssao -= dFdx(ssao) * q.x;
+            ssao -= dFdy(ssao) * q.y;
+        }
+        ambientLight *= clamp(ssao, 0.0, 1.0);
 #if SSAO_DEBUG
         ambientLight = vec3(ssao);
 #endif

@@ -118,7 +118,7 @@ float roughAtPassUv(vec2 tuv) {
 
 // denoise spasial GI: jendela 3x3 texel SSR yang GESER (pas dengan pola 9 arah di pass SSR: selalu semua arah), berbobot depth + normal, hanya texel GI.
 // fix 225: jarak antar tap 1 texel (dulu 1.5: melompati pola, 9 arah tidak lengkap) dan bobot tengah lebih besar (tent).
-vec4 fetchSSPT(vec2 uv, float depthC, float slope, vec3 nC) {
+vec4 fetchSSPT(vec2 uv, vec3 posC, vec3 nC) {
     vec2 sz = vec2(textureSize(s_SSRTexture, 0));
     vec2 base = (floor(uv * ViewportScale.xy * sz) + 0.5) / sz;
     vec4 acc = vec4(0.0);
@@ -128,7 +128,13 @@ vec4 fetchSSPT(vec2 uv, float depthC, float slope, vec3 nC) {
             vec2 tuv = base + vec2(float(i), float(j)) / sz;
             if (roughAtPassUv(tuv) < SSPT_ROUGH_MIN) continue;
             float d = sampleDepth(s_SceneDepth, tuv / ViewportScale.xy);
-            float w = exp(-abs(d - depthC) / (slope * 6.0 + 1e-6));
+            // fix 229: kesamaan bidang dalam satuan blok (dulu kedalaman non linear: tidak terkontrol menurut jarak)
+            vec2 off = (tuv / ViewportScale.xy - uv) * 2.0;
+#if !TRANSPILE_TARGET__GLSL
+            off.y = -off.y;
+#endif
+            vec3 posT = projToWorld(vec3(v_projPos + off, d), u_invViewProj);
+            float w = exp(-abs(dot(posT - posC, nC)) / (0.04 + 0.004 * length(posC)));
             // tepi / sambungan blok = depth sambung tetapi normal beda; tanpa bobot normal oklusi bocor lewat tepi
             vec3 nT = octToNdirSnorm(texture(s_Normal, tuv / ViewportScale.xy).rg);
             w *= pow(max(dot(nC, nT), 0.0), 16.0);
@@ -258,28 +264,27 @@ void main() {
         // (penyaring bilateral), jadi GI halus di seluruh permukaan. Texel yang menjadi GI (roughness >= MIN) tidak punya SSR.
         if (!isWaterSurface) {
             if (roughness >= SSPT_ROUGH_MIN) ssr = vec4(0.0);
+            // fix 229: blok bukan logam yang agak kasar tidak dipaksa memantulkan gambar layar
+            if (gWetPuddle <= 0.0) ssr.a *= 1.0 - smoothstep(0.22, 0.42, roughness) * (1.0 - metalness);
             if ((INDIRECT_SSR_GATE == 0 || SSRParameters.r != 0.0) && FogAndDistanceControl.r >= INDIRECT_UW_START_MAX) {
-                vec4 gi = fetchSSPT(v_texcoord0, depth, depthSlope, normal);
+                vec4 gi = fetchSSPT(v_texcoord0, worldPos, normal);
                 float fade = 1.0 - smoothstep(SSPT_MAX_VIEW * 0.75, SSPT_MAX_VIEW, length(worldPos));
                 vec3 diffuse = albedo * (1.0 - metalness);
-                float occ = (1.0 - gi.a) * fade;
-                // fix 223: ambient langit ASLI piksel ini (rumus yang sama dengan calcSkyAmbientOverworld di ambient.glsl, tanpa lantai engine):
-                // oklusi hanya mengurangi sebagian darinya, jadi tidak pernah melebihi ambient yang memang ada (dulu: perkiraan kasar langit
-                // tanpa hemisfer / hujan / malam / AO = bisa lebih besar dari ambient asli di sisi samping dan di hujan => piksel hitam)
                 vec3 aD, aS;
                 calcBaseLighting(SunDir.xyz, SunDir.xyz, SunColor.r, aD, aS);
                 float aoVan = vanillaAOTerm(float(data16.a >> 8) / 255.0);
-                float hemi = mix(1.0 - HEMI_AMBIENT_STRENGTH, 1.0, normal.y * 0.5 + 0.5);
-                vec3 ambEst = aS * (skyLightmap * skyLightmap * SKY_AMBIENT_MULTIPLIER * hemi * aoVan * aoVan * AMBIENT_LIGHT_MULTIPLIER) * diffuse;
-                ssptSub = ambEst * (occ * SSPT_AO_STRENGTH);
                 vec3 giAdd = unExposeLighting(gi.rgb, exposure) * diffuse * (SSPT_GI_STRENGTH * fade);
                 // fix 227: tidak dibatasi ambient langit lagi (di tempat teduh / dalam ruangan batas itu hampir nol = GI hilang)
                 giAdd = max(mix(vec3(luminance(giAdd)), giAdd, SSPT_GI_SATURATION), vec3(0.0));
                 ssptAdd = giAdd / (1.0 + luminance(giAdd) / SSPT_GI_LIMIT);
+                // fix 230: sky bounce = bagian hemisfer yang sinarnya tidak mengenai apa pun (gi.a), jadi tertutup benda ikut berkurang
+                float open = mix(1.0, clamp(gi.a, 0.0, 1.0), fade);
+                ssptAdd += calcSkyBounce(aS, skyLightmap, normal) * diffuse * (open * aoVan * aoVan * AMBIENT_LIGHT_MULTIPLIER);
+                ssptAdd *= 1.0 - atmEdge(worldPos, FogAndDistanceControl.z);
 #if SSPT_DEBUG == 1
                 ssptAdd = unExposeLighting(gi.rgb, exposure);
 #elif SSPT_DEBUG == 2
-                ssptAdd = vec3(occ);
+                ssptAdd = vec3(gi.a);
 #endif
             }
         }
@@ -375,6 +380,8 @@ void main() {
             if (!isWaterSurface) {
                 float specAO = vanillaAOTerm(float(data16.a >> 8) / 255.0);
                 outColor *= specularOcclusion(clamp(dot(normal, -worldDir), 0.0, 1.0), specAO, roughness);
+                // fix 229: lapisan pantulan langit pucat di blok kering bukan logam diredam
+                if (gWetPuddle <= 0.0) outColor *= mix(1.0, 0.35, smoothstep(0.2, 0.5, roughness) * (1.0 - metalness));
             }
             }
             // DeferredWater then draws over the frame with alpha 0.5 .. 0.65: dst * (1 - alpha). The reflection written here (probe + SSR) is part of dst

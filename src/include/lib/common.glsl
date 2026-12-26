@@ -184,10 +184,10 @@ vec3 kelvinTint(float T, float wb) {
 #define BLOOM_ADAPT 0.35                   // adegan gelap = bloom lebih kuat, silau = lebih lemah (0 = mati)
 #define BLOOM_DEBUG 0                      // 1 = batang nilai BloomParams x y z w di kiri atas
 #define SSAO_ENABLED 1
-#define SSAO_SAMPLES 8                     // 6 = lebih ringan, 12 = lebih halus
-#define SSAO_RADIUS 0.9                    // jangkauan (blok)
-#define SSAO_STRENGTH 1.4                  // kekuatan
-#define SSAO_MIN 0.30                      // paling gelap
+#define SSAO_SAMPLES 8                     // sama dengan SSAO lama
+#define SSAO_RADIUS 1.6                    // lebar gradasi sudut (blok)
+#define SSAO_STRENGTH 0.9                  // kekuatan
+#define SSAO_MIN 0.45                      // paling gelap
 #define SSAO_DEBUG 0                       // 1 = tampilkan AO di ambient (terang = terbuka)
 #define NORMAL_DIRECT_MIX 0.75             // Pengaruh normal map pada matahari
 #define NORMAL_DIRECT_BOOST 1.30           // Batas terang tonjolan
@@ -375,15 +375,21 @@ vec3 netherFog(vec3 color, vec3 fogColor, vec3 dir, float dist) {
 #define SSPT_ROUGH_MIN 0.60     // piksel sekasar ini atau lebih = MELACAK GI (satu sinar per texel); di bawahnya tetap SSR. Piksel lebih halus meminjam GI dari texel GI di sekitarnya
 #define SSPT_STEPS 16
 #define SSPT_DIST 24.0          // fix 225: jangkauan GI (blok). Langkah rapat di dekat, renggang di jauh (kuadrat), ketebalan benda ikut membesar menurut jarak
-#define SSPT_AO_RADIUS 3.0      // jangkauan OKLUSI (blok): hit di dalam ini menggelapkan ambient langit, di luar hanya memberi warna (GI)
-#define SSPT_THICK 0.5          // tebal benda di layar di dekat kamera (blok)
-#define SSPT_THICK_GROW 0.12    // + ini x jarak sinar (blok): hit jauh diterima lebih longgar (GI itu frekuensi rendah)
+#define SSPT_HAND_DIST 1.0      // hit lebih dekat dari ini ke kamera diabaikan (tangan)
+#define SSPT_THICK 0.35         // tebal benda di layar di dekat kamera (blok)
+#define SSPT_THICK_GROW 0.04    // + ini x jarak sinar (blok): hit jauh diterima lebih longgar (GI itu frekuensi rendah)
 #define SSPT_MAX_VIEW 96.0      // piksel lebih jauh dari ini (blok) tanpa GI
-#define SSPT_GI_SATURATION 1.5 // > 1 = warna pantulan lebih kentara
-#define SSPT_GI_LIMIT 2.0      // batas lembut terang GI
-#define SSPT_GI_STRENGTH 3.5    // pantulan warna (1 = fisik: rata-rata radiansi hit x albedo)
+#define SSPT_GI_SATURATION 1.0 // > 1 = warna pantulan lebih kentara
+#define SSPT_GI_LIMIT 1.0      // batas lembut terang GI
+#define SSPT_GI_STRENGTH 1.5    // pantulan warna (1 = fisik: rata-rata radiansi hit x albedo)
 #define SSPT_GI_MAX 3.0         // batas GI = ini x ambient langit piksel (cegah titik terang dari benda berpendar)
-#define SSPT_AO_STRENGTH 0.0    // porsi ambient langit piksel yang dihilangkan di oklusi penuh (dikali ambient ASLI piksel: tidak pernah melebihinya)
 #define SSPT_DEBUG 0            // 1 = tambah GI mentah, 2 = tambah oklusi (putih = tertutup)
+
+// sky bounce: dipakai pass indirect untuk sinar SSPT yang tidak mengenai apa pun
+vec3 calcSkyBounce(vec3 scatterColor, float skyLightmap, vec3 normal) {
+    float reach = skyLightmap * smoothstep(0.0, 0.5, skyLightmap);
+    float down = mix(0.5 - 0.5 * normal.y, 1.0, SKY_BOUNCE_FILL);
+    return scatterColor * SKY_BOUNCE_TINT * (reach * down * SKY_AMBIENT_MULTIPLIER * SKY_BOUNCE_STRENGTH);
+}
 
 #endif

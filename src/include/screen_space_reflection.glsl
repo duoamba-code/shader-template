@@ -128,6 +128,18 @@ vec4 getReflectedColor(vec4 hit) {
 // fix 198: satu titik yang jauh lebih terang dari 4 tetangganya (firefly) dibatasi ke tetangga paling terang
 #define SSR_FIREFLY_MAX 1.25   // 1 = paling ketat
 #define SSR_FIREFLY_PX 1.5     // jarak tetangga (piksel)
+#if SSR_GET_REFLECTED_COLOR_PASS && SSPT_ENABLED
+// satu texel GI: rgb = radiansi titik kena, a = 1 kalau sinarnya TIDAK kena apa pun (dipakai sky bounce)
+vec4 ssptSample(vec4 hit) {
+    if (!(hit.x > 0.0)) return vec4(0.0, 0.0, 0.0, 1.0);
+    vec2 hp = getPreviousUV(vec3(hit.xy / ViewportScale.xy * 2.0 - 1.0, sampleDepth(s_GbufferDepth, hit.xy)));
+    if (!(all(greaterThan(hp, vec2(0.0))) && all(lessThan(hp, vec2(1.0))))) return vec4(0.0, 0.0, 0.0, 0.0);
+    vec3 rad = max(getReflectedColor(vec4(hit.xy, 0.0, 1.0)).rgb, vec3(0.0));
+    rad *= min(1.0, 4.0 / max(luminance(rad), 1e-4));
+    return vec4(rad * clamp(hit.z, 0.0, 1.0), 0.0);
+}
+#endif
+
 #if SSR_GET_REFLECTED_COLOR_PASS
 // fix 219: pantulan specular. Warna diambil sepanjang kerucut lobus GGX: radius = jarak sinar x roughness^2, diproyeksikan
 // ke layar. Permukaan licin tetap tajam, permukaan kasar melebar, obor jauh jadi pendar lembut. Pola tap tetap (tanpa noise),
@@ -301,11 +313,15 @@ vec4 ssptTrace(vec2 uv) {
         float d = sampleDepth(s_GbufferDepth, s.xy);
         if (d >= 1.0) continue;
         vec3 S = projToView(vec3(s.xy / ViewportScale.xy * 2.0 - 1.0, d), u_invProj);
+        // fix 229: tangan / benda yang dipegang bukan sumber cahaya dunia (panjang di ruang view = blok)
+        if (length(S) < SSPT_HAND_DIST && length(P) > SSPT_HAND_DIST) continue;
         float behind = length(q) - length(S);
         if (behind > 0.02 && behind < SSPT_THICK + SSPT_THICK_GROW * t) {
             // oklusi hanya dari hit dekat (SSPT_AO_RADIUS); GI (z) hampir penuh sampai sepertiga jangkauan lalu memudar
             float occ = 1.0 - smoothstep(0.25 * SSPT_AO_RADIUS, SSPT_AO_RADIUS, t);
             float giW = 1.0 - smoothstep(0.35 * SSPT_DIST, SSPT_DIST, t);
+            // fix 229: muka yang membelakangi sinar (sisi balik dinding) tidak memberi cahaya = bocor
+            giW *= 1.0 - smoothstep(-0.1, 0.15, dot(octToNdirSnorm(texture(s_GbufferNormal, s.xy).rg), dirW));
             return vec4(s.xy, giW, -2.0 - occ);
         }
     }
@@ -494,22 +510,52 @@ void main() {
     vec4 hitData = texture(s_InputTexture, v_texcoord0);
 #if SSPT_ENABLED
     if (hitData.w < -1.5) {
-        vec3 rad = vec3(0.0);
-        if (hitData.x > 0.0) {
-            rad = max(getReflectedColor(vec4(hitData.xy, 0.0, 1.0)).rgb, vec3(0.0));
-            rad *= min(1.0, 4.0 / max(luminance(rad), 1e-4));        // batasi firefly
-            rad *= clamp(hitData.z, 0.0, 1.0);                      // fix 223: bobot jarak GI (dulu semua hit sama kuat)
-        }
-        vec4 cur = vec4(rad, 1.0 - clamp(-2.0 - hitData.w, 0.0, 1.0));   // a = visibilitas
+        // fix 230: blur tahap 1 (3x3, sadar bidang + normal). Tahap 2 ada di DeferredIndirectSpecular.
         float gd = sampleDepth(s_GbufferDepth, v_texcoord0);
+        vec3 Pc = projToView(vec3(v_texcoord0 / ViewportScale.xy * 2.0 - 1.0, gd), u_invProj);
+        vec3 nW = octToNdirSnorm(texture(s_GbufferNormal, v_texcoord0).rg);
+        vec3 nV = normalize((u_view * vec4(nW, 0.0)).xyz);
+        vec4 tap[9];
+        float tw[9];
+        vec4 mean = vec4(0.0);
+        float wsum = 0.0;
+        for (int k = 0; k < 9; k++) {
+            vec2 tuv = v_texcoord0 + vec2(float(k % 3 - 1), float(k / 3 - 1)) * ScreenSize.zw;
+            vec4 h = texture(s_InputTexture, tuv);
+            float w = 0.0;
+            tap[k] = vec4(0.0);
+            if (h.w < -1.5) {
+                vec3 Pt = projToView(vec3(tuv / ViewportScale.xy * 2.0 - 1.0, sampleDepth(s_GbufferDepth, tuv)), u_invProj);
+                w = exp(-abs(dot(Pt - Pc, nV)) / (0.04 + 0.004 * length(Pc)))
+                    * pow(max(dot(nW, octToNdirSnorm(texture(s_GbufferNormal, tuv).rg)), 0.0), 8.0);
+                tap[k] = ssptSample(h);
+            }
+            tw[k] = w;
+            mean += tap[k] * w;
+            wsum += w;
+        }
+        mean = wsum > 1e-4 ? mean / wsum : ssptSample(hitData);
+        // titik yang jauh lebih terang dari sekitarnya dibatasi (bercak terang)
+        float limit = 2.5 * luminance(mean.rgb) + 0.02;
+        vec4 cur = vec4(0.0);
+        vec4 m2 = vec4(0.0);
+        for (int k = 0; k < 9; k++) {
+            vec4 v = tap[k];
+            v.rgb *= min(1.0, limit / max(luminance(v.rgb), 1e-4));
+            cur += v * tw[k];
+            m2 += v * v * tw[k];
+        }
+        if (wsum > 1e-4) { cur /= wsum; m2 /= wsum; } else { cur = mean; m2 = mean * mean; }
+        vec4 sigma = sqrt(max(m2 - cur * cur, vec4(0.0)));
         vec2 gPrev = getPreviousUV(vec3(v_texcoord0 / ViewportScale.xy * 2.0 - 1.0, gd));
         if (SSRTemporalAccumulationParams.x > 0.0 && all(greaterThan(gPrev, vec2(0.0))) && all(lessThan(gPrev, vec2(1.0)))) {
             vec4 h = ssrSan(texture(s_PreviousReflectionBuffer, gPrev * ViewportScale.zw));
-            h = vec4(max(h.rgb, vec3(0.0)), clamp(h.a, 0.0, 1.0));
+            // history dijepit ke rentang sekitar frame ini: cahaya lama / milik permukaan lain tidak bisa tertinggal
+            h = clamp(h, cur - sigma - vec4(0.01), cur + sigma + vec4(0.01));
             float move = length((gPrev - v_texcoord0 / ViewportScale.xy) * ScreenSize.xy);
-            cur = mix(h, cur, mix(0.08, 0.35, smoothstep(0.5, 4.0, move)));
+            cur = mix(h, cur, mix(0.10, 0.60, smoothstep(0.2, 2.0, move)));
         }
-        fragData0 = ssrSan(cur);
+        fragData0 = ssrSan(max(cur, vec4(0.0)));
         return;
     }
 #endif

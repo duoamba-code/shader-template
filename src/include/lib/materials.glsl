@@ -9,12 +9,12 @@
 // POM_ENABLED and POM_DEPTH are set in common.glsl (forward passes need it from here).
 #include "lib/common.glsl"
 #define POM_MIN_STEPS 6         // ray-march layers when the shift is tiny (the binary refine makes the hit exact)
-#define POM_MAX_STEPS 16        // ray-march layers at grazing angles
+#define POM_MAX_STEPS (POM_QUALITY == 1 ? 10 : (POM_QUALITY == 2 ? 16 : 28))        // ray-march layers at grazing angles
 #define POM_STEPS_PER_TEXEL 0.47 // layers per texel of parallax shift (more shift in texels = more layers)
 #define POM_HIRES_BLUR 0.5      // blur of the height lookups on 64x+ textures (mip bias per doubling above 32px)
 #define POM_REFINE_STEPS 5      // binary search steps after the linear search (exact hit, no banding)
-#define POM_FADE_START 12.0     // blocks: full effect up to here
-#define POM_FADE_END 24.0       // blocks: off beyond here
+#define POM_FADE_START (POM_DISTANCE * 0.5)     // blocks: full effect up to here
+#define POM_FADE_END POM_DISTANCE       // blocks: off beyond here
 #define POM_MAX_SHIFT 0.60      // max parallax shift in tiles (only reached at very grazing angles; a lower value bent the lines, see below)
 #define POM_MIN_VN 0.06         // no parallax below this cos(view, normal)
 #define POM_GRAZE_VN 0.22       // between POM_MIN_VN and this the depth fades in. The shift depth * V.xy / V.n of a flat face is a projective map (lines stay
@@ -34,7 +34,7 @@
 //   2. RGB normal map    : the height is rebuilt from the slopes (POM_NORMAL_*)
 //   3. nothing at all    : height from the brightness of the colour texture (POM_ALBEDO_FALLBACK), so plain 16x packs
 //                          without any PBR data still get relief (dark mortar / cracks = deep, bright = raised)
-#define POM_ALBEDO_FALLBACK 0
+#define POM_ALBEDO_FALLBACK POM_USE_ALBEDO
 #define POM_ALBEDO_GAIN 8.0         // brightness difference -> depth contrast
 #define POM_ALBEDO_DEPTH 0.8        // depth multiplier of the brightness height (x POM_DEPTH)
 #define POM_GREY_TOLERANCE 0.012    // max channel difference (~3/255) that still counts as a grey texel
@@ -66,13 +66,13 @@
 #define POM_SHADOW_STRENGTH 1.0    // 0 = off .. 1 = shadowed texels get no direct light
 #define POM_SHADOW_NORMAL_TILT 1.0 // how far the normal of a shadowed texel is turned away from the light
 
-#define POM_NORMAL_ONLY 0       // 1 = also fake depth for textures that only have an RGB normal map
+#define POM_NORMAL_ONLY POM_USE_NORMAL       // 1 = also fake depth for textures that only have an RGB normal map
 #define POM_NORMAL_ONLY_DEPTH 1.0 // depth multiplier (x POM_DEPTH) for those textures
 #define POM_NORMAL_RADIUS 0.12  // integration radius in tiles: ~0.6 x the distance between two pebbles
                                 //   (5 pebbles per block -> 0.12, 3 per block -> 0.20, 8 per block -> 0.08)
-#define POM_NORMAL_DIRS 6       // rays per height lookup (4 = fast, 6 = default, 8 = best)
+#define POM_NORMAL_DIRS (POM_QUALITY == 3 ? 6 : 4)       // rays per height lookup (4 = fast, 6 = default, 8 = best)
 #define POM_NORMAL_SAMPLES 3    // slope samples per ray
-#define POM_NORMAL_MAX_STEPS 14 // ray-march layers cap for these textures (each layer costs DIRS*SAMPLES taps)
+#define POM_NORMAL_MAX_STEPS (POM_QUALITY == 1 ? 8 : (POM_QUALITY == 2 ? 12 : 18)) // ray-march layers cap for these textures (each layer costs DIRS*SAMPLES taps)
 #define POM_NORMAL_GAIN 30.0    // height -> depth contrast. Higher = deeper gaps / more relief
                                 //   (weak normal map -> raise it, very strong normal map -> lower it)
 #define POM_NORMAL_FLIP_Y 0     // 1 if the green channel of your normal maps points the other way
@@ -105,8 +105,8 @@
 #define POM_RELIEF_ENC 0.4            // weight when the pack already has edge encoded normals (they carry the edges too)
 #define POM_RELIEF_OTHER 0.7          // weight for heightmap / RGB normal sources
 #define POM_DEBUG_SHADOW 0            // 1 = show the POM self shadow factor (white = lit, dark = shadowed)
-#define POM_AUTO 0
-#define POM_AUTO_MAX_PX 64.0          // tiles up to this size (texels) are probed; bigger tiles keep the plain path
+#define POM_AUTO 1
+#define POM_AUTO_MAX_PX 256.0          // tiles up to this size (texels) are probed; bigger tiles keep the plain path
 #define POM_AUTO_GRID 4               // GRID x GRID texel fetches per pixel
 #define POM_AUTO_MAX_GAIN 8.0         // largest contrast boost
 #define POM_AUTO_HEIGHT_TARGET 0.5    // heightmap range (max - min) that is left alone; less is stretched to it
@@ -773,7 +773,13 @@ vec2 pomParallax(
 #if POM_ENC_HEIGHT
             tile.fromEnc = true;
 #else
-            return uv;   // fix 189: tidak ada heightmap asli -> tanpa POM (jangan menebak dari warna)
+#if POM_ALBEDO_FALLBACK
+            fromAlbedo = true;
+            tile.fromAlbedo = true;
+            tile.fromEnc = false;
+#else
+            return uv;   // fix 189: tidak ada heightmap asli -> tanpa POM
+#endif
 #endif
         }
     }

@@ -544,7 +544,11 @@ void main() {
     }
 
     if (uwWater) {
+        float uwDepth = hasGeo ? abs((u_view * vec4(worldPos, 1.0)).z) : VolumeNearFar.y;
+        float uwLen = hasGeo ? dist : VolumeNearFar.y;
+        gWaterSunVis = froxelWaterSunVis(v_projPos * 0.5 + 0.5, uwDepth, uwLen);
         outColor = hasGeo ? waterFog(outColor, dist, viewDir) : waterFogColor(viewDir);
+        gWaterSunVis = 1.0;
     }
 
     // Volumetric Light di setting game. Tekstur froxel pengganti (kosong) berukuran 1x1x2.

@@ -65,6 +65,9 @@ vec3 waterRainTone(vec3 c) {
     return mix(c, vec3(luminance(c)), WATER_RAIN_DESAT * gWet) * mix(1.0, WATER_RAIN_DIM, gWet);
 }
 // hamburan tunggal sepanjang sinar; z0 = kedalaman titik awal (positif ke bawah)
+// fix 233: bagian jalur pandang yang kena matahari (dari bayangan froxel). 1 = tidak ada data / terbuka.
+float gWaterSunVis = 1.0;
+
 vec3 waterInscatter(vec3 rd, float d, float z0, vec3 sd, bool toSurface) {
     z0 = max(z0, waterMinDepth());   // sama untuk semua arah, supaya tidak ada garis di horizon
     // fix 214: dulu SEMUA sinar dipotong di bidang z0 blok di atas kamera, jadi benda punya garis batas yang ikut player.
@@ -87,7 +90,7 @@ vec3 waterInscatter(vec3 rd, float d, float z0, vec3 sd, bool toSurface) {
 #else
     float pp = 1.0 / (4.0 * PI);
 #endif
-    vec3 Ss = (WATER_B * pm + vec3(WATER_BP * pp)) * Es * exp(-WATER_KD * z0 / sw.y);
+    vec3 Ss = (WATER_B * pm + vec3(WATER_BP * pp)) * Es * exp(-WATER_KD * z0 / sw.y) * gWaterSunVis;
     vec3 Sa = (WATER_B + vec3(WATER_BP)) / (2.0 * PI) * Ea * exp(-WATER_KD * z0 / 0.83);
     return waterRainTone(Ss * waterExpInt(WATER_EXT - WATER_KD * ry / sw.y, d)
         + Sa * waterExpInt(WATER_EXT - WATER_KD * ry / 0.83, d));

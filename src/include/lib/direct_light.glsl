@@ -131,7 +131,9 @@ vec3 calcDirectionalLightPBR(
 #if DIRECT_DIFFUSE_ORENNAYAR
     diffuse *= orenNayarFactor(normal, lightDir, viewDir, roughness, diffuseColor);
 #endif
-    vec3 spec = hdrLimit(specularGGX(normal, viewDir, lightDir, pbrRoughness(roughness), f0), DIRECT_SPEC_MAX)   // warna logam tidak berubah jadi putih
+    // fix 234: batas kilau mengikuti kekasaran (logam tidak dibatasi): satu piksel normal map tidak lagi jadi titik putih
+    float roughCap = smoothstep(0.45, 0.75, roughness) * (1.0 - smoothstep(0.1, 0.4, luminance(f0)));
+    vec3 spec = hdrLimit(specularGGX(normal, viewDir, lightDir, pbrRoughness(roughness), f0), mix(DIRECT_SPEC_MAX, ROUGH_SPEC_MAX, roughCap))   // warna logam tidak berubah jadi putih
         * smoothstep(0.0, 0.25, nlG);
 
     // cahaya tembus

@@ -279,7 +279,8 @@ void main() {
                 ssptAdd = giAdd / (1.0 + luminance(giAdd) / SSPT_GI_LIMIT);
                 // fix 230: sky bounce = bagian hemisfer yang sinarnya tidak mengenai apa pun (gi.a), jadi tertutup benda ikut berkurang
                 float open = mix(1.0, clamp(gi.a, 0.0, 1.0), fade);
-                ssptAdd += calcSkyBounce(aS, skyLightmap, normal) * diffuse * (open * aoVan * aoVan * AMBIENT_LIGHT_MULTIPLIER);
+                ssptAdd += calcSkyBounce(aS, skyLightmap, normal) * diffuse * (open * aoVan * aoVan * AMBIENT_LIGHT_MULTIPLIER)
+                    * smoothstep(0.15, 0.75, skyLightmap);   // fix 233: sinar yang keluar layar bukan berarti melihat langit (bocor di gua)
                 ssptAdd *= 1.0 - atmEdge(worldPos, FogAndDistanceControl.z);
 #if SSPT_DEBUG == 1
                 ssptAdd = unExposeLighting(gi.rgb, exposure);

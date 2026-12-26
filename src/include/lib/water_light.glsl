@@ -7,7 +7,23 @@
 #include "water.glsl"
 #include "water_wave.glsl"
 
-#define WATER_SHAFT_STRENGTH 0.5   // terang berkas di air (0 = mati)
+#define WATER_SHAFT_STRENGTH 1.5   // terang berkas di air (0 = mati)
+// ---- fix 233: pendar matahari (Mie) di fog air diblokir benda ----
+#define WATER_SHAFT_EXT_READ 0.15     // HARUS sama dengan WATER_SHAFT_EXT di populate_volume.glsl
+#define WATER_SUNVIS_FLOOR 0.12       // sisa pendar saat jalur teduh penuh (turun = berkas lebih tegas)
+#define WATER_SUNVIS_CONTRAST 1.6     // > 1 = beda terang / teduh lebih jelas
+float froxelWaterSunVis(vec2 uv, float viewDepth, float rayLen) {
+    if (VolumeScatteringEnabledAndPointLightVolumetricsEnabled.x == 0.0 || VolumeDimensions.z <= 1.0
+        || textureSize(s_ScatteringBuffer, 0).x <= 1 || gLig.y <= 0.0) return 1.0;
+    float w = clamp((viewDepth - VolumeNearFar.x) / (VolumeNearFar.y - VolumeNearFar.x), 0.0, 1.0);
+    float g = max(san(sampleVolume(s_ScatteringBuffer, vec3(uv, linearToLogDepth(w)), VolumeDimensions.z).g), 0.0);
+    // nilai g kalau seluruh jalur kena matahari (integral exp(-ext * s) sepanjang sinar)
+    float len = clamp(rayLen, 1.0, VolumeNearFar.y);
+    float full = (1.0 - exp(-WATER_SHAFT_EXT_READ * len)) / WATER_SHAFT_EXT_READ;
+    float vis = clamp(g / max(full, 1e-4), 0.0, 1.0);
+    return mix(WATER_SUNVIS_FLOOR, 1.0, pow(vis, WATER_SUNVIS_CONTRAST));
+}
+
 // g froxel = integral cahaya matahari di sel AIR sepanjang sinar pandang (diisi populate_volume.glsl)
 vec3 froxelWaterRays(vec2 uv, float viewDepth, vec3 dir) {
     if (VolumeScatteringEnabledAndPointLightVolumetricsEnabled.x == 0.0 || VolumeDimensions.z <= 1.0

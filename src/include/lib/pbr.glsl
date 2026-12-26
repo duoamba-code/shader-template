@@ -44,7 +44,9 @@ vec3 specularGGX(vec3 n, vec3 v, vec3 l, float roughness, vec3 f0) {
     float a = roughness * roughness;
     float D = distributionGGX(nDotH, a);
     float Vis = visibilitySmithGGX(nDotL, nDotV, a);
-    vec3 F = fresnelSchlick(vDotH, f0);
+    // fix 234: permukaan kasar tidak boleh memantul 100% di sudut serempet (dulu: titik-titik kilau di tanah / rumput)
+    vec3 f90 = max(vec3(1.0 - roughness), f0);
+    vec3 F = f0 + (f90 - f0) * pow(1.0 - vDotH, 5.0);
 
     return min(D * Vis * F * nDotL * PI, vec3(SPECULAR_MAX)) * SPECULAR_INTENSITY;
 }

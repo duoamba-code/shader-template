@@ -80,7 +80,7 @@ vec3 kelvinTint(float T, float wb) {
 #define CAUSTIC_CONTRAST 1.8               // Naik = garis lebih terang, celah lebih gelap
 
 // ---------------- AWAN dan BERKAS CAHAYA ----------------
-#define CLOUD_ENABLED 1                    // 1 = awan hidup, 0 = mati
+#define CLOUD_ENABLED 0                    // 1 = awan hidup, 0 = mati
 #define CLOUD_COVERAGE 0.234               // Banyaknya awan
 #define CLOUD_DENSITY 0.15                 // Tebalnya awan
 #define VOL_ENABLED 1                      // 1 = berkas cahaya hidup, 0 = mati
@@ -155,6 +155,11 @@ vec3 kelvinTint(float T, float wb) {
 // ---------------- BLOK: PBR dan relief ----------------
 #define POM_ENABLED 1                      // 1 = relief 3D (parallax) hidup
 #define POM_DEPTH 0.15                     // Dalamnya relief (1 = satu blok)
+// ---- POM fleksibel: sumber tinggi dipilih otomatis per blok: heightmap -> normal map -> terang warna ----
+#define POM_USE_NORMAL 1                   // 1 = pack yang hanya punya normal map (mis. Patrix) ikut timbul
+#define POM_USE_ALBEDO 1                   // 1 = tanpa data tinggi sama sekali: tebak dari terang warna (0 = biarkan rata)
+#define POM_QUALITY 2                      // 1 = ringan, 2 = sedang, 3 = tinggi
+#define POM_DISTANCE 28.0                  // blok: POM hilang di jarak ini
 
 // ---------------- LANJUTAN (jarang diubah) ----------------
 #define AMBIENT_LIGHT_MULTIPLIER 1.0       // Cahaya lingkungan
@@ -192,6 +197,7 @@ vec3 kelvinTint(float T, float wb) {
 #define NORMAL_DIRECT_MIX 0.75             // Pengaruh normal map pada matahari
 #define NORMAL_DIRECT_BOOST 1.30           // Batas terang tonjolan
 #define NORMAL_DIRECT_HEADROOM 0.10        // Tambahan batas terang
+#define ROUGH_SPEC_MAX 0.20               // batas kilau permukaan kasar non-logam (naik = lebih berkilau)
 #define DIRECT_SPEC_MAX 8.0                // Batas kilau matahari
 #define FOLIAGE_SUBSURFACE 0.85            // Daun tembus cahaya (minimum)
 #define FOLIAGE_SSS_WRAP 0.38              // Tembus cahaya daun sepanjang hari
@@ -379,9 +385,9 @@ vec3 netherFog(vec3 color, vec3 fogColor, vec3 dir, float dist) {
 #define SSPT_THICK 0.35         // tebal benda di layar di dekat kamera (blok)
 #define SSPT_THICK_GROW 0.04    // + ini x jarak sinar (blok): hit jauh diterima lebih longgar (GI itu frekuensi rendah)
 #define SSPT_MAX_VIEW 96.0      // piksel lebih jauh dari ini (blok) tanpa GI
-#define SSPT_GI_SATURATION 1.0 // > 1 = warna pantulan lebih kentara
-#define SSPT_GI_LIMIT 1.0      // batas lembut terang GI
-#define SSPT_GI_STRENGTH 1.5    // pantulan warna (1 = fisik: rata-rata radiansi hit x albedo)
+#define SSPT_GI_SATURATION 1.15 // > 1 = warna pantulan lebih kentara
+#define SSPT_GI_LIMIT 1.8      // batas lembut terang GI
+#define SSPT_GI_STRENGTH 2.5    // pantulan warna (1 = fisik: rata-rata radiansi hit x albedo)
 #define SSPT_GI_MAX 3.0         // batas GI = ini x ambient langit piksel (cegah titik terang dari benda berpendar)
 #define SSPT_DEBUG 0            // 1 = tambah GI mentah, 2 = tambah oklusi (putih = tertutup)
 

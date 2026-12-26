@@ -4,7 +4,7 @@
 // per pixel with the BRDF LUT, and the engine adds the result to the lit scene. What differs from Mirai is how SSRTexture is made
 // (the ScreenSpaceReflections material, screen_space_reflection.glsl: own march + temporal resolve).
 // Changes for this pack (everything else is Mirai):
-//   * no OVERWORLD_PRE_EXPOSURE_MUL scheme here (preExpMul = 1.0): the lighting of this pack is not scaled by it.
+//   * no OVERWORLD_PRE_EXPOSURE_MUL scheme here: the lighting of this pack is not scaled by it.
 //   * no atmosphere scatter colour for the water surface seen from below (this pack's DeferredWater pass draws the medium).
 
 #define INDIRECT_SSR_GATE 1     // 1 = Mirai: SSR only when SSRParameters.r > 0 (engine flag). 0 = always read SSRTexture (this pack's SSR pass runs regardless)
@@ -18,7 +18,6 @@
 #define UW_SSR_FOG 0.0               // fix 109: 0 = no distance fade (fix 108 used 0.08)
 #define UW_SSR_GRAZE 2.0             // fix 109: the SSR weight grows towards grazing angles like the Fresnel does: weight * (1 + (1 - elevation of the ray) * this). At the horizon x3, looking up x1.
 #define INDIRECT_SSR_ALPHA_GAIN 2.5   // fix 105: the confidence of the SSR is thin (edge fade x ray fade x facing); water surface only: alpha * gain, so a hit is not beaten by the sky
-#define METAL_REFL_BOOST_MAX 3.0  // fix 159: batas pengangkat pantulan logam / genangan (lihat reflBoost)
 #define INDIRECT_ANALYTIC_SKY 1 // fix 102: 1 = the sky of every reflection (water, PBR blocks) is the pack's own atmosphere in the reflected direction, in the overworld.
                                 // The sky probe of this pack (sky_probe_deferred_shading.glsl) is a single flat colour, so the default reflection had no gradient, no horizon, no sun glow. 0 = old probe
 #define INDIRECT_DEBUG 0        // 2 = shows the SSR image alone (ssr.rgb * ssr.a, no Fresnel): bright where the SSR pass found a hit.
@@ -211,7 +210,6 @@ void main() {
     float depthSlope = abs(dFdx(depth)) + abs(dFdy(depth));   // uniform control flow (derivatives): how much the depth changes from pixel to pixel here
     vec3 outColor = vec3(0.0);
     vec3 ssptAdd = vec3(0.0);
-    vec3 ssptSub = vec3(0.0);
 
     if (depth < 1.0) {
         vec3 projPos = vec3(v_projPos, depth);
@@ -242,7 +240,6 @@ void main() {
         f0 = mix(f0, max(f0, vec3(WET_PUDDLE_F0)), puddleK);
 
         float exposure = san(texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
-        float preExpMul = 1.0;
 
         vec4 ssr = vec4(0.0);
         if (INDIRECT_SSR_GATE == 0 || SSRParameters.r != 0.0) {
@@ -254,7 +251,7 @@ void main() {
 #endif
             // the SSR pass writes a plain colour; never let a bad texel (NaN, negative) reach the lighting
             ssr = vec4(max(san(ssr.rgb), vec3(0.0)), clamp(san(ssr.a), 0.0, 1.0));
-            ssr.rgb = unExposeLighting(ssr.rgb / preExpMul, exposure);
+            ssr.rgb = unExposeLighting(ssr.rgb, exposure);
             ssr.a *= (INDIRECT_SSR_WEIGHT == 1 && SSRParameters.y > 0.0) ? SSRParameters.y : 1.0;
         }
 
@@ -273,9 +270,12 @@ void main() {
                 vec3 aD, aS;
                 calcBaseLighting(SunDir.xyz, SunDir.xyz, SunColor.r, aD, aS);
                 float aoVan = vanillaAOTerm(float(data16.a >> 8) / 255.0);
-                vec3 giAdd = unExposeLighting(gi.rgb, exposure) * diffuse * (SSPT_GI_STRENGTH * fade);
+                // fix 236: krem memantul ke krem jangan jadi merah: warna sumber diredam dulu, warna penerima tidak dikalikan penuh
+                vec3 giRad = unExposeLighting(gi.rgb, exposure);
+                giRad = max(mix(vec3(luminance(giRad)), giRad, SSPT_GI_SATURATION), vec3(0.0));
+                vec3 giTint = mix(vec3(luminance(diffuse)), diffuse, SSPT_GI_RECEIVER_TINT);
+                vec3 giAdd = giRad * giTint * (SSPT_GI_STRENGTH * fade);
                 // fix 227: tidak dibatasi ambient langit lagi (di tempat teduh / dalam ruangan batas itu hampir nol = GI hilang)
-                giAdd = max(mix(vec3(luminance(giAdd)), giAdd, SSPT_GI_SATURATION), vec3(0.0));
                 ssptAdd = giAdd / (1.0 + luminance(giAdd) / SSPT_GI_LIMIT);
                 // fix 230: sky bounce = bagian hemisfer yang sinarnya tidak mengenai apa pun (gi.a), jadi tertutup benda ikut berkurang
                 float open = mix(1.0, clamp(gi.a, 0.0, 1.0), fade);
@@ -395,9 +395,8 @@ void main() {
 #elif INDIRECT_DEBUG == 2
         outColor = ssr.rgb * ssr.a;
 #endif
-        outColor = preExposeLighting(max(san(outColor.rgb), vec3(0.0)) * preExpMul, exposure);   // fix 189: tanpa NaN
-        // fix 222: bagian pengurang (oklusi) sengaja boleh negatif
-        outColor += preExposeLighting(san(ssptAdd) * preExpMul, exposure) - preExposeLighting(san(ssptSub) * preExpMul, exposure);
+        outColor = preExposeLighting(max(san(outColor.rgb), vec3(0.0)), exposure);   // fix 189: tanpa NaN
+        outColor += preExposeLighting(san(ssptAdd), exposure);
     }
 
     fragColor = vec4(outColor, 1.0);

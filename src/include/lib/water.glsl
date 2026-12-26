@@ -18,18 +18,14 @@
 #define WATER_BP (0.002 * WATER_TURB)                      // hamburan partikel
 #define WATER_EXT (WATER_A + WATER_B + vec3(WATER_BP))     // ekstingsi
 #define WATER_KD (WATER_A + 0.5 * WATER_B + vec3(0.018 * WATER_BP))              // atenuasi difus
-#define WATER_SCATTER (0.14 * exp(-WATER_A * 8.0))         // warna berkas cahaya di air
-#define WATER_FOG_BRIGHT 0.30
 #define WATER_FOG_MIE 1           // 1 = lobus partikel (g 0.9) di fog air; 0 = isotropik (Mie di volumetric light saja)
 #define WATER_IOR 1.333
-#define WATER_WINDOW_EDGE 0.60    // fix 102: soft rim of the Snell window (cos of the refracted angle). 0.20 (fix 100) was ~1 degree wide = a hard edge; 0.60 = ~10 degrees
 #define WATER_WINDOW_FLAT 0.65    // fix 102: how much the wave normal is flattened for the window test (0 = raw wave normal, 1 = flat surface). Raw waves cut the edge into jagged blobs
 #define WATER_WINDOW_HAZE 0.40    // fix 102: sky seen through the window is hazed by the water between the camera and the surface (0 = off); blends window and water colour
 // Fix 97: under water the surface colour (water fog where SSR misses, SSR where it hits) is composed in ONE place, DeferredIndirectSpecular,
 // so the water pass can no longer cover the reflection with fog. 0 = fix 93 behaviour (both passes).
 #define UW_MIRROR_IN_SPECULAR 1
 #define UW_ALPHA_CAP 1.0          // fix 101: solid outside the Snell window
-#define WATER_SNELL_TOP_ONLY 0    // 0 = Mirai (semua sisi air), 1 = hanya permukaan datar
 
 #ifdef WATER_EYE_UNIFORM
 uniform vec4 CameraLightIntensity;
@@ -64,6 +60,15 @@ vec3 waterExpInt(vec3 k, float d) {
 vec3 waterRainTone(vec3 c) {
     return mix(c, vec3(luminance(c)), WATER_RAIN_DESAT * gWet) * mix(1.0, WATER_RAIN_DIM, gWet);
 }
+// Warna fog air dihitung dari cahaya langit (matahari + kubah langit, malam: bulan) yang disaring air. Hanya warnanya: luminansi tetap.
+vec3 waterSkyColor(vec3 c, vec3 sd) {
+    vec3 light = 10.0 * skySunTrans(sd) * max(sd.y, 0.0)
+        + 0.93 * (skyIrradiance(sd) + moonWeight(sd) * skyIrradiance(-sd));
+    vec3 tinted = light * exp(-WATER_A * UW_TINT_DEPTH);
+    float lt = luminance(tinted);
+    if (!(lt > 1e-6)) return c;
+    return mix(c, tinted * (luminance(c) / lt), UW_SKY_COLOR);
+}
 // hamburan tunggal sepanjang sinar; z0 = kedalaman titik awal (positif ke bawah)
 // fix 233: bagian jalur pandang yang kena matahari (dari bayangan froxel). 1 = tidak ada data / terbuka.
 float gWaterSunVis = 1.0;
@@ -92,8 +97,8 @@ vec3 waterInscatter(vec3 rd, float d, float z0, vec3 sd, bool toSurface) {
 #endif
     vec3 Ss = (WATER_B * pm + vec3(WATER_BP * pp)) * Es * exp(-WATER_KD * z0 / sw.y) * gWaterSunVis;
     vec3 Sa = (WATER_B + vec3(WATER_BP)) / (2.0 * PI) * Ea * exp(-WATER_KD * z0 / 0.83);
-    return waterRainTone(Ss * waterExpInt(WATER_EXT - WATER_KD * ry / sw.y, d)
-        + Sa * waterExpInt(WATER_EXT - WATER_KD * ry / 0.83, d));
+    return waterRainTone(waterSkyColor(Ss * waterExpInt(WATER_EXT - WATER_KD * ry / sw.y, d)
+        + Sa * waterExpInt(WATER_EXT - WATER_KD * ry / 0.83, d), sd));
 }
 // koefisien sumber hamburan matahari di air (radiansi per meter pada kedalaman 0): S(z) = coef * exp(-KD * z / swY).
 // Sama dengan Ss di waterInscatter; dipakai juga berkas cahaya bawah air supaya warnanya identik dengan fog air.
@@ -112,7 +117,7 @@ vec3 waterSunSource(vec3 rd, vec3 sd, out float swY) {
     float pp = 1.0 / (4.0 * PI);
 #endif
     swY = sw.y;
-    return (WATER_B * pm + vec3(WATER_BP * pp)) * Es;
+    return waterSkyColor((WATER_B * pm + vec3(WATER_BP * pp)) * Es, sd);
 }
 float waterEyeDepth() { return (1.0 - waterEye()) * UW_EYE_DEPTH; }
 

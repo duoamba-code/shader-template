@@ -5,10 +5,35 @@
 in vec3 a_position;
 in vec2 a_texcoord0;
 
+SAMPLER2D(s_ColorTexture);
+SAMPLER2D(s_PreExposureLuminance);
+
 out vec2 v_texcoord0;
+out float v_meter;   // fix 236: luminansi log-rata-rata bagian tengah layar
+
+// dihitung di vertex shader: 49 sampel x beberapa vertex, hampir tanpa biaya
+float centerMeter() {
+    float pre = textureLod(s_PreExposureLuminance, vec2(0.5), 0.0).r;
+    if (!(pre > 0.0)) return 0.0;
+    float sum = 0.0;
+    float wsum = 0.0;
+    for (int y = -3; y <= 3; y++) {
+        for (int x = -3; x <= 3; x++) {
+            vec2 g = vec2(float(x), float(y));
+            vec3 c = textureLod(s_ColorTexture, vec2(0.5) + g * 0.1, 0.0).rgb;
+            float l = dot(c, vec3(0.2126, 0.7152, 0.0722)) * max(pre, 1e-4) / 0.18;
+            if (!(l >= 0.0)) continue;
+            float w = exp(-dot(g, g) / 8.0);
+            sum += w * log(clamp(l, 0.02, 12.0));
+            wsum += w;
+        }
+    }
+    return wsum > 0.0 ? exp(sum / wsum) : 0.0;
+}
 
 void main() {
     v_texcoord0 = a_texcoord0;
+    v_meter = centerMeter();
     gl_Position = vec4(a_position.xy * 2.0 - 1.0, 0.0, 1.0);
 }
 #endif
@@ -44,6 +69,7 @@ vec3 toneHtml(vec3 c, float exposure) {
 }
 
 in vec2 v_texcoord0;
+in float v_meter;
 out vec4 fragColor;
 
 void main() {
@@ -52,6 +78,7 @@ void main() {
     color = san(unExposeLighting(san(color), san(avgLum)));   // back to scene-referred light
 #if AE_ENABLED
     float sceneAvg = texture(s_AverageLuminance, vec2(0.5)).r;
+    if (sceneAvg > 0.0 && v_meter > 0.0) sceneAvg = exp(mix(log(sceneAvg), log(v_meter), AE_CENTER_WEIGHT));
     color = toneHtml(max(color, vec3(0.0)), autoExposure(sceneAvg) * mix(1.0, AE_RAIN_BIAS, rainMood()));
 #else
     color = toneHtml(max(color, vec3(0.0)), 0.6 * HTML_EXPOSURE * mix(1.0, AE_RAIN_BIAS, rainMood()));

@@ -22,7 +22,6 @@
 #define CLOUD_LIGHT_CHEAP_T 0.12   // di balik awan setebal ini cukup 1 sampel cahaya
 #define CLOUD_STEPS 72           // safety limit only, the step count follows the ray length
 #define CLOUD_LSTEPS 2
-#define CLOUD_CLOCK_DEBUG 0        // 1 = two squares at the left of the screen: ViewPositionAndTime | Time (flashing = engine feeds it)
 #define CLOUD_STEP_MIN 60.0      // finest step (cloud units); raise for more speed
 #define CLOUD_STEP_GROW 0.022    // step growth with distance
 #define CLOUD_SOFT 0.50          // edge softness (was 0.05)

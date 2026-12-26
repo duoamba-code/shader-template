@@ -338,11 +338,6 @@ uniform vec4 FogSkyBlend;
 #include "lib/ssr.glsl"
 #include "lib/volumetric_rays.glsl"
 // froxel dari PopulateVolume (diintegrasi VolumeScattering vanilla): r = panjang jalur teduh
-#define VOL_MARCH_STRENGTH 2.0     // sama, untuk berkas dari march per piksel
-#define VOL_FROXEL_STRENGTH 2.0    // kejelasan berkas di LANGIT (1 = setara haze fisik)
-#define VOL_BLOCK_STRENGTH 1.2     // seberapa kuat benda memblokir kabut di terrain (0 = mati)
-#define VOL_BLOCK_FLOOR 0.15       // sisa kabut di tempat yang teduh penuh
-#define VOL_SHADE_MAX 0.35        // porsi tergelap bayangan berkas
 #define VOL_DEBUG 0                // 1 = putih: jalur kena matahari, hitam: terblokir, merah: froxel mati
 uniform vec4 VolumeDimensions;
 uniform vec4 VolumeNearFar;
@@ -370,11 +365,37 @@ bool waterBodyAt(vec2 uv) {
 #define REFRACT_ABERR 0            // fix 160: 0 = satu sampel.  1 = SEUS chromatic aberration: R / G / B slide by 1.82 / 2.02 / 2.22 (3 fetches per tap)
 #define REFRACT_ABERR_G 1.1099
 #define REFRACT_ABERR_B 1.2198
-#define REFRACT_BLUR 3.0           // fix 160: 0 = satu sampel (dulu 3.0 = 5 tap).  pixels of blur at full depth (0 = off)
+#define REFRACT_BLUR 0.0           // 0 = refraksi satu sampel.  > 0 = blur 5 tap (piksel) pada kedalaman penuh
 #define REFRACT_BLUR_DENSITY 0.4   // blur = REFRACT_BLUR * (1 - exp(-water path * this))
 #define REFRACT_BELOW 0.4          // blocks below the surface over which the slide is let in (no cut at the waterline of a shore)
 #define REFRACT_EDGE 0.18          // screen border (uv) over which the bend fades to nothing
 #define REFRACT_SOFT 0.6           // 0 = all wave layers, 1 = only the big waves (smoother)
+
+// Blur bawah air: gambar tajam dicampur dengan versi lembut yang lebar, makin jauh makin lebar (benda dekat / tangan tetap tajam)
+#define UW_BLUR_RADIUS 0.009       // radius penuh, bagian dari tinggi layar (0 = mati)
+#define UW_BLUR_MIX 0.70           // porsi gambar lembut dalam campuran (kecil = lebih tajam)
+#define UW_BLUR_NEAR 1.0           // blok: sampai sejauh ini tajam
+#define UW_BLUR_FAR 14.0           // blok: blur penuh mulai dari sini
+#define UW_BLUR_TAPS 16
+
+vec3 underwaterBlur(vec2 uv, vec3 sharp, float dist) {
+    float k = smoothstep(UW_BLUR_NEAR, UW_BLUR_FAR, dist);
+    vec2 res = vec2(textureSize(s_DiffuseLighting, 0));
+    float radius = UW_BLUR_RADIUS * res.y * k;
+    if (radius < 0.75) return sharp;
+    vec3 sum = sharp;
+    float wsum = 1.0;
+    for (int i = 0; i < UW_BLUR_TAPS; i++) {   // spiral tetap (tanpa noise = tidak kedut)
+        float r = sqrt((float(i) + 0.5) / float(UW_BLUR_TAPS));
+        float a = float(i) * 2.39996323;
+        vec2 tuv = clamp(uv + vec2(cos(a), sin(a)) * (r * radius) / res, vec2(0.002), vec2(0.998));
+        vec3 c = max(san(textureLod(s_DiffuseLighting, tuv, 0.0).rgb), vec3(0.0));
+        float w = exp(-1.5 * r * r);
+        sum += c * w;
+        wsum += w;
+    }
+    return mix(sharp, sum / wsum, UW_BLUR_MIX * k);
+}
 
 vec3 refractTap(vec2 uvR, vec2 uvG, vec2 uvB, vec2 o) {
     vec2 lo = vec2(0.002);
@@ -541,6 +562,7 @@ void main() {
     vec3 outColor = vec3(0.0);
     if (hasGeo) {
         outColor = max(san(refractFetch(colUv, refrSlide, refrBlur)), vec3(0.0));
+        if (uwCam) outColor = underwaterBlur(colUv, outColor, dist);   // sebelum fog: fog tetap dihitung tajam per piksel
     }
 
     if (uwWater) {

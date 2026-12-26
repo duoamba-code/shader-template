@@ -84,20 +84,28 @@ float calcFPShadow(vec3 worldPos, float nDotSd) {
 #define SHADOW_MIN_FILTER_TEXELS 1.0   // lebar filter minimum (texel): menahan kedip tepi bayangan
 #define SHADOW_CASCADE_MARGIN 0.99     // pindah cascade sebelum tap filter keluar tepi peta
 #define SHADOW_BIAS_MAX_BLOCKS 0.06    // fix 192: batas bias kedalaman (blok). Lebih besar = cahaya bocor di sudut; terlalu kecil = shadow acne
+
+// -- Penumbra: tajam di dekat benda, makin lembut saat benda peneduh makin jauh dari permukaan --
+#define SHADOW_SOFTNESS 0.08           // lebar penumbra per blok jarak peneduh (0 = selalu tajam)
+#define SHADOW_SEARCH_BLOCKS 0.5       // radius pencarian peneduh (blok) = batas lebar blur
+#define SHADOW_MAX_BLUR_TEXELS 10.0    // batas radius blur (texel): naik = lebih lembut, tetapi lebih berbintik
+
+// PCSS hemat: 3 gather mencari peneduh, 4 gather memfilter (hanya di piksel penumbra).
 vec2 calcCascadeShadow(int cascadeIdx, vec3 worldPos, float nDotSd) {
     vec3 projPos = (CascadesShadowProj[cascadeIdx] * vec4(worldPos, 1.0)).xyz;
 
     float falloff = length(CascadesShadowInvProj[cascadeIdx][2].xyz);
+    // falloff = blok per satuan z proyeksi; di GLSL kedalaman peta = z * 0.5 + 0.5, jadi 1 satuan = 2 * falloff blok
+#if TRANSPILE_TARGET__GLSL
+    float blocksPerDepth = max(2.0 * falloff, 1e-4);
+#else
+    float blocksPerDepth = max(falloff, 1e-4);
+#endif
 
     float slopeMask = clamp(nDotSd, max(NdLFloor[cascadeIdx], 1e-3), 1.0);
     float zbias = CascadesParameters[cascadeIdx].g
         + CascadesParameters[cascadeIdx].b * (sqrt(1.0 - (slopeMask * slopeMask)) / slopeMask);
-    // falloff = blok per satuan z proyeksi; di GLSL kedalaman peta = z * 0.5 + 0.5, jadi 1 satuan = 2 * falloff blok
-#if TRANSPILE_TARGET__GLSL
-    zbias = min(zbias, SHADOW_BIAS_MAX_BLOCKS / max(2.0 * falloff, 1e-4));
-#else
-    zbias = min(zbias, SHADOW_BIAS_MAX_BLOCKS / max(falloff, 1e-4));
-#endif
+    zbias = min(zbias, SHADOW_BIAS_MAX_BLOCKS / blocksPerDepth);
 
 #if TRANSPILE_TARGET__GLSL
     vec2 uvShadow = projPos.xy * 0.5 + 0.5;
@@ -114,19 +122,56 @@ vec2 calcCascadeShadow(int cascadeIdx, vec3 worldPos, float nDotSd) {
     uvShadow.y += 1.0 - shadowScale;
 #endif
 
-    vec2 result = vec2(0.0);
-    float offsetScale =
+    float mapSize = max(ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.b, 1.0);
+    float minRadius =
         max(ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.r * shadowScale,
-        SHADOW_MIN_FILTER_TEXELS / max(ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.b, 1.0));
+        SHADOW_MIN_FILTER_TEXELS / mapSize);
+    float maxRadius = max(SHADOW_MAX_BLUR_TEXELS / mapSize, minRadius);
+    // blok -> uv peta cascade ini
+    mat4 m = CascadesShadowProj[cascadeIdx];
+    float uvPerBlock = 0.5 * shadowScale * length(vec3(m[0][0], m[1][0], m[2][0]));
 
+    // putaran tetap per piksel layar (tanpa komponen waktu = tidak kedut saat diam)
+    float ang = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    vec2 dir = vec2(cos(ang), sin(ang));
+
+    // bias tambahan untuk tap yang jauh dari pusat di permukaan miring (cegah acne saat blur lebar)
+    float nd = max(slopeMask, 0.3);
+    float slopePerUv = min(sqrt(1.0 - nd * nd) / nd, 3.0) / max(uvPerBlock * blocksPerDepth, 1e-6);
+
+    // 1) cari peneduh: tengah (bayangan kontak tidak pernah terlewat) + dua sisi berlawanan
+    float searchRadius = clamp(SHADOW_SEARCH_BLOCKS * uvPerBlock, minRadius, maxRadius);
+    float blockerSum = 0.0;
+    float blockerCount = 0.0;
+    float searchTsm = 0.0;
+    for (int i = 0; i < 3; i++) {
+        float side = i == 0 ? 0.0 : (i == 1 ? 1.0 : -1.0);
+        vec2 uvTap = uvShadow + dir * (side * searchRadius);
+        vec4 d = textureGather(s_ShadowCascades, vec3(uvTap, cascadeIdx), 0);
+        float ref = occluder - abs(side) * searchRadius * slopePerUv * 0.5;
+        vec4 isBlocker = vec4(1.0) - step(ref, d);
+        blockerSum += dot(d, isBlocker);
+        blockerCount += dot(isBlocker, vec4(1.0));
+        searchTsm += bilinearTsm(d, fract(uvTap * mapSize + 0.5), ref, falloff);
+    }
+    if (blockerCount < 0.5) return vec2(1.0);                        // terang penuh
+    if (blockerCount > 11.5) return vec2(0.0, searchTsm / 3.0);      // bayangan penuh
+
+    // 2) lebar penumbra dari jarak peneduh ke permukaan
+    float dist = max(occluder - blockerSum / blockerCount, 0.0) * blocksPerDepth;
+    float radius = clamp(dist * SHADOW_SOFTNESS * 0.5 * uvPerBlock, minRadius, maxRadius);
+    float soft = smoothstep(minRadius, 2.0 * minRadius, radius);     // dekat kontak: pola kotak tanpa putaran
+    vec2 axis = normalize(mix(vec2(1.0, 0.0), dir, soft));
+    mat2 rot = mat2(axis.x, axis.y, -axis.y, axis.x);
+    float ref = occluder - (radius - minRadius) * slopePerUv * 0.5;
+
+    vec2 result = vec2(0.0);
     for (int i = 0; i < 4; i++) {
-        vec2 uvOffset = uvShadow + PCF_OFFSETS[i] * offsetScale;
+        vec2 uvOffset = uvShadow + rot * (PCF_OFFSETS[i] * (2.0 * radius - minRadius));
         vec4 shadowSamples = textureGather(s_ShadowCascades, vec3(uvOffset, cascadeIdx), 0);
-        vec2 weights = fract(
-            uvOffset * ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.b + 0.5
-        );
-        result.x += bilinearPCF(shadowSamples, weights, occluder);
-        result.y += bilinearTsm(shadowSamples, weights, occluder, falloff);
+        vec2 weights = fract(uvOffset * mapSize + 0.5);
+        result.x += bilinearPCF(shadowSamples, weights, ref);
+        result.y += bilinearTsm(shadowSamples, weights, ref, falloff);
     }
 
     return result * 0.25;

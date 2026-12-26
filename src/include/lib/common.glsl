@@ -43,15 +43,9 @@ vec3 kelvinTint(float T, float wb) {
 }
 
 // ---------------- GAMBAR: terang / gelap ----------------
+// Setelan auto exposure lainnya ada di lib/exposure.glsl
 #define AE_BIAS 2.0                        // Terang gambar akhir. Naik = lebih terang
-#define EXPOSURE_TARGET 0.35               // Titik acuan auto exposure. Naik = gambar lebih gelap
-#define EXPOSURE_ADAPT 0.55                // Seberapa kuat mata menyesuaikan diri (0 = mati, 1 = penuh)
-#define TONEMAP_EXPOSURE_BIAS 1.85         // Terang kurva warna
-#define TONEMAP_SATURATION 1.06            // Kepekatan warna. 1 = asli
-#define WARM_WHITE_BALANCE vec3(1.05, 1.0, 0.90) // Warna hangat / dingin (merah, hijau, biru)
 #define SUN_INTENSITY 3.183                // Kekuatan cahaya matahari
-#define SKY_INTENSITY 1.7                  // Terang langit dan kabut
-#define SKY_SATURATION 0.78                // Birunya langit siang (1 = asli)
 
 // ---------------- AIR: gelombang ----------------
 #define WATER_CALM 0                       // 1 = air tenang, 0 = bergelombang
@@ -73,9 +67,10 @@ vec3 kelvinTint(float T, float wb) {
 #define REFRACT_AMOUNT 1.4                 // Belokan dasar air (refraksi). 0 = mati
 #define WATER_TURBIDITY 4.0                // Kekeruhan air
 #define UW_BRIGHT 2.0                      // Terang warna air
+#define UW_SKY_COLOR 0.80                  // warna fog air mengikuti cahaya langit (0 = biru fisik lama, 1 = penuh dari langit). Terang tidak berubah
+#define UW_TINT_DEPTH 3.0                  // meter air yang mewarnai cahaya langit (kecil = netral / putih, besar = makin biru-hijau)
 
 // ---------------- CAUSTIC (pola cahaya di dasar air) ----------------
-#define CAUSTIC_STRENGTH 1.0               // 0 = mati
 #define CAUSTIC_INTENSITY 0.6              // Kekuatan pola
 #define CAUSTIC_CONTRAST 1.8               // Naik = garis lebih terang, celah lebih gelap
 
@@ -93,7 +88,6 @@ vec3 kelvinTint(float T, float wb) {
 #define METAL_ROUGH_MAX 0.18               // fix 201: kekasaran terbesar untuk logam (naik = logam lebih buram)
 #define VOL_DUSK_KEEP 1.0                  // fix 206: froxel tidak perlu dipudarkan saat matahari rendah
 #define VOL_AERIAL_SUN 0.6                 // Sisa pendar matahari kabut jarak di depan benda saat froxel aktif (1 = penuh)
-#define VOL_STRENGTH 0.11                  // Terang berkas cahaya
 
 // ---------------- HUJAN dan GENANGAN ----------------
 // Hujan = langit tertutup awan hujan (nimbostratus). Satu angka "hujan" (gWet, 0..1) dari nilai engine antara RAIN_START dan RAIN_FULL
@@ -133,14 +127,10 @@ vec3 kelvinTint(float T, float wb) {
 #define WET_MIRROR 0.45                    // lapisan air saat basah penuh: pantulan SSR + awan di tanah (0 = hanya genangan)
 #define WET_MIRROR_START 0.30              // lapisan air mulai muncul di nilai hujan ini (0..1)
 #define WET_MIRROR_ROUGH 0.10              // roughness saat lapisan air penuh
-#define WET_FILM_SSR_GAIN 1.2              // kekuatan pantulan benda di lapisan air (kali Fresnel)
 // pass indirect perlu tahu apakah pass akhir menggambar pantulan basah
-#define PBR_CLOUD_REFL 1
 #define WET_FILM_ROUGH 0.45                // Roughness permukaan basah x angka ini (kecil = lebih licin)
 #define WET_FILM_F0 0.07                   // Pantulan dasar permukaan basah (bukan logam), naik dari 0.04
 #define WET_PUDDLE_F0 0.08                 // Pantulan (Fresnel dasar) genangan
-#define WET_PUDDLE_F_MAX 0.80              // Fresnel tertinggi pantulan langit di genangan (sudut landai)
-#define WET_PUDDLE_SSR 0.90                // Kekuatan pantulan benda (SSR) di genangan
 #define WET_FILM_F_MAX 0.28                // Fresnel tertinggi tanah basah di luar genangan
 #define WET_PUDDLE_TILE 32.0               // Blok per satu petak fbm genangan (besar = genangan lebih lebar)
 #define WET_PUDDLE_LEVEL 0.46              // Batas fbm: kecil = genangan lebih banyak (0.52 = ~28% tanah)
@@ -152,20 +142,15 @@ vec3 kelvinTint(float T, float wb) {
 #define WATER_RAIN_DESAT 0.55              // Air saat hujan: warna hamburan memudar ke abu-abu
 #define WATER_RAIN_DIM 0.70                // Air saat hujan: terang hamburan
 
-// ---------------- BLOK: PBR dan relief ----------------
-#define POM_ENABLED 1                      // 1 = relief 3D (parallax) hidup
-#define POM_DEPTH 0.15                     // Dalamnya relief (1 = satu blok)
-// ---- POM fleksibel: sumber tinggi dipilih otomatis per blok: heightmap -> normal map -> terang warna ----
-#define POM_USE_NORMAL 1                   // 1 = pack yang hanya punya normal map (mis. Patrix) ikut timbul
-#define POM_USE_ALBEDO 1                   // 1 = tanpa data tinggi sama sekali: tebak dari terang warna (0 = biarkan rata)
-#define POM_QUALITY 2                      // 1 = ringan, 2 = sedang, 3 = tinggi
-#define POM_DISTANCE 28.0                  // blok: POM hilang di jarak ini
-
 // ---------------- LANJUTAN (jarang diubah) ----------------
+
+// -- Cahaya lingkungan --
 #define AMBIENT_LIGHT_MULTIPLIER 1.0       // Cahaya lingkungan
 #define SKY_AMBIENT_MULTIPLIER 0.6         // Cahaya dari langit
 #define BLOCK_AMBIENT_MULTIPLIER 1.0       // Cahaya obor / lampu
 #define EMISSIVE_MATERIAL_INTENSITY 2.5    // Terang blok bercahaya
+
+// -- Kilau, normal, bayangan --
 #define SPECULAR_INTENSITY 1.0             // Kilau blok
 #define MIN_ROUGHNESS 0.2                  // Kilau paling tajam (kecil = tajam, bisa kedip)
 #define SPECULAR_MAX 24.0                  // Batas kilau
@@ -177,28 +162,36 @@ vec3 kelvinTint(float T, float wb) {
 #define SHADOW_SKY_KEEP 0.60               // Terang di dalam bayangan (kecil = gelap)
 // fix 228: sky bounce = cahaya langit yang memantul dari tanah ke sisi samping dan bawah blok
 #define SKY_BOUNCE_STRENGTH 0.9            // 0 = mati
-#define SKY_BOUNCE_TINT vec3(1.0, 0.86, 0.65)  // warna tanah (hangat)
+#define SKY_BOUNCE_TINT vec3(1.0, 0.93, 0.82)  // warna tanah (hangat)
 #define SKY_BOUNCE_FILL 0.08               // porsi untuk muka atas
 #define HEMI_AMBIENT_STRENGTH 0.65         // Beda terang atas / samping blok
 #define DIRECT_DIFFUSE_ORENNAYAR 1         // 1 = Oren-Nayar (permukaan kasar lebih rata), 0 = Lambert
 #define ORENNAYAR_ROUGHNESS 1.0            // pengali kekasaran untuk Oren-Nayar
+
+// -- Bloom --
 #define BLOOM_ENABLED 1
 #define BLOOM_STRENGTH 0.50                   // kekuatan halo pada slider 50% (100% = dua kali)
 #define BLOOM_THRESHOLD 0.05                   // terang pendar (sesudah eksposur) yang mulai terlihat; naik = bloom makin sedikit
 #define BLOOM_REF_LUM 2.5                  // luminansi siang terang
 #define BLOOM_ADAPT 0.35                   // adegan gelap = bloom lebih kuat, silau = lebih lemah (0 = mati)
 #define BLOOM_DEBUG 0                      // 1 = batang nilai BloomParams x y z w di kiri atas
+
+// -- SSAO --
 #define SSAO_ENABLED 1
 #define SSAO_SAMPLES 8                     // sama dengan SSAO lama
 #define SSAO_RADIUS 1.6                    // lebar gradasi sudut (blok)
 #define SSAO_STRENGTH 0.9                  // kekuatan
 #define SSAO_MIN 0.45                      // paling gelap
 #define SSAO_DEBUG 0                       // 1 = tampilkan AO di ambient (terang = terbuka)
+
+// -- Matahari pada tonjolan --
 #define NORMAL_DIRECT_MIX 0.75             // Pengaruh normal map pada matahari
 #define NORMAL_DIRECT_BOOST 1.30           // Batas terang tonjolan
 #define NORMAL_DIRECT_HEADROOM 0.10        // Tambahan batas terang
 #define ROUGH_SPEC_MAX 0.20               // batas kilau permukaan kasar non-logam (naik = lebih berkilau)
 #define DIRECT_SPEC_MAX 8.0                // Batas kilau matahari
+
+// -- Daun / subsurface --
 #define FOLIAGE_SUBSURFACE 0.85            // Daun tembus cahaya (minimum)
 #define FOLIAGE_SSS_WRAP 0.38              // Tembus cahaya daun sepanjang hari
 #define FOLIAGE_SSS_BACK 0.45              // Tambahan saat melawan matahari
@@ -211,12 +204,10 @@ vec3 kelvinTint(float T, float wb) {
 #define SSS_LEAK_CUT 0.10                  // Cahaya tembus di bawah porsi ini dibuang (naik = makin tidak bocor)
 #define SSS_SHADOW_OFFSET 0.07             // Geser titik baca bayangan (blok)
 #define ENGINE_AMBIENT_FLOOR 0.10          // Cahaya minimum dari game
-#define SUNMOON_DISC_INTENSITY 3.0         // Terang matahari / bulan di langit
 #define STARS_INTENSITY 2.0                // Terang bintang
-#define AUTO_EXPOSURE 1                    // 1 = mata menyesuaikan terang otomatis
-#define EXPOSURE_MIN 0.6                   // Batas bawah auto exposure
-#define EXPOSURE_MAX 1.30                  // Batas atas auto exposure
 #define DEBUG_DIMENSION_TINT 0             // Debug dimensi, biarkan 0
+
+// -- Obor saat gelap --
 #define ADAPT_BLOCK_BOOST 1.8              // Obor lemah diangkat saat gelap
 #define ADAPT_DARK_LOW 0.02                // Dianggap gelap total
 #define ADAPT_DARK_HIGH 0.18               // Dianggap sudah terang
@@ -224,9 +215,10 @@ vec3 kelvinTint(float T, float wb) {
 #define BLOCK_GLOW_CORE 1.2                // Tambahan dekat sumber
 #define ADAPT_KNEE 0.8                     // Di atas ini obor tidak diangkat
 #define NIGHT_AMBIENT_FLOOR_KEEP 0.10      // Terang minimum malam (kecil = gua gelap)
+
+// -- Material dan batas HDR --
 #define DEFAULT_F0 vec3(0.04)              // Pantulan dasar blok
 #define GLASS_F0 vec3(0.07)                // Pantulan kaca
-#define WATER_F0 vec3(0.14)                // Pantulan air (dipakai pass blok)
 #define HDR_MAX 60.0                       // Batas warna terang
 #define HDR_REFL_MAX 24.0                  // Batas terang pantulan
 #define FORCE_OVERWORLD 0                  // 1 = selalu anggap Overworld (cegah kedip)
@@ -375,7 +367,6 @@ vec3 netherFog(vec3 color, vec3 fogColor, vec3 dir, float dist) {
     return mix(color, fogLin + glow, f);
 }
 
-
 // ---- fix 222: SSPT (GI warna + oklusi) di pass SSR ----
 #define SSPT_ENABLED 1
 #define SSPT_ROUGH_MIN 0.60     // piksel sekasar ini atau lebih = MELACAK GI (satu sinar per texel); di bawahnya tetap SSR. Piksel lebih halus meminjam GI dari texel GI di sekitarnya
@@ -385,10 +376,10 @@ vec3 netherFog(vec3 color, vec3 fogColor, vec3 dir, float dist) {
 #define SSPT_THICK 0.35         // tebal benda di layar di dekat kamera (blok)
 #define SSPT_THICK_GROW 0.04    // + ini x jarak sinar (blok): hit jauh diterima lebih longgar (GI itu frekuensi rendah)
 #define SSPT_MAX_VIEW 96.0      // piksel lebih jauh dari ini (blok) tanpa GI
-#define SSPT_GI_SATURATION 1.15 // > 1 = warna pantulan lebih kentara
+#define SSPT_GI_SATURATION 0.65 // kepekatan warna cahaya pantul (1 = asli, kecil = lebih netral)
+#define SSPT_GI_RECEIVER_TINT 0.65 // seberapa kuat warna permukaan penerima mewarnai GI (1 = penuh: krem x krem = kemerahan)
 #define SSPT_GI_LIMIT 1.8      // batas lembut terang GI
-#define SSPT_GI_STRENGTH 2.5    // pantulan warna (1 = fisik: rata-rata radiansi hit x albedo)
-#define SSPT_GI_MAX 3.0         // batas GI = ini x ambient langit piksel (cegah titik terang dari benda berpendar)
+#define SSPT_GI_STRENGTH 2.2    // pantulan warna (1 = fisik: rata-rata radiansi hit x albedo)
 #define SSPT_DEBUG 0            // 1 = tambah GI mentah, 2 = tambah oklusi (putih = tertutup)
 
 // sky bounce: dipakai pass indirect untuk sinar SSPT yang tidak mengenai apa pun

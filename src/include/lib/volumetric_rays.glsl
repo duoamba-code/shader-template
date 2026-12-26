@@ -22,32 +22,22 @@
 // pattern (no flicker, but visible noise without TAA).
 
 #define VOL_STEPS 12             // sampel dekat (berkas + visibilitas), 4 = ringan, 8 = halus
-#define VOL_FAR_STEPS 3          // sampel jauh, hanya visibilitas matahari
-#define VOL_SUNVIS_MIN_DIST 24.0 // benda lebih dekat dari ini: kabut jaraknya tidak terlihat
 #define VOL_SKIP 0.004           // berkas di bawah porsi terang layar ini tidak dihitung
 #define VOL_CLUMP 0.0            // gumpalan kabut pada berkas (0 = mati, 4 texelFetch per sampel terang)
 #define VOL_CLUMP_SCALE 96.0     // ukuran pola (blok)
 #define VOL_CLUMP_WIND vec2(0.6, 0.25)
 #define VOL_MAX_DIST 96.0        // blocks: how far the haze is marched (sky pixels march this far)
-#define VOL_DENSITY 0.012        // haze density per block
-#define VOL_HEIGHT_FALLOFF 0.035 // haze thins out above the camera (1/block); 0 = uniform
 // Mie lobes taken from phaseSunZenith. The defaults are as wide as the previous shafts (HG g = 0.6).
 #define VOL_G 0.60               // main lobe: higher = narrower, only towards the sun
 #define VOL_WIDE_WEIGHT 0.75     // weight of the main lobe
 #define VOL_AMBIENT_G 0.05       // almost isotropic lobe
 #define VOL_AMBIENT_WEIGHT 0.30  // higher = shafts visible further from the sun
 #define VOL_CORE_G 0.9076          // tight lobe around the sun
-#define VOL_NIGHT_STRENGTH 0.25  // moon shafts relative to the sun shafts
 #define VOL_CORE_WEIGHT 0.015     // lobus Mie matahari (g sama dengan LUT), hanya di volumetric light
 #define VOL_TEMPORAL 1           // 1 = per frame jitter (needs TAA to be smooth)
 
 
 // shafts appear gradually with the height of the body that casts them (SunDir.y)
-#define VOL_SUN_FADE_START 0.02
-#define VOL_SUN_FADE_END 0.28
-#define VOL_MOON_FADE_START 0.30 // moon shafts only deep in the night, none are left at sunrise / sunset
-#define VOL_MOON_FADE_END 0.60
-#define VOL_CLOUD_VIEW_MIN 0.05  // share of the shafts that stays visible over an opaque cloud
 
 // warna berkas = cahaya matahari setelah melewati atmosfer (transmitansi); bulan memakai warna cahayanya
 vec3 volLightColor(vec3 light, vec3 viewDir, vec3 lightDir) {

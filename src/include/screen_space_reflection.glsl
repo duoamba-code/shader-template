@@ -9,7 +9,7 @@
 //     other than 1 its rays and its buffer reads land on the wrong pixels (SSR on some faces / directions only).
 //   * a ray start offset along the normal (no self hit), a binary refinement of the hit, a real thickness test.
 //   * the confidence is min(screen edge fade, end of ray fade, facing of the hit, roughness fade); alpha >= 0 = valid, -1 = no hit.
-//   * gap fill (vertical, 1 or 2 pixels) and a temporal filter that treats the pixels without hit as black (Mirai kept the last colour).
+//   * gap fill is done in the colour pass (ssrGapResolve), without any history for SSR (only the SSPT GI is temporal).
 
 ///////////////////////////////////////////////////////////
 // VERTEX SHADER
@@ -196,81 +196,80 @@ vec4 specularReflection(vec4 hit, vec4 c) {
 #endif
 
 // Quality floors: the engine values (SSRRayMarchingParams) are tuned for a cheap vanilla pass; below these the picture gets noisy / full of holes.
-#define SSR_TEMPORAL_ENABLED 0  // fix 112 set 0 (raw result): the hit / no hit decision of every pixel changes with the sub pixel jitter of the camera every frame, so the reflection
-                                // twitched (kedut). 1 = history + clamp, with the weight of the new frame adapting to the motion (below)
-#define SSR_STATS_MOVE_PX 0.1   // the colour statistics (neighbours) for the clamp of the history are only made when the pixel moves more than this (a still picture needs no clamp)
-#define SSR_STATS_RADIUS 1      // largest kernel radius of those statistics (the engine value can be larger)
-#define SSR_TEMPORAL_NEW 0.35   // weight of the current frame when the picture is STILL (low = stable, the history is clamped to the neighbourhood: no ghost)
-#define SSR_TEMPORAL_NEW_MOVING 1.0   // ... when the camera / the scene moves: almost raw, no smear (fix 152: 0.80 -> 0.90)
-#define SSR_TEMPORAL_MOVE_PX 0.6       // reprojection shift (pixels) at which a pixel counts as moving (full at this, starts at 0.4 px; fix 152: 3.0 -> 1.5)
-// Rejection by COLOUR (fix 152): the history is only trusted where it still looks like the current frame. Moving forward the reflected objects shift against the
-// surface (parallax of the mirror image): the reprojection of the SURFACE cannot know it, so the old colour stayed = the ghost. Where history and current frame differ the new frame wins.
-#define SSR_REJECT_LO 0.12             // relative colour difference at which the history starts to lose weight
-#define SSR_REJECT_HI 0.45             // ... and is dropped completely
-#define SSR_REJECT_ALPHA 0.30          // same with the confidence (hit / no hit)
-#define SSR_NOHIT_KEEP 0.85     // a pixel that lost its hit keeps this share of its last reflection (confidence) for a few frames instead of switching off at once
-#define SSR_TEMPORAL_SIGMA 1.0  // the history is clamped to mean +- this many sigma (smaller = less ghosting)
+#define SSR_GAP_SCALE 1.0        // lebar kernel isian (naik = lubang lebih besar tertutup, lebih lembek)
+#define SSR_GAP_LO 0.15          // porsi tetangga yang kena: di bawah ini tidak diisi
+#define SSR_GAP_HI 0.55          // ... di atas ini diisi penuh
+#define SSR_GAP_SOFTEN 2.5       // seberapa banyak tepi lubang dilunakkan (0 = tajam)
 #define SSR_STEPS_MAX 48         // fix 153: fixed step budget, the stride follows the ray length (as Mirai does)
 #define SSR_REFINE_MIN 5         // binary search steps (fix 117: 8 -> 5; only the last SSR_REFINE_SURFACE of them read the 4 texel surface depth, the first ones one texel)
-#define SSR_REFINE_SURFACE 2
 #define SSR_STRIDE_MAX_PX 1.5    // first stride, in pixels
 #define SSR_FAR_HIT_MIN 24.0     // fix 153: on a miss, one sample along the ray at infinity; geometry farther than this (blocks) counts as a hit
 #define SSR_MAX_VIEW_DIST 128.0  // blocks: farther pixels get no SSR (a few pixels on the screen, the cost of a whole ray each)
 #define SSR_REACH_MAX 480.0      // strides: longest ray (was 800)
 // STRETCH: instead of a hole where the ray passes behind an object (thin tree, post, edge: the crossing is rejected), the object's colour is STRETCHED over the gap.
 // The first rejected crossing is kept; if no real hit is found it is used when the ray is behind the surface by less than SSR_STRETCH_RATIO of its depth, with less confidence.
-#define SSR_STRETCH 1
-#define SSR_STRETCH_RATIO 0.25
-#define SSR_STRETCH_CONF 0.7     // confidence share kept at the largest stretch (1 at the surface)
-#define SSR_SURFACE_TOL 0.06     // the 4 texels around a point count as ONE surface when their depths differ by less than this share (bilinear); more = silhouette = nearest texel
-#define SSR_BEHIND_SKIN 0.02     // a ray that is already behind something gets a second chance at a surface it passes within this share of the depth (thin skin)
-#define SSR_SKIN_TRIES 1         // at most this many second chances per ray (cost)
 #define SSR_FACING_START 0.35    // hit normals pointing along the ray (back faces) lose confidence from this dot product ...
 #define SSR_FACING_LOSS 0.6      // ... down to 1 - this share (the engine formula went to 0: leaves with an up normal under a ray that goes up became holes)
 #define SSR_MIRAI 1
 #define SSR_MIRAI_STEPS 72
 #define SSR_MIRAI_REFINE 4
 #define SSR_MIRAI_THICKNESS 1.0  // kecil = lebih sedikit tarikan / garis, tetapi lebih banyak lubang
-#define SSR_JITTER 1             // fixed per pixel offset of the steps: what is left of the bands becomes fine grain (no flicker)
-#define SSR_THICKNESS_MIN 0.08   // floor of the thickness (share of the depth)
 #define SSR_WATER_WAVE 1.0       // share of the wave slope the SSR ray sees (< 1 = calmer reflection)
-#define SSR_FILL_RADIUS 3        // largest hole (pixels, each side) that is filled
-#define SSR_FILL_SAME 0.02       // jarak uv hit yang masih dianggap permukaan yang sama
-#define SSR_REJECT_STILL 0.7    // porsi penolakan history saat gambar diam (1 = seperti dulu)
 
-
-// Linear depth of the scene as a SURFACE. The plain sample is a staircase (one value per texel): on a slanted surface the crossing of the ray with it
-// jumps from texel to texel, so the binary search had nothing to refine below one pixel (the hit and its colour stepped in blocks) and the
-// crossing test flickered on and off along the steps (holes). Inside one surface the 4 texels around the point are interpolated (the hit slides smoothly,
-// every binary step counts); at a silhouette (depths too different) the nearest texel is used, a near and a far object are never blended into a floating one.
-float ssrTexelLinear(ivec2 p) {
-    float d = texelFetch(s_GbufferDepth, p, 0).r;
-#if TRANSPILE_TARGET__GLSL
-    d = d * 2.0 - 1.0;
-#endif
-    return projToLinearDepth(d);
-}
-
-float ssrSurfaceDepth(vec2 uv) {
-    ivec2 size = textureSize(s_GbufferDepth, 0);
-    ivec2 mx = size - 1;
-    vec2 p = uv * vec2(size) - 0.5;
-    ivec2 i0 = ivec2(floor(p));
-    vec2 f = p - vec2(i0);
-    float a = ssrTexelLinear(clamp(i0, ivec2(0), mx));
-    float b = ssrTexelLinear(clamp(i0 + ivec2(1, 0), ivec2(0), mx));
-    float c = ssrTexelLinear(clamp(i0 + ivec2(0, 1), ivec2(0), mx));
-    float d = ssrTexelLinear(clamp(i0 + ivec2(1, 1), ivec2(0), mx));
-    float dMin = min(min(a, b), min(c, d));
-    float dMax = max(max(a, b), max(c, d));
-    if (dMax - dMin > abs(dMin) * SSR_SURFACE_TOL) {
-        return f.y < 0.5 ? (f.x < 0.5 ? a : b) : (f.x < 0.5 ? c : d);
-    }
-    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-}
 
 #if SSR_RAY_MARCH_PASS
 layout(location = 1) in vec2 v_projPos;
+#endif
+
+#if SSR_GET_REFLECTED_COLOR_PASS
+// fix 237: isian lubang TANPA history. Kernel tetap di sekitar piksel; hasil berubah sebanding jumlah tetangga yang berubah,
+// jadi satu hit yang hilang / muncul hanya menggeser sedikit, bukan menyala / mati.
+#define SSR_GAP_TAPS 16
+ivec2 ssrGapOffset(int k) {
+    const ivec2 o[SSR_GAP_TAPS] = ivec2[](
+        ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1), ivec2(1, 1), ivec2(-1, 1), ivec2(1, -1), ivec2(-1, -1),
+        ivec2(4, 0), ivec2(-4, 0), ivec2(0, 4), ivec2(0, -4), ivec2(3, 3), ivec2(-3, 3), ivec2(3, -3), ivec2(-3, -3));
+    return o[k];
+}
+
+vec4 ssrGapResolve(vec4 hitData) {
+    vec4 hits[SSR_GAP_TAPS];
+    bool anyHole = !(hitData.w >= 0.0);
+    for (int k = 0; k < SSR_GAP_TAPS; k++) {
+        hits[k] = texture(s_InputTexture, v_texcoord0 + vec2(ssrGapOffset(k)) * SSR_GAP_SCALE * ScreenSize.zw);
+        if (hits[k].w < 0.0) anyHole = true;
+    }
+    vec4 own = vec4(0.0);
+    if (hitData.w >= 0.0) own = specularReflection(hitData, getReflectedColor(hitData));
+    if (!anyHole) return own;   // daerah penuh: tajam, biaya sama seperti biasa
+
+    vec3 nC = octToNdirSnorm(texture(s_GbufferNormal, v_texcoord0).rg);
+    float total = 0.0;
+    float valid = 0.0;
+    vec3 sum = vec3(0.0);
+    float conf = 0.0;
+    if (hitData.w >= 0.0) { total = 1.0; valid = 1.0; sum = own.rgb; conf = own.a; }
+    else total = 1.0;
+    for (int k = 0; k < SSR_GAP_TAPS; k++) {
+        vec2 off = vec2(ssrGapOffset(k)) * SSR_GAP_SCALE;
+        vec3 n = octToNdirSnorm(texture(s_GbufferNormal, v_texcoord0 + off * ScreenSize.zw).rg);
+        if (dot(n, nC) < 0.8 || hits[k].w < -1.5) continue;   // permukaan lain / texel GI: tidak ikut dihitung
+        float w = exp(-dot(vec2(ssrGapOffset(k)), vec2(ssrGapOffset(k))) / 12.0);
+        total += w;
+        if (hits[k].w < 0.0) continue;
+        vec4 c = getReflectedColor(hits[k]);
+        valid += w;
+        sum += c.rgb * w;
+        conf += c.a * w;
+    }
+    if (!(valid > 0.0)) return vec4(0.0);
+    float cover = valid / total;
+    vec3 rgb = sum / valid;
+    float a = (conf / valid) * smoothstep(SSR_GAP_LO, SSR_GAP_HI, cover);
+    if (!(hitData.w >= 0.0)) return vec4(rgb, a);
+    float k = clamp((1.0 - cover) * SSR_GAP_SOFTEN, 0.0, 1.0);   // tepi lubang dilunakkan supaya hit <-> lubang tidak melompat
+    return vec4(mix(own.rgb, rgb, k), mix(own.a, a, k));
+}
 #endif
 
 #if SSR_RAY_MARCH_PASS && SSPT_ENABLED
@@ -476,33 +475,8 @@ void main() {
 
 // fill a pixel without hit: nearest hit on both sides, vertically and horizontally
 #if SSR_FILL_GAPS_PASS
-    vec4 center = texture(s_InputTexture, v_texcoord0);
-    if (center.w < -1.5) {   // fix 222: texel SSPT
-        fragData0 = center;
-        return;
-    }
-    if (!(center.w >= 0.0)) {
-        // fix 166: isi data = KOORDINAT hit, jadi tidak boleh dirata-rata antar benda (dulu dua sumbu / dua sisi dicampur:
-        // titik tengahnya menunjuk tempat acak dan berganti tiap frame). Vertikal didahulukan, horizontal hanya kalau gagal.
-        for (int axis = 0; axis < 2; axis++) {
-            vec2 dir = (axis == 0 ? vec2(0.0, 1.0) : vec2(1.0, 0.0)) * ScreenSize.zw;
-            vec4 a = vec4(-1.0);
-            vec4 b = vec4(-1.0);
-            float da = 0.0;
-            float db = 0.0;
-            for (int i = 1; i <= SSR_FILL_RADIUS; i++) {
-                if (!(a.w >= 0.0)) { a = texture(s_InputTexture, v_texcoord0 + dir * float(i)); da = float(i); }
-                if (!(b.w >= 0.0)) { b = texture(s_InputTexture, v_texcoord0 - dir * float(i)); db = float(i); }
-            }
-            // only holes (hits on BOTH sides) are filled, edges of a reflection do not grow
-            if (a.w >= 0.0 && b.w >= 0.0) {
-                if (distance(a.xy, b.xy) < SSR_FILL_SAME) center = mix(a, b, da / (da + db));   // permukaan yang sama
-                else center = vec4((da <= db ? a : b).xyz, min(a.w, b.w));                    // beda benda: pilih satu
-                break;
-            }
-        }
-    }
-    fragData0 = center;
+    // fix 237: isian lubang dikerjakan di pass warna (ssrGapResolve); pass ini hanya meneruskan data
+    fragData0 = texture(s_InputTexture, v_texcoord0);
 #endif
 
 #if SSR_GET_REFLECTED_COLOR_PASS
@@ -558,76 +532,7 @@ void main() {
         return;
     }
 #endif
-    vec4 reflColor = specularReflection(hitData, getReflectedColor(hitData));
-    vec4 history = reflColor;
-
-    // a pixel without a hit has no reflection: nothing to resolve (the old resolve blended it with its neighbours, ghosts and speckles)
-    if (hitData.w < 0.0) {
-        fragData0 = vec4(0.0);
-#if SSR_TEMPORAL_ENABLED
-        // hysteresis: the previous reflection of this point fades out over a few frames (ray hits at thin edges come and go from frame to frame = twitching)
-        if (SSRTemporalAccumulationParams.x > 0.0) {
-            float d0 = sampleDepth(s_GbufferDepth, v_texcoord0);
-            vec2 pUV = getPreviousUV(vec3(v_texcoord0 * 2.0 - 1.0, d0));
-            vec4 pv = ssrSan(texture(s_PreviousReflectionBuffer, pUV * ViewportScale.zw));
-            // only when the picture is STILL: while moving the old reflection is a ghost, not a hysteresis
-            float mv = length((pUV - v_texcoord0) * ScreenSize.xy);
-            if (mv < 0.1 && pv.a > 0.02 && all(greaterThan(pUV, vec2(0.0))) && all(lessThan(pUV, vec2(1.0)))) fragData0 = vec4(pv.rgb, pv.a * SSR_NOHIT_KEEP);
-        }
-#endif
-        return;
-    }
-
-#if SSR_TEMPORAL_ENABLED
-    // reprojection shift of this pixel (pixels): decides about the weight of the new frame AND whether the neighbour statistics are needed at all
-    // The history lives at the SURFACE point of this pixel (the reflection buffer is one value per surface pixel). It was reprojected with the depth of the HIT
-    // (hitData.z) before: a different point, different shift = the smear when the camera moved. Same convention as getReflectedColor.
-    float d0 = sampleDepth(s_GbufferDepth, v_texcoord0);
-    vec2 prevUV = getPreviousUV(vec3(v_texcoord0 * 2.0 - 1.0, d0));
-    float movePx = length((prevUV - v_texcoord0) * ScreenSize.xy);
-    bool prevInside = all(greaterThan(prevUV, vec2(0.002))) && all(lessThan(prevUV, vec2(0.998)));
-    float reject = 0.0;
-    if (SSRTemporalAccumulationParams.x > 0.0) {
-        vec4 prev = ssrSan(texture(s_PreviousReflectionBuffer, prevUV * ViewportScale.zw));
-        history = (prev.a > 0.0 && prevInside) ? prev : reflColor;
-        float dCol = length(history.rgb - reflColor.rgb) / (max(length(reflColor.rgb), length(history.rgb)) + 0.08);
-        reject = max(smoothstep(SSR_REJECT_LO, SSR_REJECT_HI, dCol), smoothstep(0.5 * SSR_REJECT_ALPHA, SSR_REJECT_ALPHA * 2.0, abs(history.a - reflColor.a)));
-        if (movePx > SSR_STATS_MOVE_PX && movePx < SSR_TEMPORAL_MOVE_PX) {
-            // statistics of the reflected colour around this pixel (Welford). ONLY neighbours that have a hit count (black for the others made sigma huge at every edge).
-            // A still picture has no ghost to clamp: this loop (9 taps, each a depth fetch and a reprojection) only runs where the pixel moves.
-            int radius = min(int(SSRTemporalAccumulationParams.z), SSR_STATS_RADIUS);
-            vec4 mean = vec4(0.0);
-            vec4 m2 = vec4(0.0);
-            float count = 0.0;
-            for (int x = -radius; x <= radius; ++x) {
-                for (int y = -radius; y <= radius; ++y) {
-                    vec4 nHit = texture(s_InputTexture, v_texcoord0 + vec2(float(x), float(y)) * ScreenSize.zw);
-                    if (nHit.w < 0.0) continue;
-                    vec4 nColor = getReflectedColor(nHit);
-                    count += 1.0;
-                    vec4 delta = nColor - mean;
-                    mean += delta / count;
-                    m2 += delta * (nColor - mean);
-                }
-            }
-            vec4 sigma = sqrt(max(vec4(0.0), m2 / vec4(max(count - 1.0, 1.0))));
-            // too few neighbours to know the spread: no clamp, only the new frame (no ghost)
-            history = count >= 3.0 ? clamp(history, mean - sigma * min(SSRTemporalAccumulationParams.y, SSR_TEMPORAL_SIGMA),
-                mean + sigma * min(SSRTemporalAccumulationParams.y, SSR_TEMPORAL_SIGMA)) : reflColor;
-        }
-    }
-    // diam: perbedaan antar frame = noise jitter, bukan ghost, jadi history jangan langsung dibuang
-    float moveK = smoothstep(0.1, SSR_TEMPORAL_MOVE_PX, movePx);
-    reject *= mix(SSR_REJECT_STILL, 1.0, moveK);
-    // still picture: mostly history (stable); moving: mostly the new frame (no smear). The shift of the reprojection says which.
-    float newW = mix(SSR_TEMPORAL_NEW, SSR_TEMPORAL_NEW_MOVING, smoothstep(0.1, SSR_TEMPORAL_MOVE_PX, movePx));
-    newW = mix(max(newW, SSRTemporalAccumulationParams.w * moveK), 1.0, reject);
-    fragData0 = ssrSan(mix(history, reflColor, newW));
-#else
-    // fix 112: no history at all. The picture is the raw result of this frame (hit colour of the previous frame colour buffer at the hit, nothing blended
-    // with the previous reflection buffer): what you see is what the march finds, with no smear and no ghost while moving.
-    fragData0 = reflColor;
-#endif
+    fragData0 = ssrSan(ssrGapResolve(hitData));
 #endif
 }
 #endif

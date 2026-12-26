@@ -19,7 +19,6 @@
 #endif
 #define SSR_STEP_GROWTH 0.035   // each step is this much longer than the one before: fine steps at the surface (contact, thin objects), coarse far away.
                                 // A constant stride skips thin objects (holes) and leaves stair steps (banding); a growing one keeps both under control
-#define SSR_FAR_MIN 8.0         // blocks: a far plane below this is not a real value (unbound uniform): the define is used
 #define SSR_MAX_DIST 240.0      // blocks
 #define SSR_BIAS_ABS 0.02       // blocks: ray must be this far behind a surface to count as a hit
 #define SSR_BIAS_REL 0.004      // ... plus this fraction of the view depth (kills self intersection)
@@ -28,13 +27,7 @@
 // Water mirror (final pass): the mirror ray starts on a flat plane, so the surfaces it can hit are real objects and not "something behind a
 // silhouette". The generic thickness (0.45 + 3 % of the depth = 3.5 blocks at 100 blocks) let a ray pass BEHIND a far thin object by 3 blocks
 // and still count as a hit: ghost columns / smear under islands and trees. Thin here.
-#define SSR_WATER_THICK_ABS 0.30
-#define SSR_WATER_THICK_REL 0.010
 #define SSR_EDGE_FADE 0.05      // fade of the hit near the screen border
-#define SSR_ROUGH_START 0.16    // full mirror below this roughness
-#define SSR_ROUGH_END 0.58      // no reflection above this roughness
-#define SSR_SMOOTH_POWER 2.0    // fade curve: >1 = the reflection fades out faster as the roughness grows (adaptive, not on / off)
-#define SSR_SKY_HORIZON 0.30    // a missed ray only shows sky when it points up: fades in from R.y = -0.02 to this value
 
 #define SSR_NORMAL_SMOOTH 0.65  // 0 = reflect the mapped normal, 1 = reflect the flat face (no sparkles)
 

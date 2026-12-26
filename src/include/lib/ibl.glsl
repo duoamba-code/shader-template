@@ -3,7 +3,6 @@
 
 #include "common.glsl"
 
-#define INDIRECT_SKY_POWER 1.0   // peredupan langit menurut roughness: 2.0 = cara lama (lebih redup)
 #define IBL_SCALE 1.0    // Mirai uses 0.25. Here the reflection is F * the reflected colour (F from the BRDF LUT), so 1.0 is the physical value; 0.25 made the
                          // reflection of water / non metals (F 0.04 - 0.14) a few percent of the picture = invisible
 

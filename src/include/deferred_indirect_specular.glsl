@@ -116,18 +116,23 @@ float roughAtPassUv(vec2 tuv) {
     return float((texelFetch(s_EmissiveAmbientLinearRoughness, p, 0).r & 0xFFFFu) >> 8) / 255.0;
 }
 
-// denoise spasial GI: 3x3 texel SSR berbobot depth, hanya texel GI
-vec4 fetchSSPT(vec2 uv, float depthC, float slope) {
+// denoise spasial GI: jendela 3x3 texel SSR yang GESER (pas dengan pola 9 arah di pass SSR: selalu semua arah), berbobot depth + normal, hanya texel GI.
+// fix 225: jarak antar tap 1 texel (dulu 1.5: melompati pola, 9 arah tidak lengkap) dan bobot tengah lebih besar (tent).
+vec4 fetchSSPT(vec2 uv, float depthC, float slope, vec3 nC) {
     vec2 sz = vec2(textureSize(s_SSRTexture, 0));
     vec2 base = (floor(uv * ViewportScale.xy * sz) + 0.5) / sz;
     vec4 acc = vec4(0.0);
     float wsum = 0.0;
     for (int j = -1; j <= 1; j++) {
         for (int i = -1; i <= 1; i++) {
-            vec2 tuv = base + vec2(float(i), float(j)) * 1.5 / sz;
+            vec2 tuv = base + vec2(float(i), float(j)) / sz;
             if (roughAtPassUv(tuv) < SSPT_ROUGH_MIN) continue;
             float d = sampleDepth(s_SceneDepth, tuv / ViewportScale.xy);
             float w = exp(-abs(d - depthC) / (slope * 6.0 + 1e-6));
+            // tepi / sambungan blok = depth sambung tetapi normal beda; tanpa bobot normal oklusi bocor lewat tepi
+            vec3 nT = octToNdirSnorm(texture(s_Normal, tuv / ViewportScale.xy).rg);
+            w *= pow(max(dot(nC, nT), 0.0), 16.0);
+            w *= (i == 0 ? 1.0 : 0.7) * (j == 0 ? 1.0 : 0.7);
             vec4 s = texture(s_SSRTexture, tuv);
             acc += vec4(max(san(s.rgb), vec3(0.0)), clamp(san(s.a), 0.0, 1.0)) * w;
             wsum += w;
@@ -247,17 +252,27 @@ void main() {
         }
 
 #if SSPT_ENABLED
-        if (roughness >= SSPT_ROUGH_MIN && !isWaterSurface) {
-            ssr = vec4(0.0);
+        // fix 225: GI untuk SEMUA piksel non-air, tidak hanya yang roughness >= SSPT_ROUGH_MIN. Tekstur PBR punya roughness yang bervariasi per piksel; dulu GI
+        // hanya menyala di piksel yang cukup kasar = bercak berbentuk peta roughness tekstur. Sekarang piksel yang lebih halus meminjam GI dari texel GI di sekitarnya
+        // (penyaring bilateral), jadi GI halus di seluruh permukaan. Texel yang menjadi GI (roughness >= MIN) tidak punya SSR.
+        if (!isWaterSurface) {
+            if (roughness >= SSPT_ROUGH_MIN) ssr = vec4(0.0);
             if ((INDIRECT_SSR_GATE == 0 || SSRParameters.r != 0.0) && FogAndDistanceControl.r >= INDIRECT_UW_START_MAX) {
-                vec4 gi = fetchSSPT(v_texcoord0, depth, depthSlope);
+                vec4 gi = fetchSSPT(v_texcoord0, depth, depthSlope, normal);
                 float fade = 1.0 - smoothstep(SSPT_MAX_VIEW * 0.75, SSPT_MAX_VIEW, length(worldPos));
                 vec3 diffuse = albedo * (1.0 - metalness);
                 float occ = (1.0 - gi.a) * fade;
-                ssptAdd = unExposeLighting(gi.rgb, exposure) * diffuse * (SSPT_GI_STRENGTH * fade);
-                // perkiraan ambient langit yang tertutup (pass ini tidak punya nilai ambient aslinya)
-                ssptSub = diffuse * skyIrradiance(gLig) * (INV_PI * SKY_BRIGHT)
-                    * (skyLightmap * skyLightmap * occ * SSPT_AO_STRENGTH);
+                // fix 223: ambient langit ASLI piksel ini (rumus yang sama dengan calcSkyAmbientOverworld di ambient.glsl, tanpa lantai engine):
+                // oklusi hanya mengurangi sebagian darinya, jadi tidak pernah melebihi ambient yang memang ada (dulu: perkiraan kasar langit
+                // tanpa hemisfer / hujan / malam / AO = bisa lebih besar dari ambient asli di sisi samping dan di hujan => piksel hitam)
+                vec3 aD, aS;
+                calcBaseLighting(SunDir.xyz, SunDir.xyz, SunColor.r, aD, aS);
+                float aoVan = vanillaAOTerm(float(data16.a >> 8) / 255.0);
+                float hemi = mix(1.0 - HEMI_AMBIENT_STRENGTH, 1.0, normal.y * 0.5 + 0.5);
+                vec3 ambEst = aS * (skyLightmap * skyLightmap * SKY_AMBIENT_MULTIPLIER * hemi * aoVan * aoVan * AMBIENT_LIGHT_MULTIPLIER) * diffuse;
+                ssptSub = ambEst * (occ * SSPT_AO_STRENGTH);
+                vec3 giAdd = unExposeLighting(gi.rgb, exposure) * diffuse * (SSPT_GI_STRENGTH * fade);
+                ssptAdd = min(giAdd, ambEst * SSPT_GI_MAX + vec3(0.0));   // GI tidak lebih terang dari ambient piksel itu sendiri
 #if SSPT_DEBUG == 1
                 ssptAdd = unExposeLighting(gi.rgb, exposure);
 #elif SSPT_DEBUG == 2

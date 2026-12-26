@@ -262,7 +262,10 @@ layout(location = 1) in vec2 v_projPos;
 #endif
 
 #if SSR_RAY_MARCH_PASS && SSPT_ENABLED
-// hasil: xy = uv titik kena, w = -2 - oklusi (selalu negatif, jadi jalur SSR menganggapnya "tanpa hit")
+// hasil: xy = uv titik kena, z = bobot GI (jarak), w = -2 - oklusi (selalu negatif, jadi jalur SSR menganggapnya "tanpa hit")
+// fix 225: sinar BERLAPIS (interleaved): blok 3x3 texel memakai 9 arah hemisfer berbobot cosinus yang tersebar rata (Fibonacci), satu per texel, diputar per blok.
+// Penyaring 3x3 geser di DeferredIndirectSpecular selalu melihat kesembilan arah itu: 9 sinar per piksel tanpa noise putih dan tanpa bergantung pada
+// jitter antar frame (dulu: 1 arah acak per texel, seed dari jitter proyeksi: kalau jitter diam polanya beku = bercak yang tidak pernah merata).
 vec4 ssptTrace(vec2 uv) {
     vec4 miss = vec4(0.0, 0.0, 0.0, -2.0);
     float depth = sampleDepth(s_GbufferDepth, uv);
@@ -270,21 +273,27 @@ vec4 ssptTrace(vec2 uv) {
     if (length(P) > SSPT_MAX_VIEW) return miss;
     vec3 n = octToNdirSnorm(texture(s_GbufferNormal, uv).rg);
 
-    // noise per piksel; digeser per frame lewat jitter proyeksi (kalau ada)
-    float frame = fract(u_proj[2][0] * 4096.0 + u_proj[2][1] * 2731.0) * 64.0;
-    vec2 px = gl_FragCoord.xy + frame * 5.588238;
-    float x1 = fract(52.9829189 * fract(dot(px, vec2(0.06711056, 0.00583715))));
-    float x2 = fract(52.9829189 * fract(dot(px.yx + 17.0, vec2(0.06711056, 0.00583715))));
-    float z = x1 * 2.0 - 1.0;
-    float a = x2 * 6.2831853;
-    vec3 sph = vec3(sqrt(max(1.0 - z * z, 0.0)) * vec2(cos(a), sin(a)), z);
-    vec3 dirW = normalize(n + sph * 0.99);                 // hemisfer berbobot cosinus
+    ivec2 ip = ivec2(floor(gl_FragCoord.xy));
+    ivec2 cell = ip / 3;
+    ivec2 sub = ip - cell * 3;
+    float idx = float(sub.x + 3 * sub.y);
+    // putaran per blok (acak, tetap) + putaran per frame (dari jitter proyeksi kalau ada: menambah sampel dari waktu ke waktu)
+    float frame = fract(u_proj[2][0] * 4096.0 + u_proj[2][1] * 2731.0);
+    float rot = (fract(52.9829189 * fract(dot(vec2(cell), vec2(0.06711056, 0.00583715)))) + frame) * 6.2831853;
+    float rr = sqrt((idx + 0.5) / 9.0);                 // cakram berbobot cosinus
+    float ph = idx * 2.3999632 + rot;                   // sudut emas
+    vec3 local = vec3(rr * cos(ph), rr * sin(ph), sqrt(max(1.0 - rr * rr, 0.0)));
+    vec3 up = abs(n.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    vec3 T = normalize(cross(up, n));
+    vec3 B = cross(n, T);
+    vec3 dirW = normalize(T * local.x + B * local.y + n * local.z);
     vec3 dir = normalize((u_view * vec4(dirW, 0.0)).xyz);
     vec3 nV = normalize((u_view * vec4(n, 0.0)).xyz);
     vec3 O = P + nV * (0.03 + 0.002 * length(P));
+    float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 17.0, vec2(0.06711056, 0.00583715))));   // geser awal langkah per texel (tanpa pita)
 
     for (int i = 0; i < SSPT_STEPS; i++) {
-        float k = (float(i) + x2) / float(SSPT_STEPS);
+        float k = (float(i) + jit) / float(SSPT_STEPS);
         float t = SSPT_DIST * k * k + 0.05;
         vec3 q = O + dir * t;
         vec3 s = viewToProj(q, u_proj) * vec3(ViewportScale.xy, 1.0);
@@ -293,9 +302,11 @@ vec4 ssptTrace(vec2 uv) {
         if (d >= 1.0) continue;
         vec3 S = projToView(vec3(s.xy / ViewportScale.xy * 2.0 - 1.0, d), u_invProj);
         float behind = length(q) - length(S);
-        if (behind > 0.02 && behind < SSPT_THICK) {
-            float occ = 1.0 - smoothstep(0.5, 1.0, t / SSPT_DIST);
-            return vec4(s.xy, 0.0, -2.0 - occ);
+        if (behind > 0.02 && behind < SSPT_THICK + SSPT_THICK_GROW * t) {
+            // oklusi hanya dari hit dekat (SSPT_AO_RADIUS); GI (z) hampir penuh sampai sepertiga jangkauan lalu memudar
+            float occ = 1.0 - smoothstep(0.25 * SSPT_AO_RADIUS, SSPT_AO_RADIUS, t);
+            float giW = 1.0 - smoothstep(0.35 * SSPT_DIST, SSPT_DIST, t);
+            return vec4(s.xy, giW, -2.0 - occ);
         }
     }
     return miss;
@@ -487,6 +498,7 @@ void main() {
         if (hitData.x > 0.0) {
             rad = max(getReflectedColor(vec4(hitData.xy, 0.0, 1.0)).rgb, vec3(0.0));
             rad *= min(1.0, 4.0 / max(luminance(rad), 1e-4));        // batasi firefly
+            rad *= clamp(hitData.z, 0.0, 1.0);                      // fix 223: bobot jarak GI (dulu semua hit sama kuat)
         }
         vec4 cur = vec4(rad, 1.0 - clamp(-2.0 - hitData.w, 0.0, 1.0));   // a = visibilitas
         float gd = sampleDepth(s_GbufferDepth, v_texcoord0);

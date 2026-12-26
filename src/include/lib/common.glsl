@@ -368,13 +368,16 @@ vec3 netherFog(vec3 color, vec3 fogColor, vec3 dir, float dist) {
 
 // ---- fix 222: SSPT (GI warna + oklusi) di pass SSR ----
 #define SSPT_ENABLED 1
-#define SSPT_ROUGH_MIN 0.80     // piksel sekasar ini atau lebih = GI; di bawahnya tetap SSR
-#define SSPT_STEPS 12
-#define SSPT_DIST 8.0           // panjang sinar (blok)
-#define SSPT_THICK 1.0          // tebal benda di layar (blok)
-#define SSPT_MAX_VIEW 64.0
-#define SSPT_GI_STRENGTH 1.0
-#define SSPT_AO_STRENGTH 0.5    // 0 = tanpa oklusi
+#define SSPT_ROUGH_MIN 0.60     // piksel sekasar ini atau lebih = MELACAK GI (satu sinar per texel); di bawahnya tetap SSR. Piksel lebih halus meminjam GI dari texel GI di sekitarnya
+#define SSPT_STEPS 16
+#define SSPT_DIST 24.0          // fix 225: jangkauan GI (blok). Langkah rapat di dekat, renggang di jauh (kuadrat), ketebalan benda ikut membesar menurut jarak
+#define SSPT_AO_RADIUS 3.0      // jangkauan OKLUSI (blok): hit di dalam ini menggelapkan ambient langit, di luar hanya memberi warna (GI)
+#define SSPT_THICK 0.5          // tebal benda di layar di dekat kamera (blok)
+#define SSPT_THICK_GROW 0.12    // + ini x jarak sinar (blok): hit jauh diterima lebih longgar (GI itu frekuensi rendah)
+#define SSPT_MAX_VIEW 96.0      // piksel lebih jauh dari ini (blok) tanpa GI
+#define SSPT_GI_STRENGTH 1.0    // pantulan warna (1 = fisik: rata-rata radiansi hit x albedo)
+#define SSPT_GI_MAX 3.0         // batas GI = ini x ambient langit piksel (cegah titik terang dari benda berpendar)
+#define SSPT_AO_STRENGTH 0.7    // porsi ambient langit piksel yang dihilangkan di oklusi penuh (dikali ambient ASLI piksel: tidak pernah melebihinya)
 #define SSPT_DEBUG 0            // 1 = tambah GI mentah, 2 = tambah oklusi (putih = tertutup)
 
 #endif

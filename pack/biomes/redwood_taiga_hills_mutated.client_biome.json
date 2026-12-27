@@ -7,6 +7,9 @@
     "components": {
       "minecraft:atmosphere_identifier": {
         "atmosphere_identifier": "mirai:default_atmospherics"
+      },
+      "minecraft:lighting_identifier": {
+        "lighting_identifier": "mirai:tilted_lighting"
       }
     }
   }

@@ -358,7 +358,7 @@ bool waterBodyAt(vec2 uv) {
 }
 
 // ---- Refraction + blur of the bed seen through the water (the earlier shader, fix 82) -------------------------------------------------
-#define REFRACT_TIME 0.45          // wave speed used for the refraction (1 = same as the surface); small = slow sway
+#define REFRACT_TIME 0.70          // wave speed used for the refraction (1 = same as the surface); small = slow sway
 #define REFRACT_STRENGTH 0.2275    // SEUS: refractAmount 0.125 x refractionAmount 1.82. Screen slide (uv) per unit of wave tilt, divided by the depth of the surface
 #define REFRACT_DEPTH 1.0          // water depth (blocks) that gives the full slide; shallower water slides less
 #define REFRACT_NEAR 1.0           // blocks: the depth divisor never goes below this
@@ -369,7 +369,7 @@ bool waterBodyAt(vec2 uv) {
 #define REFRACT_BLUR_DENSITY 0.4   // blur = REFRACT_BLUR * (1 - exp(-water path * this))
 #define REFRACT_BELOW 0.4          // blocks below the surface over which the slide is let in (no cut at the waterline of a shore)
 #define REFRACT_EDGE 0.18          // screen border (uv) over which the bend fades to nothing
-#define REFRACT_SOFT 0.6           // 0 = all wave layers, 1 = only the big waves (smoother)
+#define REFRACT_SOFT 0.35           // 0 = all wave layers, 1 = only the big waves (smoother)
 
 // Blur bawah air: gambar tajam dicampur dengan versi lembut yang lebar, makin jauh makin lebar (benda dekat / tangan tetap tajam)
 #define UW_BLUR_RADIUS 0.009       // radius penuh, bagian dari tinggi layar (0 = mati)
@@ -396,6 +396,9 @@ vec3 underwaterBlur(vec2 uv, vec3 sharp, float dist) {
     }
     return mix(sharp, sum / wsum, UW_BLUR_MIX * k);
 }
+
+#define REFRACT_MAX 0.03           // geser maksimum (bagian layar), supaya tidak liar di dekat kamera
+#define REFRACT_DEBUG 0            // 1 = dasar air dari atas diwarnai: hijau = air terdeteksi, makin merah makin besar geserannya
 
 vec3 refractTap(vec2 uvR, vec2 uvG, vec2 uvB, vec2 o) {
     vec2 lo = vec2(0.002);
@@ -538,6 +541,7 @@ void main() {
             float k = clamp01(straightPath * REFRACT_DEPTH) * REFRACT_STRENGTH / max(surfLin, REFRACT_NEAR);
             float bendEdge = smoothstep(0.0, REFRACT_EDGE, min(min(uv0.x, 1.0 - uv0.x), min(uv0.y, 1.0 - uv0.y)));
             vec2 slide = ssrNdcToUv(tilt * (2.0 * k * bendEdge * REFRACT_AMOUNT)) - ssrNdcToUv(vec2(0.0));
+            slide *= min(1.0, REFRACT_MAX / max(length(slide), 1e-6));
             vec2 uvR = clamp(uv0 + slide, vec2(0.002), vec2(0.998));
             float sdR = sampleDepth(s_SceneDepth, uvR);
             float wR = 0.0;
@@ -563,6 +567,9 @@ void main() {
     if (hasGeo) {
         outColor = max(san(refractFetch(colUv, refrSlide, refrBlur)), vec3(0.0));
         if (uwCam) outColor = underwaterBlur(colUv, outColor, dist);   // sebelum fog: fog tetap dihitung tajam per piksel
+#if REFRACT_DEBUG
+        if (!uwCam && wetGeo) outColor = mix(outColor, vec3(length(refrSlide) / REFRACT_MAX, 0.5, 0.0), 0.7);
+#endif
     }
 
     if (uwWater) {

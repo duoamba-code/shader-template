@@ -64,7 +64,7 @@ vec3 kelvinTint(float T, float wb) {
 #define WATER_REFL_STRENGTH 1.0            // Kekuatan pantulan keseluruhan
 #define WATER_SURFACE_ALPHA 0.5            // Kepekatan air dilihat dari atas
 #define WATER_ALPHA_MAX 0.65               // Batas kepekatan air dalam
-#define REFRACT_AMOUNT 1.4                 // Belokan dasar air (refraksi). 0 = mati
+#define REFRACT_AMOUNT 3.0                 // Belokan dasar air (refraksi). 0 = mati
 #define WATER_TURBIDITY 4.0                // Kekeruhan air
 #define UW_BRIGHT 2.0                      // Terang warna air
 #define UW_SKY_COLOR 0.80                  // warna fog air mengikuti cahaya langit (0 = biru fisik lama, 1 = penuh dari langit). Terang tidak berubah
@@ -172,7 +172,7 @@ vec3 kelvinTint(float T, float wb) {
 #define BLOOM_ENABLED 1
 #define BLOOM_STRENGTH 0.60                // kekuatan halo pada slider 50% (100% = dua kali)
 #define BLOOM_THRESHOLD 0.0                // 0 = tanpa ambang; > 0 = hanya pendar seterang ini yang jadi halo
-#define BLOOM_SOFT 0.14                    // porsi gambar dicampur versi buramnya pada slider 50% (lembut seperti DOF; 0 = mati)
+#define BLOOM_SOFT 0.07                    // porsi gambar dicampur versi buramnya pada slider 50% (lembut seperti DOF; 0 = mati)
 #define BLOOM_RADIUS 1.5                   // lebar sebaran saat digabung (1 = lama; > 2 mulai tampak kotak / ganda)
 #define BLOOM_REF_LUM 2.5                  // luminansi siang terang
 #define BLOOM_ADAPT 0.35                   // adegan gelap = bloom lebih kuat, silau = lebih lemah (0 = mati)

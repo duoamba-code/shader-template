@@ -167,6 +167,13 @@ void main() {
     );
 
     vec4 albedo = textureGrad(s_MatTexture, uv, gradX, gradY);
+    // fix 245: rail = bidang datar setinggi 1/16 blok. Alpha & warna dari mip 0, sebab mip jauh
+    // merata-ratakan lubang jadi solid. Karpet juga 1/16 tetapi opak penuh, jadi tidak terpotong.
+    bool flatRail = fNormal.y > 0.99 && abs(fract(v_worldPos.y - WorldOrigin.y) - 0.0625) < RAIL_Y_TOL;
+    if (flatRail) {
+        albedo = textureLod(s_MatTexture, uv, 0.0);
+        if (albedo.a < 0.5) discard;
+    }
 #if GEOMETRY_PREPASS_ALPHA_TEST_PASS
     if (albedo.a < 0.5) discard;
     if (mers.r < 0.01) mers.a = max(mers.a, FOLIAGE_SUBSURFACE);   // daun / tanaman: subsurface terus
@@ -202,6 +209,26 @@ void main() {
     // fix 201: logam = kekasaran dibatasi, supaya SSR tidak hanya muncul di texel tertentu (0.0 .. 1.0; 1.0 = seperti dulu)
     mers.b = mix(mers.b, min(mers.b, METAL_ROUGH_MAX), smoothstep(0.5, 0.9, mers.r));
     if (!(vanillaAO < 1e3)) vanillaAO = 1.0;
+#if GEOMETRY_PREPASS_ALPHA_TEST_PASS
+    // fix 245: rail bukan daun; texel abu-abu = logam, kayu bantalan (cokelat) tetap bukan logam
+    if (flatRail) {
+        float hi = max(albedo.r, max(albedo.g, albedo.b));
+        float lo = min(albedo.r, min(albedo.g, albedo.b));
+        bool steel = hi > 0.2 && (hi - lo) < hi * RAIL_GREY_SAT;
+        mers.r = steel ? 1.0 : 0.0;
+        mers.b = steel ? RAIL_METAL_ROUGH : max(mers.b, 0.85);
+        mers.a = 0.0;
+    }
+#endif
+#if RAIL_DEBUG
+    if (flatRail) {
+#if GEOMETRY_PREPASS_ALPHA_TEST_PASS
+        albedo.rgb = vec3(1.0, 0.0, 1.0);   // magenta = pass alpha test
+#else
+        albedo.rgb = vec3(0.0, 1.0, 1.0);   // cyan = pass opak
+#endif
+    }
+#endif
 
     // fix 220: hujan (roughness genangan masuk G-buffer)
     applyRainPrepass(albedo.rgb, normal, mers.b, unpackMetalness(packMetalnessSubsurface(mers.r, mers.a)),

@@ -365,7 +365,8 @@ bool waterBodyAt(vec2 uv) {
 #define REFRACT_ABERR 0            // fix 160: 0 = satu sampel.  1 = SEUS chromatic aberration: R / G / B slide by 1.82 / 2.02 / 2.22 (3 fetches per tap)
 #define REFRACT_ABERR_G 1.1099
 #define REFRACT_ABERR_B 1.2198
-#define REFRACT_BLUR 0.0           // 0 = refraksi satu sampel.  > 0 = blur 5 tap (piksel) pada kedalaman penuh
+#define REFRACT_BLUR 3.0           // 0 = tajam.  > 0 = blur 5 tap (piksel) pada kedalaman penuh
+#define WATER_SEA_Y 62.9           // fix 246: tinggi laut, cadangan bila WaterDepth tidak terbaca (dari fix 65)
 #define REFRACT_BLUR_DENSITY 0.4   // blur = REFRACT_BLUR * (1 - exp(-water path * this))
 #define REFRACT_BELOW 0.4          // blocks below the surface over which the slide is let in (no cut at the waterline of a shore)
 #define REFRACT_EDGE 0.18          // screen border (uv) over which the bend fades to nothing
@@ -528,10 +529,24 @@ void main() {
     vec2 refrSlide = vec2(0.0);
     float refrBlur = 0.0;
     float wdepthR = sampleDepth(s_WaterDepth, uv);
-    if (!uwCam && wetGeo && waterDepthValid(wdepthR, depth)) {
+    int surfSrc = 0;   // 1 = WaterDepth, 2 = bidang laut, 3 = perkiraan
+    if (!uwCam && wetGeo) {
+        // fix 246: dulu tanpa WaterDepth = tanpa refraksi dan tanpa blur sama sekali. Sekarang ada cadangan.
         vec3 S = projToWorld(vec3(v_projPos, wdepthR), u_invViewProj);
+        if (waterDepthValid(wdepthR, depth) && length(S) <= dist + 0.01) {
+            surfSrc = 1;
+        } else {
+            float ySea = WATER_SEA_Y - WAVE_WORLD_SIGN * WorldOrigin.y;   // relatif kamera
+            if (ySea < 0.0 && viewDir.y < -0.01 && worldPos.y < ySea - 0.05) {
+                S = viewDir * (ySea / viewDir.y);
+                surfSrc = 2;
+            } else {
+                S = viewDir * max(dist - 1.0, dist * 0.5);              // danau / sungai: anggap air 1 blok
+                surfSrc = 3;
+            }
+        }
         float surfDistOut = length(S);
-        if (surfDistOut <= dist + 0.01) {
+        {
             vec2 uv0 = uv;
             float straightPath = max(dist - surfDistOut, 0.0);
             vec3 wn = waveNormalSoft(S.xz + WAVE_WORLD_SIGN * WorldOrigin.xz, waterTime() * REFRACT_TIME, REFRACT_SOFT);
@@ -568,7 +583,10 @@ void main() {
         outColor = max(san(refractFetch(colUv, refrSlide, refrBlur)), vec3(0.0));
         if (uwCam) outColor = underwaterBlur(colUv, outColor, dist);   // sebelum fog: fog tetap dihitung tajam per piksel
 #if REFRACT_DEBUG
-        if (!uwCam && wetGeo) outColor = mix(outColor, vec3(length(refrSlide) / REFRACT_MAX, 0.5, 0.0), 0.7);
+        if (surfSrc > 0) {   // hijau = WaterDepth, kuning = bidang laut, merah = perkiraan
+            vec3 tint = surfSrc == 1 ? vec3(0.0, 1.0, 0.0) : (surfSrc == 2 ? vec3(1.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0));
+            outColor = mix(outColor, tint, 0.5);
+        }
 #endif
     }
 

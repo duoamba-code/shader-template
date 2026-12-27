@@ -44,7 +44,7 @@ vec3 kelvinTint(float T, float wb) {
 
 // ---------------- GAMBAR: terang / gelap ----------------
 // Setelan auto exposure lainnya ada di lib/exposure.glsl
-#define AE_BIAS 2.0                        // Terang gambar akhir. Naik = lebih terang
+#define AE_BIAS 1.75                       // Terang gambar akhir. Naik = lebih terang
 #define SUN_INTENSITY 3.183                // Kekuatan cahaya matahari
 
 // ---------------- AIR: gelombang ----------------
@@ -85,6 +85,10 @@ vec3 kelvinTint(float T, float wb) {
 #define VOL_SHAFT_BOOST 1.0                // Kejelasan berkas froxel vanilla (1 = sama kuat dengan fisiknya)
 #define VOL_RAIN_FADE_END 0.20             // fix 186: nilai hujan engine (1 - SunColor.r) di mana froxel engine sudah MATI. Engine punya kabut hujannya sendiri di froxel; kabut hujan pack
                                            // (rainFogAmount) sudah ada: keduanya bersamaan = kabut dobel (putih menyilaukan saat masuk hujan). 0 = froxel tetap menyala saat hujan
+#define RAIL_Y_TOL 0.004                   // fix 245: toleransi tinggi rail (1/16 blok)
+#define RAIL_GREY_SAT 0.18                 // texel rail dengan saturasi di bawah ini = logam
+#define RAIL_METAL_ROUGH 0.35              // kekasaran besi rail (kecil = lebih mengkilap)
+#define RAIL_DEBUG 0                       // 1 = warnai bidang yang dianggap rail
 #define METAL_ROUGH_MAX 0.18               // fix 201: kekasaran terbesar untuk logam (naik = logam lebih buram)
 #define VOL_DUSK_KEEP 1.0                  // fix 206: froxel tidak perlu dipudarkan saat matahari rendah
 #define VOL_AERIAL_SUN 0.6                 // Sisa pendar matahari kabut jarak di depan benda saat froxel aktif (1 = penuh)

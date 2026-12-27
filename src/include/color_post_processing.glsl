@@ -8,8 +8,8 @@ in vec2 a_texcoord0;
 SAMPLER2D(s_ColorTexture);
 SAMPLER2D(s_PreExposureLuminance);
 
-out vec2 v_texcoord0;
-out float v_meter;   // fix 236: luminansi log-rata-rata bagian tengah layar
+layout(location = 0) out vec2 v_texcoord0;
+layout(location = 1) out float v_meter;   // fix 236: luminansi log-rata-rata bagian tengah layar
 
 // dihitung di vertex shader: 49 sampel x beberapa vertex, hampir tanpa biaya
 float centerMeter() {
@@ -68,8 +68,8 @@ vec3 toneHtml(vec3 c, float exposure) {
     return pow(c, vec3(1.0 / 2.2));
 }
 
-in vec2 v_texcoord0;
-in float v_meter;
+layout(location = 0) in vec2 v_texcoord0;
+layout(location = 1) in float v_meter;
 out vec4 fragColor;
 
 void main() {

@@ -8,7 +8,7 @@
       "air": {
         "fog_start": 10.0,
         "fog_end": 96.0,
-        "fog_color": "#0C3034",
+        "fog_color": "#0B3628",
         "render_distance_type": "fixed"
       },
       "water": {

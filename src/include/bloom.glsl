@@ -73,7 +73,7 @@ void main() {
 #if BLOOM_BLEND_PASS || DF_UP_SAMPLE_PASS
 // a ikut disaring: kalau engine MENJUMLAH level saat naik, a = jumlah level dan dipakai untuk merata-rata
 vec4 bloomUp() {
-    vec2 h = ViewportScale.xy / ViewportScale.zw;
+    vec2 h = ViewportScale.xy / ViewportScale.zw * BLOOM_RADIUS;
     vec4 s = bloomTap(v_texcoord0 + vec2(-2.0 * h.x, 0.0))
            + bloomTap(v_texcoord0 + vec2( 2.0 * h.x, 0.0))
            + bloomTap(v_texcoord0 + vec2(0.0, -2.0 * h.y))
@@ -101,7 +101,9 @@ void main() {
         vec3 glow = b.rgb / max(b.a, 1.0);
         float l = luminance(glow) * toExp;
         // fix 215: glow adalah RATA-RATA yang sudah diburamkan, jadi sumber kecil (obor, lampu) nilainya rendah: ambang 0.70 membuang semuanya
-        glow *= smoothstep(BLOOM_THRESHOLD, BLOOM_THRESHOLD + BLOOM_KNEE, l);
+        // fix 243: lapisan lembut ke seluruh gambar (tanpa ambang). Campuran, bukan tambahan: terang rata-rata tidak naik
+        base = mix(base, glow, clamp(BLOOM_SOFT * amount, 0.0, 0.6));
+        if (BLOOM_THRESHOLD > 0.0) glow *= smoothstep(BLOOM_THRESHOLD, BLOOM_THRESHOLD + BLOOM_KNEE, l);
         // halo hanya tumpah ke piksel yang lebih gelap dari pendarnya, jadi langit / bidang rata tidak ikut memutih
         base += (max(glow - base, vec3(0.0)) + glow * BLOOM_CORE) * (BLOOM_STRENGTH * amount * adapt);
 #endif

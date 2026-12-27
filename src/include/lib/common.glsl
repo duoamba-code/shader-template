@@ -170,8 +170,10 @@ vec3 kelvinTint(float T, float wb) {
 
 // -- Bloom --
 #define BLOOM_ENABLED 1
-#define BLOOM_STRENGTH 0.50                   // kekuatan halo pada slider 50% (100% = dua kali)
-#define BLOOM_THRESHOLD 0.05                   // terang pendar (sesudah eksposur) yang mulai terlihat; naik = bloom makin sedikit
+#define BLOOM_STRENGTH 0.60                // kekuatan halo pada slider 50% (100% = dua kali)
+#define BLOOM_THRESHOLD 0.0                // 0 = tanpa ambang; > 0 = hanya pendar seterang ini yang jadi halo
+#define BLOOM_SOFT 0.14                    // porsi gambar dicampur versi buramnya pada slider 50% (lembut seperti DOF; 0 = mati)
+#define BLOOM_RADIUS 1.5                   // lebar sebaran saat digabung (1 = lama; > 2 mulai tampak kotak / ganda)
 #define BLOOM_REF_LUM 2.5                  // luminansi siang terang
 #define BLOOM_ADAPT 0.35                   // adegan gelap = bloom lebih kuat, silau = lebih lemah (0 = mati)
 #define BLOOM_DEBUG 0                      // 1 = batang nilai BloomParams x y z w di kiri atas
@@ -352,20 +354,8 @@ bool isEndworld(float val) { return val >= 0.3 && val < 0.4; }
 bool isOverworld(float val) { return !(val >= 0.2 && val < 0.4); }
 #endif
 
-// kabut Nether: kerapatan eksponensial + pijar lava dari bawah. Warna per bioma datang dari pack/fogs (FogColor)
-#define NETHER_FOG_BRIGHT 0.6    // terang kabut
-#define NETHER_GLOW 0.8          // pijar saat melihat ke bawah
 #define END_SKY_COLOR vec3(0.004, 0.002, 0.007)
-vec3 netherFog(vec3 color, vec3 fogColor, vec3 dir, float dist) {
-    vec3 c = max(fogColor, vec3(0.0));
-    float hi = max(max(c.r, c.g), c.b);
-    float sat = (hi - min(min(c.r, c.g), c.b)) / max(hi, 0.001);
-    float density = mix(0.022, 0.012, sat);   // warna kelabu (abu basalt) lebih tebal
-    vec3 fogLin = pow(c, vec3(2.2)) * NETHER_FOG_BRIGHT;
-    vec3 glow = fogLin * vec3(1.6, 0.9, 0.5) * (NETHER_GLOW * smoothstep(0.15, -0.7, dir.y));
-    float f = min(1.0 - exp(-max(dist - 8.0, 0.0) * density), 0.96);
-    return mix(color, fogLin + glow, f);
-}
+#include "nether_fog.glsl"
 
 // ---- fix 222: SSPT (GI warna + oklusi) di pass SSR ----
 #define SSPT_ENABLED 1

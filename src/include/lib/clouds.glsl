@@ -33,6 +33,9 @@
 #define CLOUD_SUN_PEAK_HIGH 6.0    // ... and where it is complete (sky ~1 - 3, glare and disc above)
 #define CLOUD_SUN_PEAK_FADE 0.25   // how much of the cloud distance fade the sun peak follows (0 = clouds always hide it)
 #define CLOUD_EXT 0.05
+#define CLOUD_SHADOW_DARK 1.3      // 1 = seperti HTML; lebih besar = bayangan awan lebih gelap
+#define CLOUD_TOP_SHADED 0.35      // ambient puncak di sisi yang tidak kena matahari (1 = selalu terang)
+#define CLOUD_TOP_LOW_SUN 0.45     // ambient puncak saat matahari rendah / malam
 #define CLOUD_FORWARD 0.752          // brightness towards the sun (silver lining)
 #define CLOUD_BILLOW 0.968          // height of the 3D Worley bumps (0 = off)
 #define CLOUD_BILLOW_SIZE 0.34     // size of the bumps (smaller = finer)
@@ -347,23 +350,38 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
         skip = (gClEmpty && t >= fineUntil) ? CLOUD_EMPTY_SKIP : 1.0;
         if (dens <= 0.001) continue;
 
-        float od = 0.0;
-        float sl = 110.0;
-        float dist = 0.0;
-        int ls = trans < CLOUD_LIGHT_CHEAP_T ? 1 : lsteps;
-        for (int j = 0; j < ls; j++) {
-            vec3 lp = p + ld * (dist + sl * (0.1 + 0.8 * fract(rnd + float(i) * 0.754878 + float(j) * 0.569840)));
+        // ---- shading halus (dari simulasi HTML): 6 sampel cahaya, hamburan ganda 6 oktaf, AO ke atas ----
+        float od = 0.0, lt = 0.0, direct = 0.0;
+        float sl = 30.0, dist = 0.0;
+        float j0 = fract(rnd + float(i) * 0.754878);
+        int ls = trans < CLOUD_LIGHT_CHEAP_T ? 2 : 6;
+        for (int n = 0; n < ls; n++) {
+            vec3 lp = p + ld * (dist + sl * j0);
             float h = lp.y / CLOUD_THICK;
             if (h > 1.0) break;
             od += clBody(lp + warp, h, soft + 0.1, 0.0) * CLOUD_EXT * sl;
-            dist += sl;
-            sl *= 3.4;
+            dist += sl; sl *= 2.0;
         }
-        od *= CLOUD_SHADOW;
-        // direct light + a weak, deeper reaching multiple scattering term
-        float lt = 1.1 * exp(-od) + CLOUD_MS1 * exp(-od * 0.35) + CLOUD_MS2 * exp(-od * 0.1);
+        od *= CLOUD_SHADOW * CLOUD_SHADOW_DARK;
+        float base = sunWeight - min(CLOUD_FORWARD * phase, CLOUD_PHASE_MAX);
+        float ow = 1.0, ok = 1.0;
+        for (int n = 0; n < 6; n++) {
+            float g = ok / (1.0 + od * 0.08);   // makin dalam, fase makin merata
+            float ph = mix(atmHG(c, -0.35 * g), atmHG(c, 0.7 * g), 0.7);
+            float Tr = 1.0 / (1.0 + od * ok);
+            direct += ow * Tr * (base + min(CLOUD_FORWARD * ph, CLOUD_PHASE_MAX));
+            lt += ow * Tr;
+            ow *= 0.5; ok *= 0.5;
+        }
+        direct *= 0.83; lt *= 0.83;
+        float upD = clBody(p + warp + vec3(0.0, 110.0, 0.0), (p.y + 110.0) / CLOUD_THICK, soft + 0.1, 0.0);
+        float ao = 0.3 + 0.7 * exp(-upD * CLOUD_EXT * 300.0);
+        // ambient puncak mengikuti matahari: terang hanya bila titik ini kena sinar DAN matahari cukup tinggi
+        float sunLit = clamp01(lt / 1.63);
+        float topK = mix(CLOUD_TOP_SHADED, 1.0, sunLit) * mix(CLOUD_TOP_LOW_SUN, 1.0, smoothstep(0.0, 0.45, gLig.y));
+        float ambK = mix(CLOUD_AMB_BOTTOM, mix(CLOUD_AMB_BOTTOM, CLOUD_AMB_TOP, topK), smoothstep(0.0, 0.7, hf));
 
-        vec3 rad = lt * sunCol * sunWeight + mix(CLOUD_AMB_BOTTOM, CLOUD_AMB_TOP, smoothstep(0.0, 0.7, hf)) * amb
+        vec3 rad = direct * sunCol + ambK * amb * ao * 0.85
             + bounced * clamp01(1.0 - lt) * CLOUD_BOUNCE * dens * 1.5;
         rad *= vec3(0.95, 0.97, 1.0) * tex;
         float st = exp(-dens * CLOUD_EXT * stride);

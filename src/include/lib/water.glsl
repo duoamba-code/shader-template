@@ -18,6 +18,7 @@
 #define WATER_BP (0.002 * WATER_TURB)                      // hamburan partikel
 #define WATER_EXT (WATER_A + WATER_B + vec3(WATER_BP))     // ekstingsi
 #define WATER_KD (WATER_A + 0.5 * WATER_B + vec3(0.018 * WATER_BP))              // atenuasi difus
+#define WATER_MIE_MU_MAX 0.88     // fix 252: puncak lobus maju dibatasi (1 = seperti dulu, pendar tembus benda)
 #define WATER_FOG_MIE 1           // 1 = lobus partikel (g 0.9) di fog air; 0 = isotropik (Mie di volumetric light saja)
 #define WATER_IOR 1.333
 #define WATER_WINDOW_FLAT 0.65    // fix 102: how much the wave normal is flattened for the window test (0 = raw wave normal, 1 = flat surface). Raw waves cut the edge into jagged blobs
@@ -91,7 +92,7 @@ vec3 waterInscatter(vec3 rd, float d, float z0, vec3 sd, bool toSurface) {
     float mu = dot(rd, sw);
     float pm = 0.06225 * (1.0 + 0.835 * mu * mu);
 #if WATER_FOG_MIE
-    float pp = (1.0 - 0.81) / (4.0 * PI * pow(1.81 - 1.8 * mu, 1.5));
+    float pp = (1.0 - 0.81) / (4.0 * PI * pow(1.81 - 1.8 * min(mu, WATER_MIE_MU_MAX), 1.5));
 #else
     float pp = 1.0 / (4.0 * PI);
 #endif
@@ -112,7 +113,7 @@ vec3 waterSunSource(vec3 rd, vec3 sd, out float swY) {
     float mu = dot(rd, sw);
     float pm = 0.06225 * (1.0 + 0.835 * mu * mu);
 #if WATER_FOG_MIE
-    float pp = (1.0 - 0.81) / (4.0 * PI * pow(1.81 - 1.8 * mu, 1.5));
+    float pp = (1.0 - 0.81) / (4.0 * PI * pow(1.81 - 1.8 * min(mu, WATER_MIE_MU_MAX), 1.5));
 #else
     float pp = 1.0 / (4.0 * PI);
 #endif
@@ -148,7 +149,7 @@ vec3 waterFog(vec3 color, float d) { return waterFog(color, d, vec3(0.0, 0.0, 1.
 //   result = dst * (1 - F) + mirror * F
 // (DeferredWater makes dst * (1 - F), DeferredIndirectSpecular adds mirror * F). The wave normal is partly flattened (WATER_WINDOW_FLAT) so the rim is not cut into blobs.
 #define UW_SURF_DEBUG 0            // fix 109: water surface seen from below: 1 = alpha a (Fresnel + rim) as grey, 2 = SSR confidence as grey, 3 = SSR weight used as grey, 4 = mirror colour at alpha 1, 5 = raw SSR colour where there is a hit (nothing else drawn there)
-#define UW_RIPPLE 2.5              // ripple contrast of the mirror seen from below (0 = off)
+#define UW_RIPPLE 0.0              // ripple contrast of the mirror seen from below (0 = off)
 #define WATER_RIM_START 0.78       // old SNELL_EDGE_START
 float waterFresnelFromBelow(float nDotV, float ior) {
     float sin2t = ior * ior * (1.0 - nDotV * nDotV);

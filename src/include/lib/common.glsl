@@ -17,8 +17,9 @@
 #define MIDDLE_GRAY 0.18
 
 // ---------------- WARNA DARI SUHU (Kelvin, radiasi benda hitam) ----------------
-#define TORCH_KELVIN 2100.0        // nyala obor / lentera (turun = lebih merah)
-#define TORCH_WB_KELVIN 3400.0     // adaptasi mata di sekitar obor (turun = obor lebih putih, naik = lebih jingga)
+#define BLOCK_LIGHT_SHOULDER 2.2   // batas lembut terang obor (kecil = lebih diredam dekat sumber)
+#define TORCH_KELVIN 2300.0        // nyala obor / lentera (turun = lebih merah)
+#define TORCH_WB_KELVIN 3000.0     // adaptasi mata di sekitar obor (turun = obor lebih putih, naik = lebih jingga)
 #define MOON_KELVIN 4100.0         // cahaya bulan = matahari dipantulkan batuan bulan (5778 = netral)
 #define OVERCAST_KELVIN 7000.0     // langit mendung
 
@@ -75,7 +76,7 @@ vec3 kelvinTint(float T, float wb) {
 #define CAUSTIC_CONTRAST 1.8               // Naik = garis lebih terang, celah lebih gelap
 
 // ---------------- AWAN dan BERKAS CAHAYA ----------------
-#define CLOUD_ENABLED 0                    // 1 = awan hidup, 0 = mati
+#define CLOUD_ENABLED 1                    // 1 = awan hidup, 0 = mati
 #define CLOUD_COVERAGE 0.234               // Banyaknya awan
 #define CLOUD_DENSITY 0.15                 // Tebalnya awan
 #define VOL_ENABLED 1                      // 1 = berkas cahaya hidup, 0 = mati
@@ -214,11 +215,11 @@ vec3 kelvinTint(float T, float wb) {
 #define DEBUG_DIMENSION_TINT 0             // Debug dimensi, biarkan 0
 
 // -- Obor saat gelap --
-#define ADAPT_BLOCK_BOOST 1.8              // Obor lemah diangkat saat gelap
+#define ADAPT_BLOCK_BOOST 1.5              // Obor lemah diangkat saat gelap
 #define ADAPT_DARK_LOW 0.02                // Dianggap gelap total
 #define ADAPT_DARK_HIGH 0.18               // Dianggap sudah terang
-#define BLOCK_GLOW 3.2                     // Kekuatan cahaya obor di gelap
-#define BLOCK_GLOW_CORE 1.2                // Tambahan dekat sumber
+#define BLOCK_GLOW 2.0                     // Kekuatan cahaya obor di gelap
+#define BLOCK_GLOW_CORE 0.3                // Tambahan dekat sumber
 #define ADAPT_KNEE 0.8                     // Di atas ini obor tidak diangkat
 #define NIGHT_AMBIENT_FLOOR_KEEP 0.10      // Terang minimum malam (kecil = gua gelap)
 
@@ -290,7 +291,10 @@ vec3 adaptBlockLight(vec3 blockAmbient, vec3 scatterColor, float skyLightmap) {
     float core = clamp(level, 0.0, 1.0);
     core *= core * core;
     vec3 glow = adapted * (BLOCK_GLOW + BLOCK_GLOW_CORE * core);
-    return mix(adapted, glow, dark);
+    vec3 res = mix(adapted, glow, dark);
+    // fix 251: bahu lembut, dekat lentera tidak lagi over / pudar; cahaya lemah hampir tidak berubah
+    float pk = max(res.r, max(res.g, res.b)) / BLOCK_LIGHT_SHOULDER;
+    return res / sqrt(1.0 + pk * pk);
 }
 
 float colorAvg(vec3 color) {
@@ -373,7 +377,8 @@ bool isOverworld(float val) { return !(val >= 0.2 && val < 0.4); }
 #define SSPT_GI_SATURATION 0.65 // kepekatan warna cahaya pantul (1 = asli, kecil = lebih netral)
 #define SSPT_GI_RECEIVER_TINT 0.65 // seberapa kuat warna permukaan penerima mewarnai GI (1 = penuh: krem x krem = kemerahan)
 #define SSPT_GI_LIMIT 1.8      // batas lembut terang GI
-#define SSPT_GI_STRENGTH 2.2    // pantulan warna (1 = fisik: rata-rata radiansi hit x albedo)
+#define SSPT_SPREAD 10.0        // fix 247: radius sebar GI (texel); naik = lebih halus, terlalu besar = berbintik
+#define SSPT_GI_STRENGTH 1.8    // pantulan warna (1 = fisik: rata-rata radiansi hit x albedo)
 #define SSPT_DEBUG 0            // 1 = tambah GI mentah, 2 = tambah oklusi (putih = tertutup)
 
 // sky bounce: dipakai pass indirect untuk sinar SSPT yang tidak mengenai apa pun

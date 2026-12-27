@@ -199,6 +199,7 @@ vec4 specularReflection(vec4 hit, vec4 c) {
 #define SSR_GAP_SCALE 1.0        // lebar kernel isian (naik = lubang lebih besar tertutup, lebih lembek)
 #define SSR_GAP_LO 0.15          // porsi tetangga yang kena: di bawah ini tidak diisi
 #define SSR_GAP_HI 0.55          // ... di atas ini diisi penuh
+#define SSR_GAP_HISTORY 0.10     // porsi frame baru di daerah isian saat diam (kecil = lebih tenang, 1 = mati)
 #define SSR_GAP_SOFTEN 2.5       // seberapa banyak tepi lubang dilunakkan (0 = tajam)
 #define SSR_STEPS_MAX 48         // fix 153: fixed step budget, the stride follows the ray length (as Mirai does)
 #define SSR_REFINE_MIN 5         // binary search steps (fix 117: 8 -> 5; only the last SSR_REFINE_SURFACE of them read the 4 texel surface depth, the first ones one texel)
@@ -232,6 +233,8 @@ ivec2 ssrGapOffset(int k) {
     return o[k];
 }
 
+float gGapK = 0.0;   // fix 252: porsi piksel ini yang berasal dari isian (0 = hit penuh)
+
 vec4 ssrGapResolve(vec4 hitData) {
     vec4 hits[SSR_GAP_TAPS];
     bool anyHole = !(hitData.w >= 0.0);
@@ -262,12 +265,14 @@ vec4 ssrGapResolve(vec4 hitData) {
         sum += c.rgb * w;
         conf += c.a * w;
     }
+    gGapK = 1.0;
     if (!(valid > 0.0)) return vec4(0.0);
     float cover = valid / total;
     vec3 rgb = sum / valid;
     float a = (conf / valid) * smoothstep(SSR_GAP_LO, SSR_GAP_HI, cover);
     if (!(hitData.w >= 0.0)) return vec4(rgb, a);
     float k = clamp((1.0 - cover) * SSR_GAP_SOFTEN, 0.0, 1.0);   // tepi lubang dilunakkan supaya hit <-> lubang tidak melompat
+    gGapK = hitData.w >= 0.0 ? k : 1.0;
     return vec4(mix(own.rgb, rgb, k), mix(own.a, a, k));
 }
 #endif
@@ -524,15 +529,31 @@ void main() {
         if (SSRTemporalAccumulationParams.x > 0.0 && all(greaterThan(gPrev, vec2(0.0))) && all(lessThan(gPrev, vec2(1.0)))) {
             vec4 h = ssrSan(texture(s_PreviousReflectionBuffer, gPrev * ViewportScale.zw));
             // history dijepit ke rentang sekitar frame ini: cahaya lama / milik permukaan lain tidak bisa tertinggal
-            h = clamp(h, cur - sigma - vec4(0.01), cur + sigma + vec4(0.01));
+            // fix 252: kalau cahaya berubah jauh di luar noise frame ini (obor dipasang / dicabut), riwayat cepat diganti
+            float delta = abs(luminance(h.rgb) - luminance(cur.rgb)) / (2.0 * luminance(sigma.rgb) + 0.05);
+            h = clamp(h, cur - 1.5 * sigma - vec4(0.01), cur + 1.5 * sigma + vec4(0.01));
             float move = length((gPrev - v_texcoord0 / ViewportScale.xy) * ScreenSize.xy);
-            cur = mix(h, cur, mix(0.10, 0.60, smoothstep(0.2, 2.0, move)));
+            float alpha = mix(0.04, 0.60, smoothstep(0.2, 2.0, move));
+            cur = mix(h, cur, mix(alpha, 0.50, smoothstep(1.0, 3.0, delta)));
         }
         fragData0 = ssrSan(max(cur, vec4(0.0)));
         return;
     }
 #endif
-    fragData0 = ssrSan(ssrGapResolve(hitData));
+    vec4 refl = ssrSan(ssrGapResolve(hitData));
+    // fix 252: hit di tepi lubang berganti tiap frame (jitter kamera). Daerah isian dilebur dengan frame lalu; hit penuh tetap langsung.
+    if (gGapK > 0.0 && SSRTemporalAccumulationParams.x > 0.0) {
+        float gd = sampleDepth(s_GbufferDepth, v_texcoord0);
+        vec2 gPrev = getPreviousUV(vec3(v_texcoord0 / ViewportScale.xy * 2.0 - 1.0, gd));
+        if (all(greaterThan(gPrev, vec2(0.0))) && all(lessThan(gPrev, vec2(1.0)))) {
+            vec4 h = ssrSan(texture(s_PreviousReflectionBuffer, gPrev * ViewportScale.zw));
+            float move = length((gPrev - v_texcoord0 / ViewportScale.xy) * ScreenSize.xy);
+            float alpha = mix(1.0, mix(SSR_GAP_HISTORY, 1.0, smoothstep(0.5, 4.0, move)), gGapK);
+            vec4 pm = mix(vec4(h.rgb * h.a, h.a), vec4(refl.rgb * refl.a, refl.a), alpha);
+            refl = pm.a > 1e-4 ? vec4(pm.rgb / pm.a, pm.a) : vec4(0.0);
+        }
+    }
+    fragData0 = ssrSan(refl);
 #endif
 }
 #endif

@@ -129,7 +129,8 @@ vec3 calcDirectionalLightPBR(
 
     vec3 diffuse = diffuseColor * lambert;
 #if DIRECT_DIFFUSE_ORENNAYAR
-    diffuse *= orenNayarFactor(normal, lightDir, viewDir, roughness, diffuseColor);
+    // fix 251: normal muka + kekasaran yang diratakan; per texel (normal map + roughness PBR) membuat dunia belang
+    diffuse *= clamp(orenNayarFactor(nGeo, lightDir, viewDir, mix(0.7, roughness, 0.25), diffuseColor), vec3(0.8), vec3(1.2));
 #endif
     // fix 234: batas kilau mengikuti kekasaran (logam tidak dibatasi): satu piksel normal map tidak lagi jadi titik putih
     float roughCap = smoothstep(0.45, 0.75, roughness) * (1.0 - smoothstep(0.1, 0.4, luminance(f0)));

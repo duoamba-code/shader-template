@@ -353,6 +353,91 @@ layout(location = 3) in vec2 v_projPos;
 layout(location = 0) in vec2 v_texcoord0;
 out vec4 fragData0;
 
+// ---- fix 256: ground fog. Dari simulasi HTML; noise gabungan (value + Worley) di-bake ke atlas, 1 sampel per langkah ----
+#define GFOG_ENABLED 1
+#if GFOG_ENABLED
+#define GFOG_DENSITY 0.04335
+#define GFOG_BASE_Y 64.0       // Y dunia: di bawah ini kabut penuh
+#define GFOG_FALLOFF 6.0       // blok: tinggi skala
+#define GFOG_VAR 0.8525        // 0 = rata, 1 = penuh variasi noise
+#define GFOG_PERIOD 96.0       // blok: panjang ulang noise (besar = gumpalan besar)
+#define GFOG_SPEED 1.0
+#define GFOG_SUN 1.0
+#define GFOG_AMB 0.6105
+#define GFOG_G 0.65
+#define GFOG_RAIN 0.015
+#define GFOG_MAX_DIST 192.0
+#define GFOG_STEPS 12
+#define GFOG_SHADE 0.06        // sisa kabut di udara teduh
+#define GFOG_LAYER 4           // layer noise di textures/rand.png
+#define GFOG_CUT 0.0183        // exp(-4): puncak lapisan = BASE + 4 x FALLOFF, turun mulus ke nol
+
+// noise 48^3 berulang: irisan 50x50 di atlas, 2 gather per sampel
+float gfSlice(float k, vec2 c, vec2 f) {
+    vec2 cell = vec2(mod(k, 10.0), floor(k / 10.0)) * 50.0;
+    vec4 g = textureGather(s_CausticsTexture, vec3((cell + c + 2.0) / 512.0, float(GFOG_LAYER)), 0);
+    return mix(mix(g.w, g.z, f.x), mix(g.x, g.y, f.x), f.y);
+}
+float gfNoise(vec3 q) {   // q dalam satuan periode
+    vec3 p = fract(q) * 48.0 - 0.5;
+    vec3 i = floor(p), f = p - i, c = mod(i, 48.0);
+    return mix(gfSlice(c.z, c.xy, f.xy), gfSlice(mod(c.z + 1.0, 48.0), c.xy, f.xy), f.z);
+}
+float gfProfile(float y) {
+    return max(exp(-max(y - GFOG_BASE_Y, 0.0) / GFOG_FALLOFF) - GFOG_CUT, 0.0) / (1.0 - GFOG_CUT);
+}
+float gfDensity(vec3 w, float h) {
+    vec3 q = w + vec3(0.9, 0.0, 0.4) * clTime() * GFOG_SPEED;
+    q.xz += 7.0 * sin(q.zx * 0.021);      // memecah pola berulang tanpa sampel tambahan
+    q.y = q.y * 2.5 + sin((q.x + q.z) * 0.047) * 3.0;
+    float n = gfNoise(q / GFOG_PERIOD);
+    float lift = (1.0 - h) * 0.18;        // makin tinggi makin terkikis: puncak berserabut
+    return h * mix(1.0, smoothstep(0.2 + lift, 0.8 + lift, n) * 2.0, GFOG_VAR);
+}
+vec3 groundFog(vec3 color, vec3 rd, float d, vec2 fragCoord) {
+    float open = 1.0 - volIndoor();   // tidak ada kabut tanah di ruangan / gua
+    if (open <= 0.0) return color;
+    float camY = -WorldOrigin.y, top = GFOG_BASE_Y + GFOG_FALLOFF * 4.0;
+    float t0 = 0.0, t1 = min(d, GFOG_MAX_DIST);
+    if (camY > top) {
+        if (rd.y >= -1e-4) return color;
+        t0 = (top - camY) / rd.y;
+    } else if (rd.y > 1e-4) {
+        t1 = min(t1, (top - camY) / rd.y);
+    }
+    if (t1 <= t0) return color;
+
+    bool moon = gLig.y < 0.0;
+    vec3 ld = moon ? -gLig : gLig;
+    vec3 sunC = 10.0 * skySunTrans(ld) * smoothstep(0.0, 0.1, ld.y) * (moon ? ATM_MOON_TINT * 0.024 : vec3(1.0)) * (1.0 - gWet);
+    vec3 amb = (skyIrradiance(gLig) * INV_PI + vec3(0.003, 0.004, 0.007)) * GFOG_AMB;
+    float phase = mix(atmHG(dot(rd, ld), GFOG_G), atmHG(dot(rd, ld), -0.15), 0.25);
+    float k = (GFOG_DENSITY * hazeTime() + GFOG_RAIN * gWet) * open;
+    float jit = volJitter(fragCoord, SubPixelOffset);
+
+    float T = 1.0;
+    vec3 L = vec3(0.0);
+    for (int i = 0; i < GFOG_STEPS; i++) {
+        float u = float(i) / float(GFOG_STEPS), v = float(i + 1) / float(GFOG_STEPS);
+        float a = (t1 - t0) * u * (0.3 + 0.7 * u), b = (t1 - t0) * v * (0.3 + 0.7 * v);
+        vec3 p = rd * (t0 + mix(a, b, jit));
+        vec3 w = p - WorldOrigin.xyz;
+        float h = gfProfile(w.y);
+        float full = h > 0.0 ? gfDensity(w, h) * k * (1.0 - smoothstep(0.75, 1.0, length(p) / GFOG_MAX_DIST)) : 0.0;
+        if (full * (b - a) < 0.001) continue;   // sela bening: bayangan tidak perlu dibaca
+        float vis = volShadow(p);
+        float s = full * mix(1.0, mix(GFOG_SHADE, 1.0, vis), smoothstep(0.02, 0.12, ld.y) * (1.0 - gWet));
+        float od = full * GFOG_FALLOFF / max(ld.y, 0.12);
+        vec3 S = sunC * GFOG_SUN * (vis * exp(-od) * phase + 0.3 * exp(-od * 0.25) / (4.0 * PI)) + amb;
+        float st = exp(-s * (b - a));
+        L += S * T * (1.0 - st);
+        T *= st;
+        if (T < 0.005) break;
+    }
+    return color * T + atmRainFog(L, gWet) * SKY_BRIGHT;
+}
+#endif
+
 bool waterBodyAt(vec2 uv) {
     return texture(s_SpecularLighting, uv).r < 1.0;
 }
@@ -369,7 +454,7 @@ bool waterBodyAt(vec2 uv) {
 #define WATER_SEA_Y 62.9           // fix 246: tinggi laut, cadangan bila WaterDepth tidak terbaca (dari fix 65)
 #define REFRACT_BLUR_DENSITY 0.4   // blur = REFRACT_BLUR * (1 - exp(-water path * this))
 #define REFRACT_BELOW 0.4          // blocks below the surface over which the slide is let in (no cut at the waterline of a shore)
-#define REFRACT_EDGE 0.18          // screen border (uv) over which the bend fades to nothing
+#define REFRACT_EDGE 0.05          // screen border (uv) over which the bend fades to nothing
 #define REFRACT_SOFT 0.35           // 0 = all wave layers, 1 = only the big waves (smoother)
 
 // Blur bawah air: gambar tajam dicampur dengan versi lembut yang lebar, makin jauh makin lebar (benda dekat / tangan tetap tajam)
@@ -537,8 +622,8 @@ void main() {
             surfSrc = 1;
         } else {
             float ySea = WATER_SEA_Y - WAVE_WORLD_SIGN * WorldOrigin.y;   // relatif kamera
-            if (ySea < 0.0 && viewDir.y < -0.01 && worldPos.y < ySea - 0.05) {
-                S = viewDir * (ySea / viewDir.y);
+            if (ySea < 0.0 && viewDir.y < -0.01 && worldPos.y < ySea + 0.5) {
+                S = viewDir * min(ySea / viewDir.y, max(dist - 0.2, dist * 0.5));
                 surfSrc = 2;
             } else {
                 S = viewDir * max(dist - 1.0, dist * 0.5);              // danau / sungai: anggap air 1 blok
@@ -553,17 +638,22 @@ void main() {
             wn = normalize(mix(wn, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, surfDistOut)));
             vec2 tilt = (u_view * vec4(0.0, 1.0, 0.0, 0.0)).xy - (u_view * vec4(wn, 0.0)).xy;
             float surfLin = abs((u_view * vec4(S, 0.0)).z);
-            float k = clamp01(straightPath * REFRACT_DEPTH) * REFRACT_STRENGTH / max(surfLin, REFRACT_NEAR);
+            float k = clamp(straightPath * REFRACT_DEPTH, 0.35, 1.0) * REFRACT_STRENGTH / max(surfLin, REFRACT_NEAR);
             float bendEdge = smoothstep(0.0, REFRACT_EDGE, min(min(uv0.x, 1.0 - uv0.x), min(uv0.y, 1.0 - uv0.y)));
             vec2 slide = ssrNdcToUv(tilt * (2.0 * k * bendEdge * REFRACT_AMOUNT)) - ssrNdcToUv(vec2(0.0));
             slide *= min(1.0, REFRACT_MAX / max(length(slide), 1e-6));
-            vec2 uvR = clamp(uv0 + slide, vec2(0.002), vec2(0.998));
-            float sdR = sampleDepth(s_SceneDepth, uvR);
+            // fix 247: sampel ditolak (benda di depan air) = coba geseran lebih kecil, jangan langsung nol (bercak kaku)
+            vec2 uvR = uv0;
             float wR = 0.0;
-            if (sdR < 1.0) {
-                vec3 pR = projToWorld(vec3(ssrUvToNdc(uvR), sdR), u_invViewProj);
-                // allowed where the new pixel is below the surface and behind it (not a block that stands in the water or in front of it)
-                wR = smoothstep(0.0, REFRACT_BELOW, S.y - pR.y) * smoothstep(surfDistOut, surfDistOut + 0.6, length(pR));
+            for (int t = 0; t < 3; t++) {
+                vec2 cand = clamp(uv0 + slide * (t == 0 ? 1.0 : (t == 1 ? 0.5 : 0.2)), vec2(0.002), vec2(0.998));
+                float sdR = sampleDepth(s_SceneDepth, cand);
+                if (sdR < 1.0 && waterBodyAt(cand)
+                    && length(projToWorld(vec3(ssrUvToNdc(cand), sdR), u_invViewProj)) > surfDistOut - 0.05) {
+                    uvR = cand;
+                    wR = 1.0;
+                    break;
+                }
             }
             vec2 uvF = mix(uv0, uvR, wR);
             float sdF = sampleDepth(s_SceneDepth, uvF);
@@ -705,6 +795,9 @@ void main() {
             volFog = vec4((scatter * dust.a + dust.rgb) * volKeep, mix(1.0, (1.0 - media) * dust.a, volKeep));
             outColor = max(san(outColor), vec3(0.0)) * volFog.a + volFog.rgb;
         }
+#endif
+#if GFOG_ENABLED
+        if (!uwCam) outColor = groundFog(outColor, viewDir, hasGeo ? dist : GFOG_MAX_DIST, gl_FragCoord.xy);
 #endif
     }
 

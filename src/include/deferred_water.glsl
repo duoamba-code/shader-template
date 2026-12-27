@@ -128,6 +128,10 @@ void main() {
             float k = waterWindowHaze(dist);
             alpha = a + (1.0 - a) * k;
             color = waterFogColor(dir) * ((1.0 - a) * k);
+            // fix 259: gelapkan yang terlihat menembus permukaan pada lereng gelombang (alpha naik, warna tetap)
+            vec3 wn = dot(n, dir) > 0.0 ? -n : n;
+            float tiltDark = smoothstep(0.0, 0.15, clamp(dir.y, 0.0, 1.0) - max(dot(wn, -dir), 1e-3));
+            alpha = 1.0 - (1.0 - alpha) * (1.0 - UW_SHADE_WINDOW * tiltDark * exp(-dist * 0.05));
 #if UW_SURF_DEBUG
             alpha = 1.0;
             color = vec3(0.0);   // only the debug grey of DeferredIndirectSpecular is visible on the surface

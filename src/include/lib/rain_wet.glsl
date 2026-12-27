@@ -92,39 +92,17 @@ void applyRainWetness(float rainRaw, float skyLight, vec3 faceNormal, vec2 world
     normal = normalize(mix(normal, faceNormal, max(pud, WET_FLATTEN * f2 * f2)));
 }
 
-// ---- Riak tetes hujan (prosedural, tanpa tekstur) ----
+// ---- Riak tetes hujan (fix 250: flipbook di rand.png) ----
 #define RAIN_RIPPLE_STRENGTH 0.60   // 0 = mati
-#define RAIN_RIPPLE_CELL 0.55       // blok per satu titik tetes
-#define RAIN_RIPPLE_RATE 1.6        // tetes per detik per titik
 #ifndef TIME_UNIFORM
 #define TIME_UNIFORM
 uniform vec4 Time;
 #endif
-
-vec3 rippleHash(vec2 c) {
-    vec3 p = fract(vec3(c.xyx) * vec3(0.1031, 0.1030, 0.0973));
-    p += dot(p, p.yxz + 33.33);
-    return fract((p.xxy + p.yzz) * p.zyx);
-}
-
-// kemiringan normal (x, z) dari cincin yang melebar
-vec2 rippleLayer(vec2 p, float t) {
-    vec2 cell = floor(p), f = fract(p);
-    vec3 h = rippleHash(mod(cell, 289.0));
-    float age = fract(t * RAIN_RIPPLE_RATE + h.z);
-    vec2 v = f - (0.3 + 0.4 * h.xy);
-    float d = length(v);
-    float x = (d - age * 0.3) * 28.0;                   // posisi terhadap muka gelombang
-    float ring = sin(x) * max(0.0, 1.0 - abs(x) / 6.283);
-    return v / max(d, 1e-4) * ring * (1.0 - age) * (1.0 - age);
-}
+#include "rain_ripple_tex.glsl"
 
 vec2 rainRipples(vec2 xz) {
     float t = ViewPositionAndTime.w > 0.0 ? ViewPositionAndTime.w : Time.x;
-    vec2 p = xz / RAIN_RIPPLE_CELL;
-    // gelombang hujan: kekuatan lapisan kedua bergeser pelan seperti hembusan
-    float gust = 0.5 + 0.5 * sin(xz.x * 0.11 + t * 0.9) * sin(xz.y * 0.07 - t * 0.6);
-    return rippleLayer(p, t) + rippleLayer(p * 1.37 + vec2(0.43, 0.71), t + 0.37) * gust;
+    return rainRippleTex(xz, t);
 }
 
 // Dipanggil di pass deferred (di sana SunColor terisi; di prepass G-buffer tidak). Harus di alur seragam (dFdx).

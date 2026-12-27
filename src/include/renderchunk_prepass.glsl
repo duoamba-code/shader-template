@@ -117,6 +117,7 @@ SAMPLER2D(s_SeasonsTexture);
 
 #include "lib/common.glsl"
 #include "lib/materials.glsl"
+#define RAIN_RIPPLE_TEXTURE 1
 #include "lib/rain_wet.glsl"
 
 

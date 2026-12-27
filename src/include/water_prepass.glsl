@@ -96,6 +96,13 @@ uniform vec4 Time;
 #include "lib/gbuffer_utils.glsl"
 #include "lib/materials.glsl"
 #include "lib/water_wave.glsl"
+#define RAIN_RIPPLE_TEXTURE 1
+#include "lib/rain_ripple_tex.glsl"
+#ifndef SUNCOLOR_DECLARED
+#define SUNCOLOR_DECLARED
+uniform vec4 SunColor;
+#endif
+#define WATER_RIPPLE_STRENGTH 0.45   // riak hujan di permukaan air (0 = mati)
 
 layout(location = 0) in vec3 v_normal;
 layout(location = 1) in vec3 v_worldPos;
@@ -120,6 +127,14 @@ void main() {
     // gelombang shader sebelumnya (4 normal map atlas), datar di kejauhan; ruang tangent: x = dunia x, y = dunia z, z = atas
     vec3 wn = waveNormal(position, Time.x);
     wn = normalize(mix(wn, vec3(0.0, 1.0, 0.0), smoothstep(WAVE_FADE_START, WAVE_FADE_END, length(v_worldPos))));
+    // fix 250: riak hujan di muka air. SunColor.r <= 0.001 = tidak terisi: dianggap cerah
+    float rain = SunColor.r > 0.001 ? rainAmount(1.0 - clamp(SunColor.r, 0.0, 1.0)) : 0.0;
+    float amt = rain * smoothstep(0.65, 0.87, v_lightmapUV.y) * step(0.9, abs(fNormal.y))
+        * exp(-length(v_worldPos) * 0.05);
+    if (amt > 0.01) {
+        vec2 r = rainRippleTex(position, Time.x) * (WATER_RIPPLE_STRENGTH * amt);
+        wn = normalize(wn + vec3(r.x, 0.0, r.y));
+    }
     vec3 waterNormal = tbn * vec3(wn.x, wn.z, wn.y);
 
     uvec2 packedLight = packLight(swLightColor(v_lightColor, v_lightmapUV.r));

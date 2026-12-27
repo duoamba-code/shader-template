@@ -3,6 +3,7 @@
     "name": "WaterPrepass",
     "parent": "",
     "buffers": [
-        "CausticsTexture"
+        "CausticsTexture",
+        "RippleTexture"
     ]
 }

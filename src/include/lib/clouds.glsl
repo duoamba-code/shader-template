@@ -12,7 +12,7 @@
 // Set CLOUD_REACH_Y = CLOUD_BASE_Y to turn it off. The whole layer moves, so it stays consistent for every ray.
 #define CLOUD_REF_Y 64.0
 #define CLOUD_REACH_Y 360.0
-#define CLOUD_SINK_MAX 500.0      // blocks the layer can sink at most
+#define CLOUD_SINK_MAX 0.0      // blocks the layer can sink at most
 #define CLOUD_UNITS 2.0          // cloud units per block: lower = bigger clouds
 #define CLOUD_THICK 914.0       // thickness in cloud units (/ CLOUD_UNITS = blocks)
 #define CLOUD_DETAIL 0.16        // fbm erosion of the edges
@@ -22,13 +22,13 @@
 #define CLOUD_LIGHT_CHEAP_T 0.12   // di balik awan setebal ini cukup 1 sampel cahaya
 #define CLOUD_STEPS 72           // safety limit only, the step count follows the ray length
 #define CLOUD_LSTEPS 2
-#define CLOUD_STEP_MIN 60.0      // finest step (cloud units); raise for more speed
+#define CLOUD_STEP_MIN 40.0      // finest step (cloud units); raise for more speed
 #define CLOUD_STEP_GROW 0.022    // step growth with distance
 #define CLOUD_SOFT 0.50          // edge softness (was 0.05)
 #define CLOUD_REFL_STEPS 16      // cheaper march for reflections
 #define CLOUD_REFL_LSTEPS 2
 #define CLOUD_RAY_BLOCK 0.9      // how strongly clouds block the light shafts (0..1)
-#define CLOUD_MAXDIST 9500.0
+#define CLOUD_MAXDIST 24000.0
 #define CLOUD_SUN_PEAK_LOW 2.0     // luminance of the background where the "sun peak" blocking starts ...
 #define CLOUD_SUN_PEAK_HIGH 6.0    // ... and where it is complete (sky ~1 - 3, glare and disc above)
 #define CLOUD_SUN_PEAK_FADE 0.25   // how much of the cloud distance fade the sun peak follows (0 = clouds always hide it)
@@ -66,7 +66,7 @@
 #define CLOUD_EVO_SCALE 0.5       // speed of the shape change (higher = faster)
 #define CLOUD_DEBUG_GRID 0         // 1 = 64 block grid on the cloud base: it must stay still while you walk
 #define CLOUD_BOUNCE 0.20
-#define CLOUD_WARP 260.0           // domain warp strength (cloud units)
+#define CLOUD_WARP 0.0           // domain warp strength (cloud units)
 #define CLOUD_RAIN_GAP 0.33        // naik = celah langit saat hujan lebih lebar (0 = tertutup penuh)
 #define CLOUD_COVERAGE_RAIN 0.85   // coverage in full rain
 #define CLOUD_RAIN_SMOOTH 0.45     // fix 164: hujan = lapisan awan merata, halus. Erosi tepi, benjolan 3D dan variasi terang dikurangi sebesar ini
@@ -125,6 +125,7 @@ float clEvo() {
 
 // domain warp: varies slowly, so one value is shared by a view sample and its light samples
 vec3 clWarp(vec3 p) {
+    if (CLOUD_WARP <= 0.0) return vec3(0.0);
     p.y = CLOUD_THICK * 0.5;   // same warp at every height, otherwise it cuts the cloud into layers
     float t = clEvo();
     return (clWorley(p + vec3(t * 0.7, t * 0.3, -t * 0.5), CL_S * 1.7) - 0.45).xzy * CLOUD_WARP;
@@ -146,45 +147,92 @@ float gClBump = 0.0;
 bool gClEmpty = false;   // sampel terakhir berada di kolom tanpa awan (semua ketinggian)
 float gClFbm = 0.5;   // fbm value of the last detailed sample, used for shading
 
-// q = warped position, hf = height in the layer (0..1), soft = edge width
+// ---- bentuk awan dari simulasi HTML (Pulau Naga): peta jarak gumpalan (alas datar) + erosi Worley -----------------
+#define CLOUD_UKURAN 5.0       // skala awan (preset HTML 2.5)
+#define ALAS_GELOMBANG 30.0
+#define ALAS_LEMBUT 34.0
+// rand.png: peta gumpalan 128x128x64 x 4 tahap tumbuh (sama persis dengan HTML) di kanal yang tidak dibaca efek lain.
+//           Worley 32^3 (bentuk, halus) di layer 4 kanal R, mulai baris 256.
+float gFase = -1.0;            // hujan untuk awan: -1 = pakai gWet
+float clFase() { return gFase < 0.0 ? gWet : gFase; }
+float teduh() { return smoothstep(0.55, 0.95, clFase()); }
+
+vec4 clGather(vec2 px, int layer, int ch) {
+    vec3 uv = vec3(px / 512.0, float(layer));
+    if (ch == 0) return textureGather(s_CausticsTexture, uv, 0);
+    if (ch == 1) return textureGather(s_CausticsTexture, uv, 1);
+    return textureGather(s_CausticsTexture, uv, 2);
+}
+float clBil(vec4 g, vec2 f) { return mix(mix(g.w, g.z, f.x), mix(g.x, g.y, f.x), f.y); }
+// 16 slot (layer, kanal), tiap slot 16 irisan; slot = tahap x 4 + irisan / 16
+const ivec2 CL_SLOT[16] = ivec2[16](
+    ivec2(5, 0), ivec2(5, 1), ivec2(5, 2), ivec2(6, 0), ivec2(6, 1), ivec2(6, 2), ivec2(7, 0), ivec2(7, 1),
+    ivec2(7, 2), ivec2(1, 1), ivec2(1, 2), ivec2(2, 1), ivec2(2, 2), ivec2(0, 2), ivec2(4, 1), ivec2(4, 2));
+// satu irisan peta, bilinear berulang. Di tepi irisan gather menyeberang ke tetangga: baca 4 texel dengan bungkus
+float clMapSlice(int k, ivec2 i, vec2 f, int stage) {
+    ivec2 s = CL_SLOT[stage * 4 + k / 16];
+    ivec2 cell = ivec2((k % 16) % 4, (k % 16) / 4) * 128;
+    if (i.x < 127 && i.y < 127) return clBil(clGather(vec2(cell + i + 1), s.x, s.y), f);
+    ivec2 j = (i + 1) & 127;
+    float a = texelFetch(s_CausticsTexture, ivec3(cell + i, s.x), 0)[s.y];
+    float b = texelFetch(s_CausticsTexture, ivec3(cell + ivec2(j.x, i.y), s.x), 0)[s.y];
+    float c = texelFetch(s_CausticsTexture, ivec3(cell + ivec2(i.x, j.y), s.x), 0)[s.y];
+    float d = texelFetch(s_CausticsTexture, ivec3(cell + j, s.x), 0)[s.y];
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+// peta gumpalan: uvw = (x, z berulang; tinggi dijepit), stage = tahap 0..3
+float clMap(vec3 uvw, int stage) {
+    vec2 p = fract(uvw.xy) * 128.0 - 0.5, fl = floor(p), f = p - fl;
+    ivec2 i = ivec2(fl) & 127;
+    float z = clamp(uvw.z * 64.0 - 0.5, 0.0, 63.0);
+    int k0 = int(z), k1 = min(k0 + 1, 63);
+    return mix(clMapSlice(k0, i, f, stage), clMapSlice(k1, i, f, stage), z - float(k0));
+}
+// Worley 32^3 berulang (ch 0 = bentuk, 1 = halus)
+float clWor(vec3 q, int ch) {
+    vec3 p = fract(q) * 32.0 - 0.5, i = floor(p), f = p - i, c = mod(i, 32.0);
+    float k1 = mod(c.z + 1.0, 32.0), row = 256.0 + float(ch) * 102.0;
+    float a = clBil(clGather(vec2(mod(c.z, 15.0), floor(c.z / 15.0)) * 34.0 + vec2(0.0, row) + c.xy + 2.0, 4, 0), f.xy);
+    float b = clBil(clGather(vec2(mod(k1, 15.0), floor(k1 / 15.0)) * 34.0 + vec2(0.0, row) + c.xy + 2.0, 4, 0), f.xy);
+    return mix(a, b, f.z);
+}
+
+// q = posisi, hf = tinggi di lapisan (0..1), soft = lebar tepi
 float clBody(vec3 q, float hf, float soft, float detail) {
     gClEmpty = false;
     if (hf <= 0.0 || hf >= 1.0) return 0.0;
-    float t = clEvo();
-    vec3 m = clWorley(vec3(q.x, t * 0.6, q.z), CL_S * 2.0);
-    float cv = m.r * 0.75 + m.g * 0.25;
-    float ov = clOvercast();
-    float cov = mix(CLOUD_COVERAGE, CLOUD_COVERAGE_RAIN, ov);
-    float cover = smoothstep(0.75 - cov, 1.1 - cov, cv);
-    if (cover <= 0.0) { gClEmpty = true; return 0.0; }
-    float top = mix(mix(0.2, 1.0, cover), 1.0, ov * 0.8);
-    float prof = smoothstep(0.0, 0.14, hf) * (1.0 - smoothstep(top * 0.4, top, hf));
-    if (prof <= 0.0) return 0.0;
-    float ct = clTime() * CLOUD_CHURN;
-    vec3 n = clWorley(q + vec3(14.0, -9.0, 5.0) * ct, CL_S);
-    float base = n.r * 0.6 + n.g * 0.28 + n.b * 0.12;
-    float mid = 0.375;
-    float v = sqrt(cover * prof) * (0.45 + base);
-    // 3D bumps: the Worley volume moves the surface itself out and in (also seen by the light march, so they shade)
-    if (CLOUD_BILLOW > 0.0 && abs(v - mid) < soft * 0.5 + CLOUD_BILLOW * 0.6) {
-        vec3 w = clWorley(q + vec3(22.0, -15.0, 9.0) * ct, CL_S * CLOUD_BILLOW_SIZE);
-        float bump = w.r * 0.7 + w.g * 0.3 - 0.48;
-        v += bump * CLOUD_BILLOW * (1.0 - CLOUD_RAIN_SMOOTH * ov);
-        if (detail > 0.0) gClBump = bump;
+    vec3 m = q / CLOUD_UKURAN;            // satuan peta asli
+    vec3 uv = vec3(m.x / 3600.0, m.y / 640.0, m.z / 3600.0);
+    if (uv.y >= 1.0) return 0.0;
+    // menuju hujan: awan YANG SAMA tumbuh (4 tahap dipanggang), lalu menyatu
+    float fase = clFase();
+    float g = smoothstep(0.02, 0.75, fase) * 3.0, rata = smoothstep(0.62, 0.98, fase);
+    vec3 w = uv.xzy;
+    float peta;
+    if (g <= 0.0) peta = clMap(w, 0);
+    else if (g < 1.0) peta = mix(clMap(w, 0), clMap(w, 1), g);
+    else if (g < 2.0) peta = mix(clMap(w, 1), clMap(w, 2), g - 1.0);
+    else peta = mix(clMap(w, 2), clMap(w, 3), min(g - 2.0, 1.0));
+    float sd = peta * 300.0 - 200.0;
+    sd += (CLOUD_COVERAGE - 0.234) * 160.0 + rata * 85.0;   // sisa celah ditutup oleh tepi awan yang melebar
+    sd -= smoothstep(0.80, 1.0, hf) * 140.0;
+    if (sd < -110.0) { gClEmpty = true; return 0.0; }
+    float churn = clTime() * 0.004;
+    float big = clWor((m - vec3(0.0, g * 70.0, 0.0)) / 230.0 + vec3(churn, 0.0, 0.0), 0) - 0.58;
+    // alas = tingkat kondensasi: tingginya bergelombang halus, ditambah serabut kecil
+    float lembap = clWor(vec3(m.x / 290.0, 0.37, m.z / 290.0), 0) - 0.55;
+    float acak = clWor(m / 55.0 + vec3(churn * 3.0, 0.0, 0.0), 1) - 0.55;
+    float diAtas = m.y - (40.0 - 24.0 * rata + lembap * ALAS_GELOMBANG * (1.0 + 2.5 * rata)) + acak * (22.0 + 30.0 * rata);
+    sd += big * 85.0 * (CLOUD_BILLOW / 0.968) * mix(0.2, 1.0, smoothstep(0.0, 80.0, diAtas)) * (1.0 - 0.15 * rata);
+    if (detail > 0.0) {
+        float fine = clWor(m / 70.0, 1) - 0.55;
+        sd += fine * 30.0 * (CLOUD_DETAIL / 0.16) * detail;
+        gClFbm = 0.5 + fine;
+        gClBump = big * 0.4;
     }
-    float d = smoothstep(mid - soft * 0.5, mid + soft * 0.5, v);
-    d = max(d, ov * ov * prof * (0.55 + 0.45 * base));   // rapat saat hujan
-    // sisakan celah ~15% (persentil 15 cv di rand.png = 0.33), supaya langit hujan tidak polos abu-abu
-    d *= 1.0 - ov * (1.0 - smoothstep(CLOUD_RAIN_GAP - 0.03, CLOUD_RAIN_GAP + 0.05, cv));
-    // erosion only on the edges, where it is visible
-    if (detail > 0.0 && d > 0.0 && d < 0.85) {
-        vec3 e = clWorley(q + vec3(34.0, -22.0, 18.0) * ct, CL_S * 0.3);
-        float fbm = e.r * 0.55 + e.g * 0.3 + e.b * 0.15;
-        gClFbm = mix(0.5, fbm, detail);
-        float er = CLOUD_DETAIL * detail * (1.0 - fbm) * (1.0 - CLOUD_RAIN_SMOOTH * ov);
-        d *= smoothstep(er - 0.25, er + 0.35, d);   // soft erosion, no hard cut
-    }
-    return d * CLOUD_DENSITY;
+    float e = 22.0 * (soft / CLOUD_SOFT) * (1.0 + 0.3 * rata);
+    float kadar = smoothstep(-6.0, ALAS_LEMBUT, diAtas);   // kadar air naik bertahap dari alas
+    return clamp(sd / e, 0.0, 1.0) * kadar * mix(0.35, 1.0, smoothstep(0.0, 90.0, diAtas)) * mix(1.0, 0.55, rata) * CLOUD_DENSITY * 2.0;
 }
 
 float clShape(vec3 p, float hf, float detail) {
@@ -291,10 +339,10 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
     bool moon = gLig.y < 0.0;
     vec3 ld = moon ? -gLig : gLig;
     vec3 amb = max(skyIrradiance(gLig) * CLOUD_SKY_AMBIENT, CLOUD_AMBIENT_NIGHT);
-    amb = mix(amb, vec3(luminance(amb)), 0.7 * gWet) * CLOUD_AMBIENT * mix(1.0, CLOUD_RAIN_AMBIENT, gWet);
+    amb *= CLOUD_AMBIENT;
     vec3 sunT = skySunTrans(ld);
     vec3 sunCol = sunT * (CLOUD_SUN * smoothstep(0.0, 0.1, ld.y))
-        * (moon ? ATM_MOON_TINT * 0.05 : vec3(1.0)) * rainSunTrans(gWet);   // fix 164: sama dengan cahaya langsung di tanah
+        * (moon ? ATM_MOON_TINT * 0.05 : vec3(1.0));   // fix 164: sama dengan cahaya langsung di tanah
     vec3 bounced = min(mix(amb, back, 0.5), vec3(1.2));   // back can hold the sun disc
 
     float c = dot(rd, ld);
@@ -339,7 +387,7 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
         vec3 warp = mix(w0, w1, clamp((ts - wT0) / (wT1 - wT0), 0.0, 1.0));
         float soft = CLOUD_SOFT + min(dt * 0.00025, 0.08);
         float dens = clBody(p + warp, hf, soft, 1.0 - smoothstep(4000.0, 7500.0, ts));
-        float tex = clamp(1.0 + (CLOUD_TEXTURE * (gClFbm - 0.5) * 3.0 + CLOUD_BILLOW_SHADE * gClBump) * (1.0 - CLOUD_RAIN_SMOOTH * gWet), 0.45, 1.5);
+        float tex = clamp(1.0 + (CLOUD_TEXTURE * (gClFbm - 0.5) * 3.0 + CLOUD_BILLOW_SHADE * gClBump) * 1.0, 0.45, 1.5);
         // lompatan mengenai kolom berawan: jangan maju, ulangi interval ini dengan langkah halus
         if (skip > 1.0 && !gClEmpty) {
             fineUntil = t + stride;
@@ -381,6 +429,18 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
         float topK = mix(CLOUD_TOP_SHADED, 1.0, sunLit) * mix(CLOUD_TOP_LOW_SUN, 1.0, smoothstep(0.0, 0.45, gLig.y));
         float ambK = mix(CLOUD_AMB_BOTTOM, mix(CLOUD_AMB_BOTTOM, CLOUD_AMB_TOP, topK), smoothstep(0.0, 0.7, hf));
 
+        // hujan: alas menggelap dan berbercak (awan nimbus)
+        float tebal = smoothstep(0.12, 0.65, clFase());
+        float alas = 1.0 - smoothstep(0.02, 0.45, hf);
+        direct *= (1.0 - 0.55 * tebal * alas) * (1.0 - 0.6 * teduh() * (1.0 - smoothstep(0.1, 0.55, hf)));
+        if (teduh() > 0.0) {
+            vec3 bp = (p + warp) / CLOUD_UKURAN;
+            float bercak = clWor(vec3(bp.x / 620.0, 0.83, bp.z / 620.0), 0) * 0.65 + clWor(bp / 170.0, 1) * 0.35;
+            float tekstur = mix(1.0, 0.35 + 1.5 * smoothstep(0.35, 0.85, bercak), teduh() * (1.0 - smoothstep(0.2, 0.6, hf)));
+            direct *= tekstur; ambK *= tekstur;
+        }
+        ambK *= (1.0 - 0.35 * tebal * alas) * (1.0 - 0.3 * teduh());
+
         vec3 rad = direct * sunCol + ambK * amb * ao * 0.85
             + bounced * clamp01(1.0 - lt) * CLOUD_BOUNCE * dens * 1.5;
         rad *= vec3(0.95, 0.97, 1.0) * tex;
@@ -403,7 +463,7 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
         sum *= (CLOUD_WHITE_KNEE + over / (1.0 + over / CLOUD_WHITE_KNEE)) / cloudLum;
     }
     sum = mix(sum, min(back, vec3(1.5)) * opacity, CLOUD_SKY_BLEND * smoothstep(1500.0, 7000.0, dC));
-    float fade = max(1.0 - exp(-dC * CLOUD_AIR * (1.0 + CLOUD_AIR_RAIN * gWet)), smoothstep(0.65, 1.0, dC / CLOUD_MAXDIST));
+    float fade = max(1.0 - exp(-dC * CLOUD_AIR), smoothstep(0.65, 1.0, dC / CLOUD_MAXDIST));
     gCloudViewT = mix(trans, 1.0, fade);
     // The sun / moon disc and its glare are 10 - 30x brighter than the sky, so the thin cloud edges (trans 0.2 - 0.6) and the
     // distance fade still left a bright dot shining through the cloud. That bright part ("peak") is blocked much harder:

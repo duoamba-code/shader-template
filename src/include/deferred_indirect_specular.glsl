@@ -377,9 +377,6 @@ void main() {
                 float nDotVw = max(dot(wn, -worldDir), 1e-3);
                 float ripple = clamp(1.0 + (nDotVw - clamp(worldDir.y, 0.0, 1.0)) * UW_RIPPLE, 0.6, 1.8);
                 refl = mix(refl * mix(1.0, ripple, UW_RIPPLE_FOG), hitHazed * ripple, ssrW);
-                // fix 259: lereng gelombang yang membelakangi pandangan jadi pita gelap
-                float tiltDark = smoothstep(0.0, 0.15, clamp(worldDir.y, 0.0, 1.0) - nDotVw);
-                refl *= 1.0 - clamp(0.15 * UW_SHADE_MIRROR, 0.0, 0.8) * tiltDark * exp(-dW * 0.05);
                 outColor = refl * a;
 #if UW_SURF_DEBUG == 1
                 outColor = vec3(a);

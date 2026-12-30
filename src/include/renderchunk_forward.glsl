@@ -107,9 +107,6 @@ SAMPLER2D(s_PreviousFrameAverageLuminance);
 #include "lib/forward_shading.glsl"
 #include "lib/sky_view.glsl"
 #include "lib/clouds.glsl"
-uniform vec4 SubPixelOffset;
-uniform vec4 CameraLightIntensity;
-#include "lib/ground_fog.glsl"
 
 #define GLASS_REFL_STRENGTH 0.5   // kekuatan pantulan langit di kaca (0 = mati)
 #define GLASS_REFL_MAX 0.25       // batas di sudut landai
@@ -193,12 +190,6 @@ void main() {
         outColor = (outColor * alpha * (1.0 - F) + refl * F) / max(newAlpha, EPS_4);
         alpha = newAlpha;
     }
-
-#if GFOG_ENABLED
-    // fix 258: kaca / blok tembus pandang ikut ground fog yang sama dengan medan
-    if (isOverworld(FogSkyBlend.g) && !isUnderwaterFog())
-        outColor = groundFog(outColor, normalize(v_worldPos), length(v_worldPos), 1.0, gl_FragCoord.xy);
-#endif
 
     outColor = preExposeLighting(outColor, texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
 

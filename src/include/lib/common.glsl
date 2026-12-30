@@ -72,12 +72,6 @@ vec3 kelvinTint(float T, float wb) {
 #define UW_TINT_DEPTH 3.0                  // meter air yang mewarnai cahaya langit (kecil = netral / putih, besar = makin biru-hijau)
 
 // ---------------- CAUSTIC (pola cahaya di dasar air) ----------------
-// ---- fix 259: bagian gelap di bawah air (hanya saat kamera menyelam) ----
-#define UW_SHADE_BED 0.55      // gelap di celah caustic, termasuk ambient (0 = mati)
-#define UW_SHADE_BROAD 0.30    // bercak gelap besar yang bergerak pelan (0 = mati)
-#define UW_SHADE_MIRROR 3.0    // gelap pada pantulan di permukaan (0 = mati)
-#define UW_SHADE_WINDOW 0.40   // gelap pada benda yang terlihat menembus permukaan (0 = mati)
-
 #define CAUSTIC_INTENSITY 0.6              // Kekuatan pola
 #define CAUSTIC_CONTRAST 1.8               // Naik = garis lebih terang, celah lebih gelap
 

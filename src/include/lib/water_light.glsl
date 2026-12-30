@@ -6,7 +6,6 @@
 
 #include "water.glsl"
 #include "water_wave.glsl"
-#include "shelter.glsl"
 
 #define WATER_SHAFT_STRENGTH 1.5   // terang berkas di air (0 = mati)
 // ---- fix 233: pendar matahari (Mie) di fog air diblokir benda ----
@@ -45,7 +44,10 @@ vec3 froxelWaterRays(vec2 uv, float viewDepth, vec3 dir) {
 #define VOL_DUST_IN 0.016        // ruangan / gua (udara tertutup lebih berdebu)
 #define VOL_DUST_G 0.70          // lobus maju: terang saat menghadap sumber cahaya
 #define VOL_DUST_MULTI 0.30      // porsi hamburan ganda (merata ke segala arah), supaya terlihat dari samping
+#define VOL_SHELTER_LO 0.25      // skylight kamera di bawah ini = di dalam penuh
+#define VOL_SHELTER_HI 0.85      // di atas ini = di luar penuh
 
+float volIndoor() { return 1.0 - smoothstep(VOL_SHELTER_LO, VOL_SHELTER_HI, clamp(CameraLightIntensity.y, 0.0, 1.0)); }
 
 float volDustPhase(float mu) { return mix(atmHG(mu, VOL_DUST_G), 1.0 / (4.0 * PI), VOL_DUST_MULTI); }
 

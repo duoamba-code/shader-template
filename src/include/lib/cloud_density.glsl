@@ -216,12 +216,18 @@ float clBody(vec3 q, float hf, float soft, float detail) {
     sd += (CLOUD_COVERAGE - 0.234) * 160.0 + rata * 85.0;   // sisa celah ditutup oleh tepi awan yang melebar
     sd -= smoothstep(0.80, 1.0, hf) * 140.0;
     if (sd < -110.0) { gClEmpty = true; return 0.0; }
+    // fix 269: benjolan (maks +36) dan detail (maks +14) tidak bisa membuat sd positif lagi. gClEmpty tetap false.
+    if (sd < -(36.0 * (CLOUD_BILLOW / 0.968) + 14.0 * (CLOUD_DETAIL / 0.16))) return 0.0;
     float churn = clTime() * 0.004;
     float big = clWor((m - vec3(0.0, g * 70.0, 0.0)) / 230.0 + vec3(churn, 0.0, 0.0), 0) - 0.58;
     // alas = tingkat kondensasi: tingginya bergelombang halus, ditambah serabut kecil
-    float lembap = clWor(vec3(m.x / 290.0, 0.37, m.z / 290.0), 0) - 0.55;
-    float acak = clWor(m / 55.0 + vec3(churn * 3.0, 0.0, 0.0), 1) - 0.55;
-    float diAtas = m.y - (40.0 - 24.0 * rata + lembap * ALAS_GELOMBANG * (1.0 + 2.5 * rata)) + acak * (22.0 + 30.0 * rata);
+    // fix 269: cukup tinggi di atas alas = diAtas pasti >= 90 (semua smoothstep jenuh), noise alas tidak perlu dibaca
+    float diAtas = 90.0;
+    if (m.y < 142.0 + ALAS_GELOMBANG * 0.5 + ALAS_GELOMBANG * 0.9 * rata) {
+        float lembap = clWor(vec3(m.x / 290.0, 0.37, m.z / 290.0), 0) - 0.55;
+        float acak = clWor(m / 55.0 + vec3(churn * 3.0, 0.0, 0.0), 1) - 0.55;
+        diAtas = m.y - (40.0 - 24.0 * rata + lembap * ALAS_GELOMBANG * (1.0 + 2.5 * rata)) + acak * (22.0 + 30.0 * rata);
+    }
     sd += big * 85.0 * (CLOUD_BILLOW / 0.968) * mix(0.2, 1.0, smoothstep(0.0, 80.0, diAtas)) * (1.0 - 0.15 * rata);
     if (detail > 0.0) {
         float fine = clWor(m / 70.0, 1) - 0.55;

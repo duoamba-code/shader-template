@@ -110,6 +110,7 @@ SAMPLER2D(s_PreviousFrameAverageLuminance);
 
 #define GLASS_REFL_STRENGTH 0.5   // kekuatan pantulan langit di kaca (0 = mati)
 #define GLASS_REFL_MAX 0.25       // batas di sudut landai
+#define GLASS_CLOUDS 0          // fix 265: 0 = kaca hanya specular + BRDF langit, tanpa march awan
 #define GLASS_ROUGHNESS 0.05   // translucent blocks are at least this smooth
 
 layout(location = 0) flat in vec3 v_absorbColor;
@@ -182,7 +183,7 @@ void main() {
             max(dot(n, -viewDir), 1e-3)).g) * skyVisible;
         F = min(F * GLASS_REFL_STRENGTH, GLASS_REFL_MAX);   // fix 248
         vec3 refl = calcAerialColor(R);
-#if CLOUD_ENABLED
+#if CLOUD_ENABLED && GLASS_CLOUDS
         refl = applyClouds(refl, v_worldPos, R, 1e6, gl_FragCoord.xy, vec2(0.0),
             CLOUD_REFL_STEPS, CLOUD_REFL_LSTEPS);
 #endif

@@ -100,6 +100,7 @@ USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 #if SKY_REFL_ATLAS
 #include "lib/sky_view.glsl"
 #include "lib/pbr.glsl"
+#include "lib/clouds.glsl"
 #endif
 
 layout(location = 0) in vec2 v_texcoord0;
@@ -245,6 +246,29 @@ vec3 analyticReflSky(vec3 R, vec3 normal, float roughness) {
 #endif
     sky = mix(sky, rainFogColor(d), gWet);
     return hdrLimit(sky, HDR_REFL_MAX) * mix(1.0, 0.35, below);
+}
+
+// ---- fix 265: awan di pantulan logam / permukaan licin. Hanya piksel yang memang terlihat memantulkan ----
+#define METAL_CLOUDS 1           // 0 = mati
+#define METAL_CLOUD_STEPS 12     // langkah awan (air memakai 16)
+#define METAL_CLOUD_LSTEPS 1
+#define METAL_CLOUD_ROUGH 0.55   // lebih kasar dari ini: tanpa awan (awannya sudah tidak terbaca)
+#define METAL_CLOUD_F0 0.20      // hanya logam (dan genangan); blok biasa dilewati
+
+vec3 metalReflClouds(vec3 sky, vec3 pos, vec3 R, vec3 normal, float roughness) {
+    vec3 d = normalize(mix(R, normal, roughness * roughness));
+    float w = smoothstep(0.02, 0.15, d.y) * (1.0 - smoothstep(METAL_CLOUD_ROUGH - 0.2, METAL_CLOUD_ROUGH, roughness));
+#if CLOUD_ENABLED && SKY_REFL_ATLAS
+    if (w > 0.0) {
+        float rain = gWet;
+        gFase = rain;
+        gWet = 0.0;   // sama dengan pass layar: awan dihitung cerah, hujan lewat teduh()
+        vec3 c = applyClouds(sky, pos, d, 1e6, gl_FragCoord.xy, vec2(0.0), METAL_CLOUD_STEPS, METAL_CLOUD_LSTEPS);
+        gWet = rain;
+        sky = mix(sky, hdrLimit(mix(c, rainFogColor(d), rain), HDR_REFL_MAX), w);
+    }
+#endif
+    return sky;
 }
 
 void main() {
@@ -418,6 +442,12 @@ void main() {
             if (!(isWaterSurface && INDIRECT_WATER_ABOVE == 0)) {
             bool analyticSky = INDIRECT_ANALYTIC_SKY == 1 && isOverworld(FogSkyBlend.g);
             vec3 reflSky = analyticSky ? analyticReflSky(reflect(worldDir, normal), normal, roughness) : vec3(0.0);
+#if METAL_CLOUDS
+            if (analyticSky && !isWaterSurface && occluder > 0.01 && ssr.a < 0.98
+                && max(f0.r, max(f0.g, f0.b)) > METAL_CLOUD_F0 * (1.0 - puddleK)) {
+                reflSky = metalReflClouds(reflSky, worldPos, reflect(worldDir, normal), normal, roughness);
+            }
+#endif
             outColor = indirectSpecular(
                 IBLParameters,
                 ssr,

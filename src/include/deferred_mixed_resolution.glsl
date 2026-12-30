@@ -346,6 +346,7 @@ uniform vec4 VolumeScatteringEnabledAndPointLightVolumetricsEnabled;
 SAMPLER2DARRAY(s_ScatteringBuffer);
 #include "lib/froxel_utils.glsl"
 #include "lib/clouds.glsl"
+#include "lib/nebula.glsl"
 #include "lib/water_light.glsl"
 #include "lib/rain_wet.glsl"
 
@@ -867,6 +868,13 @@ void main() {
     outColor = (ok ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)) + outColor * 0.001;
     // bawah 80% layar: isi froxel mentah (hitam = tidak ada cahaya berkas)
     if (v_projPos.y < 0.6) outColor = volFog.rgb;
+#endif
+
+#if NEBULA_ENABLED
+    // End: gas di antara kamera dan permukaan (atau sampai tepi nebula), berlabuh di dunia
+    if (isEndworld(FogSkyBlend.g) && !uwCam)
+        outColor = applyNebula(outColor, -WorldOrigin.xyz, viewDir, hasGeo ? dist : 1e6,
+            gl_FragCoord.xy, SubPixelOffset.xy, ViewPositionAndTime.w);
 #endif
 
     outColor = preExposeLighting(outColor,

@@ -199,7 +199,8 @@ vec4 specularReflection(vec4 hit, vec4 c) {
 #define SSR_GAP_SCALE 1.0        // lebar kernel isian (naik = lubang lebih besar tertutup, lebih lembek)
 #define SSR_GAP_LO 0.15          // porsi tetangga yang kena: di bawah ini tidak diisi
 #define SSR_GAP_HI 0.55          // ... di atas ini diisi penuh
-#define SSR_GAP_HISTORY 0.10     // porsi frame baru di daerah isian saat diam (kecil = lebih tenang, 1 = mati)
+#define SSR_GAP_HISTORY 0.55     // porsi frame baru di daerah isian saat diam (kecil = lebih tenang tapi berbayang, 1 = mati)
+#define SSR_GAP_CLAMP 0.12       // riwayat tidak boleh menyimpang lebih jauh dari ini (relatif) dari frame sekarang
 #define SSR_GAP_SOFTEN 2.5       // seberapa banyak tepi lubang dilunakkan (0 = tajam)
 #define SSR_STEPS_MAX 48         // fix 153: fixed step budget, the stride follows the ray length (as Mirai does)
 #define SSR_REFINE_MIN 5         // binary search steps (fix 117: 8 -> 5; only the last SSR_REFINE_SURFACE of them read the 4 texel surface depth, the first ones one texel)
@@ -548,7 +549,11 @@ void main() {
         if (all(greaterThan(gPrev, vec2(0.0))) && all(lessThan(gPrev, vec2(1.0)))) {
             vec4 h = ssrSan(texture(s_PreviousReflectionBuffer, gPrev * ViewportScale.zw));
             float move = length((gPrev - v_texcoord0 / ViewportScale.xy) * ScreenSize.xy);
-            float alpha = mix(1.0, mix(SSR_GAP_HISTORY, 1.0, smoothstep(0.5, 4.0, move)), gGapK);
+            float alpha = mix(1.0, mix(SSR_GAP_HISTORY, 1.0, smoothstep(0.1, 1.0, move)), gGapK);
+            // jepit riwayat ke frame sekarang: bayangan lama tidak bisa tertinggal
+            vec3 span = refl.rgb * SSR_GAP_CLAMP + vec3(0.005);
+            h.rgb = clamp(h.rgb, max(refl.rgb - span, vec3(0.0)), refl.rgb + span);
+            h.a = clamp(h.a, refl.a - SSR_GAP_CLAMP, refl.a + SSR_GAP_CLAMP);
             vec4 pm = mix(vec4(h.rgb * h.a, h.a), vec4(refl.rgb * refl.a, refl.a), alpha);
             refl = pm.a > 1e-4 ? vec4(pm.rgb / pm.a, pm.a) : vec4(0.0);
         }

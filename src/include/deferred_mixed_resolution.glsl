@@ -356,23 +356,33 @@ out vec4 fragData0;
 // ---- fix 256: ground fog. Dari simulasi HTML; noise gabungan (value + Worley) di-bake ke atlas, 1 sampel per langkah ----
 #define GFOG_ENABLED 1
 #if GFOG_ENABLED
-// ---- 4 pengatur utama ----
-#define GFOG_DENSITY 0.012     // ketebalan (0.006 tipis, 0.02 tebal)
+// ---- fix 264: pengatur ground fog (cara Bliss: 2 lapisan, kepadatan per waktu) ----
+#define GFOG_DENSITY 0.012     // pengali semua lapisan (0.006 tipis, 0.02 tebal)
 #define GFOG_MAX_OPACITY 0.6   // batas tutupan: dunia tidak pernah hilang di balik kabut
 #define GFOG_CLEAR_DIST 40.0   // blok: di dekat pemain kabut masih bening, penuh mulai jarak ini
 #define GFOG_BASE_Y 62.0       // Y dunia: tinggi permukaan tempat kabut berada
-#define GFOG_TIME 0.3          // tambahan pagi / sore / malam (0 = sama sepanjang hari, 1 = seperti dulu)
+#define GFOG_MAX_DIST 192.0
+#define GFOG_STEPS 12
+
+// Lapisan GUMPAL (mengikuti noise, menempel tanah)         pagi, siang, sore, malam   (0 = tidak ada)
+#define GFOG_CLOUDY vec4(1.35, 1.0, 1.15, 1.1)
 #define GFOG_FALLOFF 4.0       // blok: tinggi skala
 #define GFOG_VAR 0.8525        // 0 = rata, 1 = penuh variasi noise
+#define GFOG_EROSION 0.35      // serabut di tepi gumpalan (0 = mati, menghemat 2 gather per sampel)
 #define GFOG_PERIOD 96.0       // blok: panjang ulang noise (besar = gumpalan besar)
 #define GFOG_SPEED 1.0
+
+// Lapisan RATA (haze halus, naik lebih tinggi)              pagi, siang, sore, malam
+#define GFOG_UNIFORM vec4(0.15, 0.0, 0.10, 0.20)
+#define GFOG_U_FALLOFF 12.0    // blok: tinggi skala
+#define GFOG_RAIN_ADD 0.5      // tambahan lapisan rata saat hujan penuh
+
 #define GFOG_SUN 1.0
 #define GFOG_AMB 0.6105
 #define GFOG_G 0.65
-#define GFOG_RAIN 0.015
-#define GFOG_MAX_DIST 192.0
-#define GFOG_STEPS 12
-#define GFOG_SHADE 0.06        // sisa kabut di udara teduh
+#define GFOG_SHADE 0.06        // sisa kabut di udara teduh (bayangan blok)
+#define GFOG_CLOUD_SHADOW 1.0  // bayangan awan pada kabut tanah (0 = mati)
+#define GFOG_CLOUD_STEPS 4
 #define GFOG_LAYER 4           // layer noise di textures/rand.png
 #define GFOG_CUT 0.0183        // exp(-4): puncak lapisan = BASE + 4 x FALLOFF, turun mulus ke nol
 
@@ -387,8 +397,16 @@ float gfNoise(vec3 q) {   // q dalam satuan periode
     vec3 i = floor(p), f = p - i, c = mod(i, 48.0);
     return mix(gfSlice(c.z, c.xy, f.xy), gfSlice(mod(c.z + 1.0, 48.0), c.xy, f.xy), f.z);
 }
-float gfProfile(float y) {
-    return max(exp(-max(y - GFOG_BASE_Y, 0.0) / GFOG_FALLOFF) - GFOG_CUT, 0.0) / (1.0 - GFOG_CUT);
+float gfProfile(float y, float falloff) {
+    return max(exp(-max(y - GFOG_BASE_Y, 0.0) / falloff) - GFOG_CUT, 0.0) / (1.0 - GFOG_CUT);
+}
+// bobot waktu dari arah matahari: x = pagi, y = siang, z = sore, w = malam (jumlah = 1)
+vec4 gfTimeWeights() {
+    float night = 1.0 - smoothstep(-0.25, 0.0, gLig.y);
+    float noon = smoothstep(0.05, 0.45, gLig.y);
+    float twi = clamp(1.0 - night - noon, 0.0, 1.0);
+    float am = smoothstep(-0.2, 0.2, gLig.x);
+    return vec4(twi * am, noon, twi * (1.0 - am), night);
 }
 float gfDensity(vec3 w, float h) {
     vec3 q = w + vec3(0.9, 0.0, 0.4) * clTime() * GFOG_SPEED;
@@ -396,12 +414,20 @@ float gfDensity(vec3 w, float h) {
     q.y = q.y * 2.5 + sin((q.x + q.z) * 0.047) * 3.0;
     float n = gfNoise(q / GFOG_PERIOD);
     float lift = (1.0 - h) * 0.18;        // makin tinggi makin terkikis: puncak berserabut
-    return h * mix(1.0, smoothstep(0.2 + lift, 0.8 + lift, n) * 2.0, GFOG_VAR);
+    float shape = smoothstep(0.2 + lift, 0.8 + lift, n);
+    if (GFOG_EROSION > 0.0 && shape > 0.0 && shape < 1.0)       // hanya di tepi gumpalan (cara Bliss: bentuk dikurangi erosi)
+        shape = max(shape - GFOG_EROSION * (1.0 - shape) * (1.0 - gfNoise(q * 4.0 / GFOG_PERIOD)) * 2.0, 0.0);
+    return h * mix(1.0, shape * 2.0, GFOG_VAR);
 }
 vec3 groundFog(vec3 color, vec3 rd, float d, vec2 fragCoord) {
     float open = 1.0 - volIndoor();   // tidak ada kabut tanah di ruangan / gua
     if (open <= 0.0) return color;
-    float camY = -WorldOrigin.y, top = GFOG_BASE_Y + GFOG_FALLOFF * 4.0;
+    vec4 tw = gfTimeWeights();
+    float kc = dot(tw, GFOG_CLOUDY) * GFOG_DENSITY * open;
+    float ku = (dot(tw, GFOG_UNIFORM) + GFOG_RAIN_ADD * gWet) * GFOG_DENSITY * open;
+    if (kc + ku <= 1e-6) return color;
+    float camY = -WorldOrigin.y;
+    float top = GFOG_BASE_Y + 4.0 * max(kc > 0.0 ? GFOG_FALLOFF : 0.0, ku > 0.0 ? GFOG_U_FALLOFF : 0.0);
     float t0 = 0.0, t1 = min(d, GFOG_MAX_DIST);
     if (camY > top) {
         if (rd.y >= -1e-4) return color;
@@ -416,8 +442,18 @@ vec3 groundFog(vec3 color, vec3 rd, float d, vec2 fragCoord) {
     vec3 sunC = 10.0 * skySunTrans(ld) * smoothstep(0.0, 0.1, ld.y) * (moon ? ATM_MOON_TINT * 0.024 : vec3(1.0)) * (1.0 - teduh());
     vec3 amb = (skyIrradiance(gLig) * INV_PI + vec3(0.003, 0.004, 0.007)) * GFOG_AMB * (1.0 - 0.45 * teduh());
     float phase = mix(atmHG(dot(rd, ld), GFOG_G), atmHG(dot(rd, ld), -0.15), 0.25);
-    float k = (GFOG_DENSITY * mix(1.0, hazeTime(), GFOG_TIME)) * open;
     float jit = volJitter(fragCoord, SubPixelOffset);
+
+    // bayangan awan: 3 titik di sepanjang sinar, diinterpolasi (bayangannya lebar, tidak perlu per langkah)
+    vec3 cv = vec3(1.0);
+#if CLOUD_ENABLED
+    if (ld.y > 0.02) {
+        cv.x = cloudSunTransmittanceN(rd * t0, ld, GFOG_CLOUD_STEPS);
+        cv.y = cloudSunTransmittanceN(rd * mix(t0, t1, 0.5), ld, GFOG_CLOUD_STEPS);
+        cv.z = cloudSunTransmittanceN(rd * t1, ld, GFOG_CLOUD_STEPS);
+        cv = mix(vec3(1.0), cv, GFOG_CLOUD_SHADOW);
+    }
+#endif
 
     float T = 1.0;
     vec3 L = vec3(0.0);
@@ -426,13 +462,18 @@ vec3 groundFog(vec3 color, vec3 rd, float d, vec2 fragCoord) {
         float a = (t1 - t0) * u * (0.3 + 0.7 * u), b = (t1 - t0) * v * (0.3 + 0.7 * v);
         vec3 p = rd * (t0 + mix(a, b, jit));
         vec3 w = p - WorldOrigin.xyz;
-        float h = gfProfile(w.y);
-        float full = h > 0.0 ? gfDensity(w, h) * k * (1.0 - smoothstep(0.75, 1.0, length(p) / GFOG_MAX_DIST)) * smoothstep(0.2 * GFOG_CLEAR_DIST, GFOG_CLEAR_DIST, length(p)) : 0.0;
+        float fade = (1.0 - smoothstep(0.75, 1.0, length(p) / GFOG_MAX_DIST)) * smoothstep(0.2 * GFOG_CLEAR_DIST, GFOG_CLEAR_DIST, length(p));
+        float hc = gfProfile(w.y, GFOG_FALLOFF);
+        float dc = hc > 0.0 && kc > 0.0 ? gfDensity(w, hc) * kc : 0.0;
+        float du = gfProfile(w.y, GFOG_U_FALLOFF) * ku;
+        float full = (dc + du) * fade;
         if (full * (b - a) < 0.001) continue;   // sela bening: bayangan tidak perlu dibaca
         float vis = volShadow(p);
         float s = full * mix(1.0, mix(GFOG_SHADE, 1.0, vis), smoothstep(0.02, 0.12, ld.y) * (1.0 - teduh()));
-        float od = full * GFOG_FALLOFF / max(ld.y, 0.12);
-        vec3 S = sunC * GFOG_SUN * (vis * exp(-od) * phase + 0.3 * exp(-od * 0.25) / (4.0 * PI)) + amb;
+        float od = (dc * GFOG_FALLOFF + du * GFOG_U_FALLOFF) * fade / max(ld.y, 0.12);
+        float along = clamp((length(p) - t0) / (t1 - t0), 0.0, 1.0);
+        float cl = along < 0.5 ? mix(cv.x, cv.y, along * 2.0) : mix(cv.y, cv.z, along * 2.0 - 1.0);
+        vec3 S = sunC * GFOG_SUN * (vis * cl * exp(-od) * phase + 0.3 * mix(0.4, 1.0, cl) * exp(-od * 0.25) / (4.0 * PI)) + amb;
         float st = exp(-s * (b - a));
         L += S * T * (1.0 - st);
         T *= st;

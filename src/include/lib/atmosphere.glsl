@@ -70,14 +70,11 @@ vec3 spaceTrans(float h, float mu) {
 #define SPACE_START_Y 320.0          // di atas Y ini 1 blok = 100 m
 #define SPACE_METERS_PER_BLOCK 100.0
 #define SPACE_MAX_KM 1000.0
+#define Y_ANGKASA 9000.0     // Y dunia tempat langit sudah seperti angkasa (dari simulasi HTML)
 float skyAltKm() {
-    float h = SKY_ALTITUDE;
-#if SKY_SPACE
     float y = -WorldOrigin.y;
-    h = max(h, (min(y, SPACE_START_Y) - SEA_LEVEL_Y) * BLOCK_METERS)
-        + max(y - SPACE_START_Y, 0.0) * SPACE_METERS_PER_BLOCK;
-#endif
-    return min(h * 0.001, SPACE_MAX_KM);
+    float k = clamp((y - 1500.0) / (Y_ANGKASA - 1500.0), 0.0, 1.0);
+    return min((max((y - 62.0) * 2.5, SKY_ALTITUDE) + k * k * 90000.0) * 0.001, SPACE_MAX_KM);
 }
 float skySpaceness(float hKm) { return smoothstep(12.0, 80.0, hKm); }
 #endif

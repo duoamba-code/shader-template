@@ -87,7 +87,16 @@ vec3 waterInscatter(vec3 rd, float d, float z0, vec3 sd, bool toSurface) {
     // fix 214: dulu SEMUA sinar dipotong di bidang z0 blok di atas kamera, jadi benda punya garis batas yang ikut player.
     // Hanya latar / permukaan yang dipotong; untuk benda jaraknya asli, cuma kemiringan naiknya dibatasi (halus).
     float ry = rd.y;
-    if (toSurface) d = min(d, z0 / max(rd.y, 1e-4));   // ke atas sinar berhenti di permukaan
+    // fix 272: saat menyelam, benda dan latar memakai rumus yang SAMA (seperti fix 185) supaya benda jauh menyatu dengan latar.
+    // Batas permukaan dibuat halus (soft-min) supaya tidak ada garis.
+    bool uwRay = true;
+#ifdef UW_CAMERA_UNIFORM
+    uwRay = CameraIsUnderwater.r > 0.0;
+#endif
+    if (uwRay) {
+        float q = d * max(rd.y, 0.0) / z0;
+        d /= sqrt(sqrt(1.0 + q * q * q * q));
+    } else if (toSurface) d = min(d, z0 / max(rd.y, 1e-4));   // ke atas sinar berhenti di permukaan
     else if (ry > 0.0) ry /= 1.0 + ry * d / z0;
     vec2 hz = sd.xz / WATER_IOR;
     vec3 sw = vec3(hz.x, sqrt(1.0 - dot(hz, hz)), hz.y);   // matahari di dalam air

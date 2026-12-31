@@ -1,3 +1,4 @@
 # fix 272
-- Bawah air: benda jauh melebur ke warna latar air mendekati jarak render (dugaan penyebab batas yang ikut player).
-- Belum dikompilasi.
+- Bawah air: kabut benda dan latar memakai rumus yang sama (seperti fix 185), batas permukaan dibuat halus.
+- Bawah air: berkas cahaya kembali per piksel (fix 185), bukan dari froxel.
+- Dilihat dari atas tidak diubah. Belum dikompilasi.

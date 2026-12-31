@@ -46,7 +46,7 @@ float froxelCloudVis(vec3 cellPos) {
     return mix(1.0, cloudSunTransmittanceN(wp, ld, VOL_CLOUD_STEPS), VOL_CLOUD_SHADOW);
 }
 
-#define WATER_SHAFT_EXT 0.15
+#define WATER_SHAFT_EXT 0.28
 #define VOL_DUST_RANGE 32.0   // blok: debu yang terlihat hanya di sekitar pemain
 
 void main() {

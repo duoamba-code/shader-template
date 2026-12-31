@@ -32,10 +32,6 @@ bool isUnderwaterFog() {
 #if UW_DETECT_END_ENABLED
     byStart = byStart || (FogAndDistanceControl.r < UW_DETECT_END_START && FogAndDistanceControl.g < UW_DETECT_END_MAX);
 #endif
-#if UW_CAMERA_UNIFORM
-    // fix 268: kabut End mulai dari 0 terbaca sebagai bawah air (nebula hilang). Di End hanya percaya CameraIsUnderwater.
-    byStart = byStart && !isEndworld(FogSkyBlend.g);
-#endif
     return byStart;
 }
 

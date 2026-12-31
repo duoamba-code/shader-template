@@ -349,7 +349,6 @@ void main() {
         if (!isWaterSurface) {
             if (roughness >= SSPT_ROUGH_MIN) ssr = vec4(0.0);
             // fix 229: blok bukan logam yang agak kasar tidak dipaksa memantulkan gambar layar
-            if (gWetPuddle <= 0.0) ssr.a *= 1.0 - smoothstep(0.22, 0.42, roughness) * (1.0 - metalness);
             if ((INDIRECT_SSR_GATE == 0 || SSRParameters.r != 0.0) && FogAndDistanceControl.r >= INDIRECT_UW_START_MAX) {
                 vec4 gi = fetchSSPT(v_texcoord0, worldPos, normal);
                 float fade = 1.0 - smoothstep(SSPT_MAX_VIEW * 0.75, SSPT_MAX_VIEW, length(worldPos));
@@ -473,9 +472,10 @@ void main() {
 // fix 189: pantulan lingkungan di celah / sudut teduh dibatasi AO (tidak bocor)
             if (!isWaterSurface) {
                 float specAO = vanillaAOTerm(float(data16.a >> 8) / 255.0);
-                outColor *= specularOcclusion(clamp(dot(normal, -worldDir), 0.0, 1.0), specAO, roughness);
+                // fix 268: peredam hanya untuk bagian langit; hit SSR tampil penuh seperti Mirai
+                outColor *= mix(specularOcclusion(clamp(dot(normal, -worldDir), 0.0, 1.0), specAO, roughness), 1.0, ssr.a);
                 // fix 229: lapisan pantulan langit pucat di blok kering bukan logam diredam
-                if (gWetPuddle <= 0.0) outColor *= mix(1.0, 0.35, smoothstep(0.2, 0.5, roughness) * (1.0 - metalness));
+                if (gWetPuddle <= 0.0) outColor *= mix(1.0, 0.35, smoothstep(0.2, 0.5, roughness) * (1.0 - metalness) * (1.0 - ssr.a));
             }
             }
             // DeferredWater then draws over the frame with alpha 0.5 .. 0.65: dst * (1 - alpha). The reflection written here (probe + SSR) is part of dst

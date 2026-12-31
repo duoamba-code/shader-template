@@ -108,13 +108,6 @@ void main() {
     float volKeep = froxelOn ? 1.0 - smoothstep(0.01, max(VOL_RAIN_FADE_END, 0.02), 1.0 - clamp01(SunColor.r)) : 0.0;
 
     float alpha;
-    if (isUnderwaterFog())
-        {
-        gWaterSunVis = froxelWaterSunVis(v_projPos * 0.5 + 0.5, abs((u_view * vec4(pos, 1.0)).z), dist);
-#if CLOUD_ENABLED
-        gWaterSunVis = min(gWaterSunVis, mix(WATER_SUNVIS_FLOOR, 1.0, cloudSunTransmittance(vec3(0.0), gLig)));   // fix 270
-#endif
-    }
     vec3 color = waterFogColor(isUnderwaterFog() ? dir : vec3(0.0, 0.0, 1.0));
     float rayLen = dist;
 

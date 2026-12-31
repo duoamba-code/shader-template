@@ -61,26 +61,20 @@ vec3 nebStars(vec3 ro, vec3 rd, float tMax, float Tend, float tEnd) {
     vec3 cell = floor(ro / S), stp = sign(rds), dt = abs(S / rds);
     vec3 side = ((cell + max(stp, 0.0)) * S - ro) / rds;
     vec3 sum = vec3(0.0);
-    float tIn = 0.0;   // jarak sinar saat masuk sel
     for (int i = 0; i < 40; i++) {
-        // fix 269: bintang di sel ini dan seterusnya pasti lewat tMax (280 > diagonal sel)
-        if (tIn > tMax + 280.0) break;
         vec3 h = nebHash(cell);
-        if (h.x > 0.45) {   // fix 269: posisi hanya dihitung untuk sel yang berbintang
-            vec3 pos = (cell + 0.2 + 0.6 * nebHash(cell + 19.7)) * S;
-            float t = dot(pos - ro, rd);
-            vec3 q = (pos - vec3(0.0, NEB_Y, 0.0)) / NEB_R;
-            if (t > 16.0 && t < tMax && dot(q, q) < 1.0 && length(pos.xz) > 250.0) {
-                float a = length(pos - ro - rd * t) / t / 0.0016;    // jarak sudut
-                float lum = pow(h.z, 6.0) * 12.0 + 0.25;              // sedikit yang terang
-                float flux = lum / max(t * t * 1e-6, 0.08);
-                vec3 tint = mix(vec3(1.0, 0.55, 0.3), vec3(0.45, 0.62, 1.0), h.y);
-                float trans = pow(max(Tend, 0.02), clamp(t / max(tEnd, 1.0), 0.0, 1.0));
-                sum += tint * min(pow(flux, 0.4), 2.5) * exp(-a * a) * trans;
-            }
+        vec3 pos = (cell + 0.2 + 0.6 * nebHash(cell + 19.7)) * S;
+        float t = dot(pos - ro, rd);
+        vec3 q = (pos - vec3(0.0, NEB_Y, 0.0)) / NEB_R;
+        if (h.x > 0.45 && t > 16.0 && t < tMax && dot(q, q) < 1.0 && length(pos.xz) > 250.0) {
+            float a = length(pos - ro - rd * t) / t / 0.0016;    // jarak sudut
+            float lum = pow(h.z, 6.0) * 12.0 + 0.25;              // sedikit yang terang
+            float flux = lum / max(t * t * 1e-6, 0.08);
+            vec3 tint = mix(vec3(1.0, 0.55, 0.3), vec3(0.45, 0.62, 1.0), h.y);
+            float trans = pow(max(Tend, 0.02), clamp(t / max(tEnd, 1.0), 0.0, 1.0));
+            sum += tint * min(pow(flux, 0.4), 2.5) * exp(-a * a) * trans;
         }
         vec3 m = step(side, min(side.yzx, side.zxy));
-        tIn = min(side.x, min(side.y, side.z));
         side += m * dt; cell += m * stp;
     }
     return sum * NEB_STAR_GLOW;

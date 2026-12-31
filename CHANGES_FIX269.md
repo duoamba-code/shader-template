@@ -1,4 +1,3 @@
 # fix 269
-- Awan: keluar lebih awal di tepi kosong; noise alas dilewati di bagian atas awan. Hasil gambar sama.
-- Nebula: loop bintang berhenti setelah jarak maksimum; posisi bintang hanya dihitung bila selnya berisi.
+- SSR: kedip di isian lubang. Riwayat temporal dijepit ke statistik 3x3 (cara Mirai) untuk semua piksel.
 - Belum dikompilasi.

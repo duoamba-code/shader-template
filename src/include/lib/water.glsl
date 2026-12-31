@@ -18,8 +18,13 @@
 #define WATER_BP (0.002 * WATER_TURB)                      // hamburan partikel
 #define WATER_EXT (WATER_A + WATER_B + vec3(WATER_BP))     // ekstingsi
 #define WATER_KD (WATER_A + 0.5 * WATER_B + vec3(0.018 * WATER_BP))              // atenuasi difus
-#define WATER_MIE_MU_MAX 0.88     // fix 252: puncak lobus maju dibatasi (1 = seperti dulu, pendar tembus benda)
-#define WATER_FOG_MIE 0           // 1 = lobus partikel (g 0.9) di fog air; 0 = isotropik (Mie di volumetric light saja)
+#define WATER_MIE_MU_MAX 0.55     // fix 270: puncak lobus maju diturunkan (0.88 = cakram terang bulat di sekitar matahari). Jauh dari matahari tidak berubah
+#define WATER_MIE_SOFT 0.30       // lebar peralihan halus di batas itu
+float waterMieMu(float mu) {
+    float h = max(WATER_MIE_SOFT - abs(mu - WATER_MIE_MU_MAX), 0.0) / WATER_MIE_SOFT;
+    return min(mu, WATER_MIE_MU_MAX) - h * h * WATER_MIE_SOFT * 0.25;
+}
+#define WATER_FOG_MIE 1           // 1 = lobus partikel (g 0.9) di fog air; 0 = isotropik (Mie di volumetric light saja)
 #define WATER_IOR 1.333
 #define WATER_WINDOW_FLAT 0.65    // fix 102: how much the wave normal is flattened for the window test (0 = raw wave normal, 1 = flat surface). Raw waves cut the edge into jagged blobs
 #define WATER_WINDOW_HAZE 0.40    // fix 102: sky seen through the window is hazed by the water between the camera and the surface (0 = off); blends window and water colour
@@ -92,7 +97,7 @@ vec3 waterInscatter(vec3 rd, float d, float z0, vec3 sd, bool toSurface) {
     float mu = dot(rd, sw);
     float pm = 0.06225 * (1.0 + 0.835 * mu * mu);
 #if WATER_FOG_MIE
-    float pp = (1.0 - 0.81) / (4.0 * PI * pow(1.81 - 1.8 * min(mu, WATER_MIE_MU_MAX), 1.5));
+    float pp = (1.0 - 0.81) / (4.0 * PI * pow(1.81 - 1.8 * waterMieMu(mu), 1.5));
 #else
     float pp = 1.0 / (4.0 * PI);
 #endif
@@ -111,15 +116,19 @@ vec3 waterSunSource(vec3 rd, vec3 sd, out float swY) {
     float rs = (ci - WATER_IOR * ct) / (ci + WATER_IOR * ct), rp = (ct - WATER_IOR * ci) / (ct + WATER_IOR * ci);
     vec3 Es = 10.0 * skySunTrans(sd) * ((1.0 - 0.5 * (rs * rs + rp * rp)) * ci / sw.y) * rainSunTrans(gWet);
     float mu = dot(rd, sw);
-    float hg = 0.51 / (4.0 * PI * pow(1.49 - 1.4 * mu, 1.5));   // fix 268: fase berkas Mirai (HG g = 0.7), tanpa batas keras
+    float pm = 0.06225 * (1.0 + 0.835 * mu * mu);
+#if WATER_FOG_MIE
+    float pp = (1.0 - 0.81) / (4.0 * PI * pow(1.81 - 1.8 * waterMieMu(mu), 1.5));
+#else
+    float pp = 1.0 / (4.0 * PI);
+#endif
     swY = sw.y;
-    return waterSkyColor((WATER_B + vec3(WATER_BP)) * hg * Es, sd);
+    return waterSkyColor((WATER_B * pm + vec3(WATER_BP * pp)) * Es, sd);
 }
 float waterEyeDepth() { return (1.0 - waterEye()) * UW_EYE_DEPTH; }
 
-// fix 268: seperti Mirai, warna medium air tidak bergantung arah pandang (tidak ada gradasi yang mengikuti pemain)
 vec3 waterFogColor(vec3 dir) {
-    return waterInscatter(vec3(0.0, 0.0, 1.0), 200.0, waterEyeDepth(), gLig, true) * UW_BRIGHT;
+    return waterInscatter(dir, 200.0, waterEyeDepth(), gLig, true) * UW_BRIGHT;
 }
 // tanpa arah (mendatar)
 vec3 waterFogColor() { return waterFogColor(vec3(0.0, 0.0, 1.0)); }
@@ -130,8 +139,9 @@ vec3 waterTransmittance(float d) {
 
 #define WATER_VIS_SCALE 1.0       // < 1 = bisa melihat lebih jauh
 vec3 waterFog(vec3 color, float d, vec3 dir) {
-    vec3 T = waterTransmittance(max(d, 0.0) * WATER_VIS_SCALE);
-    return color * T + waterFogColor(dir) * (vec3(1.0) - T);
+    float dd = max(d, 0.0) * WATER_VIS_SCALE;
+    vec3 S = waterInscatter(dir, min(dd, 200.0), waterEyeDepth(), gLig, false);
+    return color * exp(-WATER_EXT * dd) + S * UW_BRIGHT;
 }
 vec3 waterFog(vec3 color, float d) { return waterFog(color, d, vec3(0.0, 0.0, 1.0)); }
 

@@ -650,7 +650,7 @@ void main() {
     float skyLight = float(texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(gl_FragCoord.xy), 0).a & 0xFFu) / 255.0;
 
     bool waterBody = waterBodyAt(uv);
-    // fix 268: tanpa permukaan air di depan piksel ini, sinar tidak pernah keluar dari air (dulu: di luar mesh air = langit udara)
+    // fix 270: tanpa permukaan air di depan piksel ini, sinar tidak pernah keluar dari air (dulu: di luar mesh air = langit udara)
     if (uwCam && !waterBody && sampleDepth(s_WaterDepth, uv) >= 0.9999) waterBody = true;
     bool uwWater = uwCam && waterBody;
     bool wetGeo = waterBody && hasGeo;
@@ -732,7 +732,11 @@ void main() {
     }
 
     if (uwWater) {
+        float uwDepth = hasGeo ? abs((u_view * vec4(worldPos, 1.0)).z) : VolumeNearFar.y;
+        float uwLen = hasGeo ? dist : VolumeNearFar.y;
+        gWaterSunVis = froxelWaterSunVis(v_projPos * 0.5 + 0.5, uwDepth, uwLen);
         outColor = hasGeo ? waterFog(outColor, dist, viewDir) : waterFogColor(viewDir);
+        gWaterSunVis = 1.0;
     }
 
     // Volumetric Light di setting game. Tekstur froxel pengganti (kosong) berukuran 1x1x2.

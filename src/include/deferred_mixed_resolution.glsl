@@ -733,6 +733,10 @@ void main() {
         float uwDepth = hasGeo ? abs((u_view * vec4(worldPos, 1.0)).z) : VolumeNearFar.y;
         float uwLen = hasGeo ? dist : VolumeNearFar.y;
         gWaterSunVis = froxelWaterSunVis(v_projPos * 0.5 + 0.5, uwDepth, uwLen);
+#if CLOUD_ENABLED
+        // fix 270: cadangan kalau bayangan awan tidak sampai ke froxel: awan di arah matahari dari kamera
+        gWaterSunVis = min(gWaterSunVis, mix(WATER_SUNVIS_FLOOR, 1.0, cloudSunTransmittance(vec3(0.0), gLig)));
+#endif
         outColor = hasGeo ? waterFog(outColor, dist, viewDir) : waterFogColor(viewDir);
         gWaterSunVis = 1.0;
     }

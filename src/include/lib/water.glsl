@@ -68,6 +68,9 @@ vec3 waterRainTone(vec3 c) {
 }
 // Warna fog air dihitung dari cahaya langit (matahari + kubah langit, malam: bulan) yang disaring air. Hanya warnanya: luminansi tetap.
 vec3 waterSkyColor(vec3 c, vec3 sd) {
+#ifdef UW_CAMERA_UNIFORM
+    if (CameraIsUnderwater.r > 0.0) return c;   // fix 271: saat menyelam warnanya biru fisik seperti fix 185
+#endif
     vec3 light = 10.0 * skySunTrans(sd) * max(sd.y, 0.0)
         + 0.93 * (skyIrradiance(sd) + moonWeight(sd) * skyIrradiance(-sd));
     vec3 tinted = light * exp(-WATER_A * UW_TINT_DEPTH);

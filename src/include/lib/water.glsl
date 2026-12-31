@@ -49,9 +49,14 @@ float waterEye() {
 #define UW_EYE_DEPTH 10.0         // perkiraan kedalaman kamera (m) saat cahaya di mata habis
 #define UW_UP_DEPTH 4.0           // kedalaman minimum untuk sinar ke atas (batas jarak ke permukaan)
 #define WATER_SURFACE_DEPTH 0.5   // kedalaman awal (m) saat melihat air dari luar: cahaya matahari belum banyak terserap
+// fix 274: status menyelam harus sama dengan isUnderwaterFog() (uniform engine ATAU fog start ~0). Versi 267-273
+// hanya membaca CameraIsUnderwater; kalau engine tidak mengisinya, latar dan benda memakai rumus kabut berbeda.
+#ifdef UW_CAMERA_UNIFORM
+bool waterCamUnder() { return CameraIsUnderwater.r > 0.0 || FogAndDistanceControl.r < 0.05; }   // 0.05 = UW_DETECT_START_MAX
+#endif
 float waterMinDepth() {
 #ifdef UW_CAMERA_UNIFORM
-    return CameraIsUnderwater.r > 0.0 ? UW_UP_DEPTH : WATER_SURFACE_DEPTH;
+    return waterCamUnder() ? UW_UP_DEPTH : WATER_SURFACE_DEPTH;
 #else
     return UW_UP_DEPTH;
 #endif
@@ -69,7 +74,7 @@ vec3 waterRainTone(vec3 c) {
 // Warna fog air dihitung dari cahaya langit (matahari + kubah langit, malam: bulan) yang disaring air. Hanya warnanya: luminansi tetap.
 vec3 waterSkyColor(vec3 c, vec3 sd) {
 #ifdef UW_CAMERA_UNIFORM
-    if (CameraIsUnderwater.r > 0.0) return c;   // fix 271: saat menyelam warnanya biru fisik seperti fix 185
+    if (waterCamUnder()) return c;   // fix 271: saat menyelam warnanya biru fisik seperti fix 185
 #endif
     vec3 light = 10.0 * skySunTrans(sd) * max(sd.y, 0.0)
         + 0.93 * (skyIrradiance(sd) + moonWeight(sd) * skyIrradiance(-sd));
@@ -91,7 +96,7 @@ vec3 waterInscatter(vec3 rd, float d, float z0, vec3 sd, bool toSurface) {
     // Batas permukaan dibuat halus (soft-min) supaya tidak ada garis.
     bool uwRay = true;
 #ifdef UW_CAMERA_UNIFORM
-    uwRay = CameraIsUnderwater.r > 0.0;
+    uwRay = waterCamUnder();
 #endif
     if (uwRay) {
         float q = d * max(rd.y, 0.0) / z0;

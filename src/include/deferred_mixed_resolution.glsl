@@ -737,7 +737,21 @@ void main() {
         // fix 270: cadangan kalau bayangan awan tidak sampai ke froxel: awan di arah matahari dari kamera
         gWaterSunVis = min(gWaterSunVis, mix(WATER_SUNVIS_FLOOR, 1.0, cloudSunTransmittance(vec3(0.0), gLig)));
 #endif
-        outColor = hasGeo ? waterFog(outColor, dist, viewDir) : waterFogColor(viewDir);
+        vec3 uwBack = waterFogColor(viewDir);
+        // fix 272: benda di tepi jarak render melebur ke warna latar air, supaya tidak ada batas yang ikut player
+        float uwEdge = smoothstep(0.55, 0.95, dist / max(FogAndDistanceControl.z, 1.0));
+        outColor = hasGeo ? mix(waterFog(outColor, dist, viewDir), uwBack, uwEdge) : uwBack;
+#if CLOUD_ENABLED
+        // fix 273 (cara Mirai): langit + awan di belakang permukaan, baru diredam air. Dulu hanya warna kabut, jadi awan tidak pernah tampak.
+        if (!hasGeo && viewDir.y > 0.0 && isOverworld(FogSkyBlend.g)) {
+            vec3 sky = applyClouds(calcSkyColor(viewDir), vec3(0.0), viewDir, 1e6,
+                gl_FragCoord.xy, SubPixelOffset.xy, CLOUD_STEPS, CLOUD_LSTEPS);
+            gCloudViewT = 1.0;
+            vec3 T = waterTransmittance(waterEyeDepth() / max(viewDir.y, 0.2));
+            float window = smoothstep(0.55, 0.75, viewDir.y);   // jendela Snell (sekitar 48 derajat dari atas)
+            outColor = mix(uwBack, sky * T + uwBack * (1.0 - luminance(T)), window);
+        }
+#endif
         gWaterSunVis = 1.0;
     }
 

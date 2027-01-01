@@ -49,7 +49,7 @@ layout(location = 9) out vec2 v_texcoord0;
 #if DEPTH_ONLY_ALPHA_TEST_PASS || DEPTH_ONLY_OPAQUE_PASS
 // RSM: warna ikut ditulis ke shadow map
 layout(location = 1) out vec4 v_color0;
-#if SEASONS__OFF
+#if !SEASONS__ON   // pass depth tidak selalu diberi define SEASONS__*
 layout(location = 8) out vec2 v_ditheringAndMaskTinting;
 #endif
 #if DEPTH_ONLY_OPAQUE_PASS
@@ -72,7 +72,7 @@ void main() {
 #else
     v_color0 = a_color0;
 #endif
-#if SEASONS__OFF
+#if !SEASONS__ON
     v_ditheringAndMaskTinting = unpackTexcoord1(a_texcoord1).ditheringAndMaskTinting;
 #endif
     v_rsmShadow = abs(u_viewProj[0][3]) + abs(u_viewProj[1][3]) + abs(u_viewProj[2][3]) < 1e-6 ? 1.0 : 0.0;
@@ -116,7 +116,7 @@ SAMPLER2D(s_MatTexture);
 #include "lib/rsm_code.glsl"
 SAMPLER2D(s_SeasonsTexture);
 layout(location = 1) in vec4 v_color0;
-#if SEASONS__OFF
+#if !SEASONS__ON
 layout(location = 8) in vec2 v_ditheringAndMaskTinting;
 #endif
 layout(location = 9) in vec2 v_texcoord0;

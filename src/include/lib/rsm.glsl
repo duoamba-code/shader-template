@@ -11,7 +11,7 @@
 #define RSM_STRENGTH 3.0        // 1 = fisik
 #define RSM_RADIUS 7.0          // blok, diukur tegak lurus cahaya
 #define RSM_SAMPLES 24          // per piksel (efektif x16 setelah blur 4x4)
-#define RSM_MAX_DIST 48.0       // blok dari kamera
+#define RSM_MAX_DIST 128.0      // blok dari kamera
 #define RSM_NEUTRAL 0.5         // albedo (gamma) untuk pemantul tanpa data warna
 #define RSM_MIN_R2 1.0          // jarak minimum kuadrat (blok^2)
 

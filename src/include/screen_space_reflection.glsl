@@ -8,7 +8,7 @@
 //   * ViewportScale.xy scales the uv of every pass (vertex shader) and the ray in screen space. Mirai ignored it: with a render scale
 //     other than 1 its rays and its buffer reads land on the wrong pixels (SSR on some faces / directions only).
 //   * a ray start offset along the normal (no self hit), a binary refinement of the hit, a real thickness test.
-//   * the confidence is the roughness fade only (as Mirai does); alpha >= 0 = valid, -1 = no hit.
+//   * the confidence is min(screen edge fade, end of ray fade, facing of the hit, roughness fade); alpha >= 0 = valid, -1 = no hit.
 //   * gap fill is done in the colour pass (ssrGapResolve), without any history for SSR (only the SSPT GI is temporal).
 
 ///////////////////////////////////////////////////////////
@@ -199,9 +199,7 @@ vec4 specularReflection(vec4 hit, vec4 c) {
 #define SSR_GAP_SCALE 1.0        // lebar kernel isian (naik = lubang lebih besar tertutup, lebih lembek)
 #define SSR_GAP_LO 0.15          // porsi tetangga yang kena: di bawah ini tidak diisi
 #define SSR_GAP_HI 0.55          // ... di atas ini diisi penuh
-#define SSR_HISTORY_NEW 0.12     // porsi frame baru saat diam (kecil = lebih tenang)
-#define SSR_HISTORY_MOVE 0.50    // ... saat bergerak (besar = bayangan lebih sedikit)
-#define SSR_HISTORY_SIGMA 1.25   // lebar jepitan riwayat (besar = lebih tenang, lebih berbayang)
+#define SSR_GAP_HISTORY 0.10     // porsi frame baru di daerah isian saat diam (kecil = lebih tenang, 1 = mati)
 #define SSR_GAP_SOFTEN 2.5       // seberapa banyak tepi lubang dilunakkan (0 = tajam)
 #define SSR_STEPS_MAX 48         // fix 153: fixed step budget, the stride follows the ray length (as Mirai does)
 #define SSR_REFINE_MIN 5         // binary search steps (fix 117: 8 -> 5; only the last SSR_REFINE_SURFACE of them read the 4 texel surface depth, the first ones one texel)
@@ -225,7 +223,7 @@ layout(location = 1) in vec2 v_projPos;
 #endif
 
 #if SSR_GET_REFLECTED_COLOR_PASS
-// fix 237: isian lubang spasial (temporal di bawah). Kernel tetap di sekitar piksel; hasil berubah sebanding jumlah tetangga yang berubah,
+// fix 237: isian lubang TANPA history. Kernel tetap di sekitar piksel; hasil berubah sebanding jumlah tetangga yang berubah,
 // jadi satu hit yang hilang / muncul hanya menggeser sedikit, bukan menyala / mati.
 #define SSR_GAP_TAPS 16
 ivec2 ssrGapOffset(int k) {
@@ -234,6 +232,8 @@ ivec2 ssrGapOffset(int k) {
         ivec2(4, 0), ivec2(-4, 0), ivec2(0, 4), ivec2(0, -4), ivec2(3, 3), ivec2(-3, 3), ivec2(3, -3), ivec2(-3, -3));
     return o[k];
 }
+
+float gGapK = 0.0;   // fix 252: porsi piksel ini yang berasal dari isian (0 = hit penuh)
 
 vec4 ssrGapResolve(vec4 hitData) {
     vec4 hits[SSR_GAP_TAPS];
@@ -265,12 +265,14 @@ vec4 ssrGapResolve(vec4 hitData) {
         sum += c.rgb * w;
         conf += c.a * w;
     }
+    gGapK = 1.0;
     if (!(valid > 0.0)) return vec4(0.0);
     float cover = valid / total;
     vec3 rgb = sum / valid;
     float a = (conf / valid) * smoothstep(SSR_GAP_LO, SSR_GAP_HI, cover);
     if (!(hitData.w >= 0.0)) return vec4(rgb, a);
     float k = clamp((1.0 - cover) * SSR_GAP_SOFTEN, 0.0, 1.0);   // tepi lubang dilunakkan supaya hit <-> lubang tidak melompat
+    gGapK = hitData.w >= 0.0 ? k : 1.0;
     return vec4(mix(own.rgb, rgb, k), mix(own.a, a, k));
 }
 #endif
@@ -450,22 +452,23 @@ void main() {
     }
     if (!found) return;
 
-    // fix 268: seperti Mirai, confidence hanya dari roughness (dulu juga dipudarkan tepi layar, ujung sinar, dan arah muka)
-    float conf = calcRoughnessFading(roughness);
+    // confidence = min(screen edge fade, end of ray fade, facing of the hit, roughness fade)
+    vec2 edge = foundCoord.xy * 2.0 - 1.0;
+    edge.x = pow(max(abs(edge.x), 1e-4), SSRFadingParamsAndThickness.x * CameraData.z);
+    edge.y = pow(max(abs(edge.y), 1e-4), SSRFadingParamsAndThickness.y);
+    vec3 hitNormal = octToNdirSnorm(texture(s_GbufferNormal, foundCoord.xy).rg);
+    vec3 reflectedWorld = normalize((u_invView * vec4(reflectedView, 0.0)).xyz);
 
-    // fix 276: permukaan air dilihat DARI BAWAH kembali memakai pemudaran fix <= 267. Bobot cermin bawah air = conf x 2.5 ke atas,
-    // jadi conf penuh membuat hit SSR menimpa warna air dengan batas keras (siluet daratan di permukaan).
-    vec3 eyeDirW = (u_invView * vec4(viewPos, 0.0)).xyz;
-    if ((data16.r >> 8) == 0u && abs(normal.y) > 0.8 && eyeDirW.y > 0.0) {
-        vec2 edge = foundCoord.xy / ViewportScale.xy * 2.0 - 1.0;
-        edge.x = pow(clamp(abs(edge.x), 1e-4, 1.0), SSRFadingParamsAndThickness.x * CameraData.z);
-        edge.y = pow(clamp(abs(edge.y), 1e-4, 1.0), SSRFadingParamsAndThickness.y);
-        vec3 hitN = octToNdirSnorm(texture(s_GbufferNormal, foundCoord.xy).rg);
-        vec3 reflW = normalize((u_invView * vec4(reflectedView, 0.0)).xyz);
-        float facing = 1.0 - SSR_FACING_LOSS * smoothstep(SSR_FACING_START, 0.95, dot(normalize(hitN), reflW));
-        conf = min(min((1.0 - edge.x) * (1.0 - edge.y), 1.0 - smoothstep(SSRFadingParamsAndThickness.z, 1.0, hitT / tEnd)),
-                   min(facing, conf));
-    }
+    // facing: the engine used 1 - dot(hit normal, ray), which is 0 for a hit whose normal points along the ray. Leaves / grass keep an UP normal in the
+    // G-buffer: seen from a water surface (ray goes up) every one of them counted as a back face = a hole in the reflection of a forest. Only the
+    // clear back faces (normal nearly along the ray) lose confidence now, and never all of it.
+    float facing = 1.0 - SSR_FACING_LOSS * smoothstep(SSR_FACING_START, 0.95, dot(normalize(hitNormal), reflectedWorld));
+    float conf = min(
+        min(
+            min((1.0 - edge.x) * (1.0 - edge.y),
+                1.0 - smoothstep(SSRFadingParamsAndThickness.z, 1.0, hitT / tEnd)),
+            facing),
+        calcRoughnessFading(roughness));
 
     fragData0 = vec4(foundCoord, conf * stretchK);
 #endif
@@ -538,30 +541,15 @@ void main() {
     }
 #endif
     vec4 refl = ssrSan(ssrGapResolve(hitData));
-    // fix 269: resolve temporal cara Mirai (bambosan, MIT: LICENSE_MIRAI) untuk SEMUA piksel: riwayat dijepit ke statistik hit 3x3, bukan ke
-    // nilai frame ini. Dulu jepitannya +-12% dari frame sekarang, jadi hit yang hilang / muncul tetap kedip. Dihitung premultiplied: miss = 0.
-    if (SSRTemporalAccumulationParams.x > 0.0) {
+    // fix 252: hit di tepi lubang berganti tiap frame (jitter kamera). Daerah isian dilebur dengan frame lalu; hit penuh tetap langsung.
+    if (gGapK > 0.0 && SSRTemporalAccumulationParams.x > 0.0) {
         float gd = sampleDepth(s_GbufferDepth, v_texcoord0);
         vec2 gPrev = getPreviousUV(vec3(v_texcoord0 / ViewportScale.xy * 2.0 - 1.0, gd));
         if (all(greaterThan(gPrev, vec2(0.0))) && all(lessThan(gPrev, vec2(1.0)))) {
-            vec4 cur = vec4(refl.rgb * refl.a, refl.a);
-            vec4 m1 = vec4(0.0);
-            vec4 m2 = vec4(0.0);
-            for (int y = -1; y <= 1; y++) {
-                for (int x = -1; x <= 1; x++) {
-                    vec4 c = getReflectedColor(texture(s_InputTexture, v_texcoord0 + vec2(float(x), float(y)) * ScreenSize.zw));
-                    vec4 v = vec4(c.rgb * c.a, c.a);
-                    m1 += v;
-                    m2 += v * v;
-                }
-            }
-            m1 /= 9.0;
-            vec4 sigma = sqrt(max(m2 / 9.0 - m1 * m1, vec4(0.0))) * SSR_HISTORY_SIGMA;
             vec4 h = ssrSan(texture(s_PreviousReflectionBuffer, gPrev * ViewportScale.zw));
-            h = clamp(vec4(h.rgb * h.a, h.a), min(m1 - sigma, cur), max(m1 + sigma, cur));
             float move = length((gPrev - v_texcoord0 / ViewportScale.xy) * ScreenSize.xy);
-            float alpha = mix(SSR_HISTORY_NEW, SSR_HISTORY_MOVE, smoothstep(0.2, 2.0, move));
-            vec4 pm = mix(h, cur, alpha);
+            float alpha = mix(1.0, mix(SSR_GAP_HISTORY, 1.0, smoothstep(0.5, 4.0, move)), gGapK);
+            vec4 pm = mix(vec4(h.rgb * h.a, h.a), vec4(refl.rgb * refl.a, refl.a), alpha);
             refl = pm.a > 1e-4 ? vec4(pm.rgb / pm.a, pm.a) : vec4(0.0);
         }
     }

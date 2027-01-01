@@ -102,6 +102,7 @@ vec3 kelvinTint(float T, float wb) {
 #define RAIN_CLOUD_TAU 3.0                 // Tebal optik awan hujan untuk matahari. Cahaya langsung = exp(-TAU x hujan). 7 = tersisa 0.1%
 #define RAIN_AMBIENT_MIN 1.0              // Cahaya langit yang tersisa di bawah awan paling tebal (kegelapan awan, 0..1)
 #define RAIN_AMBIENT_DESAT 0.45            // Seberapa abu-abu cahaya langit saat hujan
+#define RAIN_TEDUH_AMBIENT 0.45            // redup cahaya langit di tanah saat hujan penuh (HTML: 0.45; 0 = tidak redup)
 #define RAIN_SKY_DIM 0.85                  // Terang langit saat hujan (awan gelap)
 #define RAIN_FOG_DIM 0.90                  // Terang kabut hujan (kabut lebih terang dari langit dan tanah: kabut putih kelabu, bukan gelap)
 #define FOG_HEIGHT_RAIN_MUL 10.0           // Saat hujan kabut naik tinggi (tinggi skala x angka ini). Kabut hujan menutup sampai bukit, bukan hanya dekat laut

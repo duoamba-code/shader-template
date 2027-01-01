@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Panggang peta awan (port cloudMaps() dari awan_groundfog_voxel.html) ke layer 5..9 pack/textures/rand.png.
-Layer 5-8: 64 irisan tinggi 128x128 (RGB = 3 tahap tumbuh). Layer 9: Worley 32^3 (R, G), irisan 32x32."""
+Layer 5-8: 64 irisan tinggi 128x128 (RGB = tahap 1..3). Layer 9: Worley 32^3 (R, G). Layer 10-11: tahap 4."""
 import math
 from pathlib import Path
 import numpy as np
@@ -8,8 +8,8 @@ from PIL import Image
 
 X, Y = 128, 64
 V = (3600 / X, 640 / Y, 3600 / X)
-maps = np.zeros((Y, X, X, 4), np.uint8); maps[..., 3] = 255   # [tinggi, z, x]
-for tahap, G in enumerate([1.0, 1.6, 2.3]):
+maps = np.zeros((Y, X, X, 4), np.uint8)   # [tinggi, z, x] = 4 tahap tumbuh
+for tahap, G in enumerate([1.0, 1.35, 1.75, 2.3]):
     seed = 21
     def rnd():
         global seed
@@ -66,10 +66,13 @@ W = np.zeros((N, N, N, 4), np.uint8); W[..., 3] = 255   # [z, y, x]
 W[..., 0] = ((a * .625 + b * .25 + c * .125) * 255).astype(np.uint8)
 W[..., 1] = ((b * .65 + c * .35) * 255).astype(np.uint8)
 
-tiles = np.zeros((5, 512, 512, 4), np.uint8); tiles[..., 3] = 255
+tiles = np.zeros((7, 512, 512, 4), np.uint8); tiles[..., 3] = 255
 for k in range(Y):
     t, s = divmod(k, 16); cy, cx = divmod(s, 4)
-    tiles[t, cy * 128:(cy + 1) * 128, cx * 128:(cx + 1) * 128] = maps[k]
+    tiles[t, cy * 128:(cy + 1) * 128, cx * 128:(cx + 1) * 128, :3] = maps[k, ..., :3]
+    # tahap ke-4 disimpan terpisah (3 irisan per texel RGB, layer 10..11): kanal alfa tidak dipakai
+    u, ch = divmod(k, 3); t4, s4 = divmod(u, 16); y4, x4 = divmod(s4, 4)
+    tiles[5 + t4, y4 * 128:(y4 + 1) * 128, x4 * 128:(x4 + 1) * 128, ch] = maps[k, ..., 3]
 for k in range(N):
     cy, cx = divmod(k, 16)
     tiles[4, cy * 32:(cy + 1) * 32, cx * 32:(cx + 1) * 32] = W[k]
@@ -77,4 +80,4 @@ for k in range(N):
 tex = Path(__file__).resolve().parent.parent / "pack/textures/rand.png"
 atlas = np.array(Image.open(tex).convert("RGBA"))[:5 * 512]   # layer 0..4 dipertahankan
 Image.fromarray(np.concatenate([atlas, tiles.reshape(-1, 512, 4)])).save(tex, optimize=True)
-print("layer 5..9 ditulis; cakupan tahap", [round(float((maps[..., i] > 170).mean()), 3) for i in range(3)])
+print("layer 5..11 ditulis; cakupan tahap", [round(float((maps[..., i] > 170).mean()), 3) for i in range(4)])

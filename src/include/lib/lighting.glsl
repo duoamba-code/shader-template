@@ -49,8 +49,10 @@ void calcBaseLighting(
     // fix 163: matahari dikurangi tebal awan hujan (Beer-Lambert, exp(-tau x hujan)): gerimis awal masih ada cahaya, hujan deras nyaris nol dan bayangan hilang.
     // Cahaya langit dikurangi gelapnya awan (RAIN_AMBIENT_MIN) dan dibuat abu-abu.
     sunC *= rainSunTrans(wet);
+    float teduhL = smoothstep(0.55, 0.95, wet);   // fix 261: sama dengan teduh()
+    sunC *= 1.0 - teduhL;
     ambC = mix(ambC, vec3(dot(ambC, vec3(0.2125, 0.7154, 0.0721))), RAIN_AMBIENT_DESAT * wet);
-    ambC *= rainAmbientKeep(wet);
+    ambC *= rainAmbientKeep(wet) * (1.0 - RAIN_TEDUH_AMBIENT * teduhL);
 
     absorbColor = sunC;
     scatterColor = ambC;

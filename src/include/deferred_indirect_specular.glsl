@@ -100,7 +100,6 @@ USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 #if SKY_REFL_ATLAS
 #include "lib/sky_view.glsl"
 #include "lib/pbr.glsl"
-#include "lib/clouds.glsl"
 #endif
 
 layout(location = 0) in vec2 v_texcoord0;
@@ -248,29 +247,6 @@ vec3 analyticReflSky(vec3 R, vec3 normal, float roughness) {
     return hdrLimit(sky, HDR_REFL_MAX) * mix(1.0, 0.35, below);
 }
 
-// ---- fix 265: awan di pantulan logam / permukaan licin. Hanya piksel yang memang terlihat memantulkan ----
-#define METAL_CLOUDS 1           // 0 = mati
-#define METAL_CLOUD_STEPS 12     // langkah awan (air memakai 16)
-#define METAL_CLOUD_LSTEPS 1
-#define METAL_CLOUD_ROUGH 0.55   // lebih kasar dari ini: tanpa awan (awannya sudah tidak terbaca)
-#define METAL_CLOUD_F0 0.20      // hanya logam (dan genangan); blok biasa dilewati
-
-vec3 metalReflClouds(vec3 sky, vec3 pos, vec3 R, vec3 normal, float roughness) {
-    vec3 d = normalize(mix(R, normal, roughness * roughness));
-    float w = smoothstep(0.02, 0.15, d.y) * (1.0 - smoothstep(METAL_CLOUD_ROUGH - 0.2, METAL_CLOUD_ROUGH, roughness));
-#if CLOUD_ENABLED && SKY_REFL_ATLAS
-    if (w > 0.0) {
-        float rain = gWet;
-        gFase = rain;
-        gWet = 0.0;   // sama dengan pass layar: awan dihitung cerah, hujan lewat teduh()
-        vec3 c = applyClouds(sky, pos, d, 1e6, gl_FragCoord.xy, vec2(0.0), METAL_CLOUD_STEPS, METAL_CLOUD_LSTEPS);
-        gWet = rain;
-        sky = mix(sky, hdrLimit(mix(c, rainFogColor(d), rain), HDR_REFL_MAX), w);
-    }
-#endif
-    return sky;
-}
-
 void main() {
     float depth = sampleDepth(s_SceneDepth, v_texcoord0);
     float depthSlope = abs(dFdx(depth)) + abs(dFdy(depth));   // uniform control flow (derivatives): how much the depth changes from pixel to pixel here
@@ -349,6 +325,7 @@ void main() {
         if (!isWaterSurface) {
             if (roughness >= SSPT_ROUGH_MIN) ssr = vec4(0.0);
             // fix 229: blok bukan logam yang agak kasar tidak dipaksa memantulkan gambar layar
+            if (gWetPuddle <= 0.0) ssr.a *= 1.0 - smoothstep(0.22, 0.42, roughness) * (1.0 - metalness);
             if ((INDIRECT_SSR_GATE == 0 || SSRParameters.r != 0.0) && FogAndDistanceControl.r >= INDIRECT_UW_START_MAX) {
                 vec4 gi = fetchSSPT(v_texcoord0, worldPos, normal);
                 float fade = 1.0 - smoothstep(SSPT_MAX_VIEW * 0.75, SSPT_MAX_VIEW, length(worldPos));
@@ -441,12 +418,6 @@ void main() {
             if (!(isWaterSurface && INDIRECT_WATER_ABOVE == 0)) {
             bool analyticSky = INDIRECT_ANALYTIC_SKY == 1 && isOverworld(FogSkyBlend.g);
             vec3 reflSky = analyticSky ? analyticReflSky(reflect(worldDir, normal), normal, roughness) : vec3(0.0);
-#if METAL_CLOUDS
-            if (analyticSky && !isWaterSurface && occluder > 0.01 && ssr.a < 0.98
-                && max(f0.r, max(f0.g, f0.b)) > METAL_CLOUD_F0 * (1.0 - puddleK)) {
-                reflSky = metalReflClouds(reflSky, worldPos, reflect(worldDir, normal), normal, roughness);
-            }
-#endif
             outColor = indirectSpecular(
                 IBLParameters,
                 ssr,
@@ -472,10 +443,9 @@ void main() {
 // fix 189: pantulan lingkungan di celah / sudut teduh dibatasi AO (tidak bocor)
             if (!isWaterSurface) {
                 float specAO = vanillaAOTerm(float(data16.a >> 8) / 255.0);
-                // fix 268: peredam hanya untuk bagian langit; hit SSR tampil penuh seperti Mirai
-                outColor *= mix(specularOcclusion(clamp(dot(normal, -worldDir), 0.0, 1.0), specAO, roughness), 1.0, ssr.a);
+                outColor *= specularOcclusion(clamp(dot(normal, -worldDir), 0.0, 1.0), specAO, roughness);
                 // fix 229: lapisan pantulan langit pucat di blok kering bukan logam diredam
-                if (gWetPuddle <= 0.0) outColor *= mix(1.0, 0.35, smoothstep(0.2, 0.5, roughness) * (1.0 - metalness) * (1.0 - ssr.a));
+                if (gWetPuddle <= 0.0) outColor *= mix(1.0, 0.35, smoothstep(0.2, 0.5, roughness) * (1.0 - metalness));
             }
             }
             // DeferredWater then draws over the frame with alpha 0.5 .. 0.65: dst * (1 - alpha). The reflection written here (probe + SSR) is part of dst

@@ -7,9 +7,9 @@
 #include "water.glsl"
 #include "water_wave.glsl"
 
-#define WATER_SHAFT_STRENGTH 4.0   // terang berkas di air (1 = skala Mirai, 0 = mati)
+#define WATER_SHAFT_STRENGTH 1.5   // terang berkas di air (0 = mati)
 // ---- fix 233: pendar matahari (Mie) di fog air diblokir benda ----
-#define WATER_SHAFT_EXT_READ 0.28     // HARUS sama dengan WATER_SHAFT_EXT di populate_volume.glsl
+#define WATER_SHAFT_EXT_READ 0.15     // HARUS sama dengan WATER_SHAFT_EXT di populate_volume.glsl
 #define WATER_SUNVIS_FLOOR 0.12       // sisa pendar saat jalur teduh penuh (turun = berkas lebih tegas)
 #define WATER_SUNVIS_CONTRAST 1.6     // > 1 = beda terang / teduh lebih jelas
 float froxelWaterSunVis(vec2 uv, float viewDepth, float rayLen) {
@@ -24,20 +24,15 @@ float froxelWaterSunVis(vec2 uv, float viewDepth, float rayLen) {
     return mix(WATER_SUNVIS_FLOOR, 1.0, pow(vis, WATER_SUNVIS_CONTRAST));
 }
 
-// fix 273: berkas air cara Mirai (bambosan, MIT: LICENSE_MIRAI), dari froxel, tanpa raymarch per piksel.
-// g froxel = integral occlusion * exp(-0.28 * jarak) di sel air (populate_volume.glsl); warna dan fase dihitung di sini.
-#define WATER_SHAFT_COEF vec3(0.000203, 0.060810, 0.135335)
-#define WATER_SHAFT_G 0.7
+// g froxel = integral cahaya matahari di sel AIR sepanjang sinar pandang (diisi populate_volume.glsl)
 vec3 froxelWaterRays(vec2 uv, float viewDepth, vec3 dir) {
     if (VolumeScatteringEnabledAndPointLightVolumetricsEnabled.x == 0.0 || VolumeDimensions.z <= 1.0
         || textureSize(s_ScatteringBuffer, 0).x <= 1 || gLig.y <= 0.0) return vec3(0.0);
     float w = clamp((viewDepth - VolumeNearFar.x) / (VolumeNearFar.y - VolumeNearFar.x), 0.0, 1.0);
     float g = max(san(sampleVolume(s_ScatteringBuffer, vec3(uv, linearToLogDepth(w)), VolumeDimensions.z).g), 0.0);
-    float cost = dot(dir, gLig);
-    float gg = WATER_SHAFT_G * WATER_SHAFT_G;
-    float ph = (1.0 - gg) / (4.0 * PI * pow(1.0 + gg - 2.0 * WATER_SHAFT_G * cost, 1.5));
-    float sun = luminance(10.0 * skySunTrans(gLig)) * 0.01 * smoothstep(0.0, 0.2, gLig.y);
-    return WATER_SHAFT_COEF * (ph * sun * g * WATER_SHAFT_STRENGTH * (1.0 - gWet));
+    float swY;
+    vec3 coef = waterSunSource(dir, gLig, swY);
+    return coef * (g * UW_BRIGHT * WATER_SHAFT_STRENGTH * (1.0 - gWet));
 }
 
 // ---- fix 216: hamburan tunggal di debu / aerosol dekat kamera (berkas cahaya) ------------------------------------------

@@ -18,12 +18,7 @@
 #define WATER_BP (0.002 * WATER_TURB)                      // hamburan partikel
 #define WATER_EXT (WATER_A + WATER_B + vec3(WATER_BP))     // ekstingsi
 #define WATER_KD (WATER_A + 0.5 * WATER_B + vec3(0.018 * WATER_BP))              // atenuasi difus
-#define WATER_MIE_MU_MAX 0.55     // fix 270: puncak lobus maju diturunkan (0.88 = cakram terang bulat di sekitar matahari). Jauh dari matahari tidak berubah
-#define WATER_MIE_SOFT 0.30       // lebar peralihan halus di batas itu
-float waterMieMu(float mu) {
-    float h = max(WATER_MIE_SOFT - abs(mu - WATER_MIE_MU_MAX), 0.0) / WATER_MIE_SOFT;
-    return min(mu, WATER_MIE_MU_MAX) - h * h * WATER_MIE_SOFT * 0.25;
-}
+#define WATER_MIE_MU_MAX 0.88     // fix 252: puncak lobus maju dibatasi (1 = seperti dulu, pendar tembus benda)
 #define WATER_FOG_MIE 1           // 1 = lobus partikel (g 0.9) di fog air; 0 = isotropik (Mie di volumetric light saja)
 #define WATER_IOR 1.333
 #define WATER_WINDOW_FLAT 0.65    // fix 102: how much the wave normal is flattened for the window test (0 = raw wave normal, 1 = flat surface). Raw waves cut the edge into jagged blobs
@@ -49,14 +44,9 @@ float waterEye() {
 #define UW_EYE_DEPTH 10.0         // perkiraan kedalaman kamera (m) saat cahaya di mata habis
 #define UW_UP_DEPTH 4.0           // kedalaman minimum untuk sinar ke atas (batas jarak ke permukaan)
 #define WATER_SURFACE_DEPTH 0.5   // kedalaman awal (m) saat melihat air dari luar: cahaya matahari belum banyak terserap
-// fix 274: status menyelam harus sama dengan isUnderwaterFog() (uniform engine ATAU fog start ~0). Versi 267-273
-// hanya membaca CameraIsUnderwater; kalau engine tidak mengisinya, latar dan benda memakai rumus kabut berbeda.
-#ifdef UW_CAMERA_UNIFORM
-bool waterCamUnder() { return CameraIsUnderwater.r > 0.0 || FogAndDistanceControl.r < 0.05; }   // 0.05 = UW_DETECT_START_MAX
-#endif
 float waterMinDepth() {
 #ifdef UW_CAMERA_UNIFORM
-    return waterCamUnder() ? UW_UP_DEPTH : WATER_SURFACE_DEPTH;
+    return CameraIsUnderwater.r > 0.0 ? UW_UP_DEPTH : WATER_SURFACE_DEPTH;
 #else
     return UW_UP_DEPTH;
 #endif
@@ -73,9 +63,6 @@ vec3 waterRainTone(vec3 c) {
 }
 // Warna fog air dihitung dari cahaya langit (matahari + kubah langit, malam: bulan) yang disaring air. Hanya warnanya: luminansi tetap.
 vec3 waterSkyColor(vec3 c, vec3 sd) {
-#ifdef UW_CAMERA_UNIFORM
-    if (waterCamUnder()) return c;   // fix 271: saat menyelam warnanya biru fisik seperti fix 185
-#endif
     vec3 light = 10.0 * skySunTrans(sd) * max(sd.y, 0.0)
         + 0.93 * (skyIrradiance(sd) + moonWeight(sd) * skyIrradiance(-sd));
     vec3 tinted = light * exp(-WATER_A * UW_TINT_DEPTH);
@@ -92,16 +79,7 @@ vec3 waterInscatter(vec3 rd, float d, float z0, vec3 sd, bool toSurface) {
     // fix 214: dulu SEMUA sinar dipotong di bidang z0 blok di atas kamera, jadi benda punya garis batas yang ikut player.
     // Hanya latar / permukaan yang dipotong; untuk benda jaraknya asli, cuma kemiringan naiknya dibatasi (halus).
     float ry = rd.y;
-    // fix 272: saat menyelam, benda dan latar memakai rumus yang SAMA (seperti fix 185) supaya benda jauh menyatu dengan latar.
-    // Batas permukaan dibuat halus (soft-min) supaya tidak ada garis.
-    bool uwRay = true;
-#ifdef UW_CAMERA_UNIFORM
-    uwRay = waterCamUnder();
-#endif
-    if (uwRay) {
-        float q = d * max(rd.y, 0.0) / z0;
-        d /= sqrt(sqrt(1.0 + q * q * q * q));
-    } else if (toSurface) d = min(d, z0 / max(rd.y, 1e-4));   // ke atas sinar berhenti di permukaan
+    if (toSurface) d = min(d, z0 / max(rd.y, 1e-4));   // ke atas sinar berhenti di permukaan
     else if (ry > 0.0) ry /= 1.0 + ry * d / z0;
     vec2 hz = sd.xz / WATER_IOR;
     vec3 sw = vec3(hz.x, sqrt(1.0 - dot(hz, hz)), hz.y);   // matahari di dalam air
@@ -114,7 +92,7 @@ vec3 waterInscatter(vec3 rd, float d, float z0, vec3 sd, bool toSurface) {
     float mu = dot(rd, sw);
     float pm = 0.06225 * (1.0 + 0.835 * mu * mu);
 #if WATER_FOG_MIE
-    float pp = (1.0 - 0.81) / (4.0 * PI * pow(1.81 - 1.8 * waterMieMu(mu), 1.5));
+    float pp = (1.0 - 0.81) / (4.0 * PI * pow(1.81 - 1.8 * min(mu, toSurface ? 1.0 : WATER_MIE_MU_MAX), 1.5));
 #else
     float pp = 1.0 / (4.0 * PI);
 #endif
@@ -135,7 +113,7 @@ vec3 waterSunSource(vec3 rd, vec3 sd, out float swY) {
     float mu = dot(rd, sw);
     float pm = 0.06225 * (1.0 + 0.835 * mu * mu);
 #if WATER_FOG_MIE
-    float pp = (1.0 - 0.81) / (4.0 * PI * pow(1.81 - 1.8 * waterMieMu(mu), 1.5));
+    float pp = (1.0 - 0.81) / (4.0 * PI * pow(1.81 - 1.8 * min(mu, WATER_MIE_MU_MAX), 1.5));
 #else
     float pp = 1.0 / (4.0 * PI);
 #endif
@@ -145,7 +123,13 @@ vec3 waterSunSource(vec3 rd, vec3 sd, out float swY) {
 float waterEyeDepth() { return (1.0 - waterEye()) * UW_EYE_DEPTH; }
 
 vec3 waterFogColor(vec3 dir) {
-    return waterInscatter(dir, 200.0, waterEyeDepth(), gLig, true) * UW_BRIGHT;
+    // fix 263: langit bawah air = cara fix188. Kedalaman minimum selalu UW_UP_DEPTH (dulu bisa jatuh ke 0.5 m kalau
+    // uniform CameraIsUnderwater kosong = gradasi atas gelap), dan bayangan froxel tidak menggelapkan latar.
+    float vis = gWaterSunVis;
+    gWaterSunVis = 1.0;
+    vec3 S = waterInscatter(dir, 200.0, max(waterEyeDepth(), UW_UP_DEPTH), gLig, true) * UW_BRIGHT;
+    gWaterSunVis = vis;
+    return S;
 }
 // tanpa arah (mendatar)
 vec3 waterFogColor() { return waterFogColor(vec3(0.0, 0.0, 1.0)); }
@@ -154,11 +138,17 @@ vec3 waterTransmittance(float d) {
     return exp(-WATER_EXT * max(d, 0.0));
 }
 
+#define UW_BLEND_START 16.0       // blok: fog benda mulai disamakan dengan langit air
+#define UW_BLEND_END 56.0         // blok: sama penuh
 #define WATER_VIS_SCALE 1.0       // < 1 = bisa melihat lebih jauh
 vec3 waterFog(vec3 color, float d, vec3 dir) {
     float dd = max(d, 0.0) * WATER_VIS_SCALE;
     vec3 S = waterInscatter(dir, min(dd, 200.0), waterEyeDepth(), gLig, false);
-    return color * exp(-WATER_EXT * dd) + S * UW_BRIGHT;
+    S *= UW_BRIGHT;
+    // fix 263: benda jauh melebur ke warna langit air yang sama, tidak ada siluet terang di depan langit gelap
+    float jauh = smoothstep(UW_BLEND_START, UW_BLEND_END, dd);
+    if (jauh > 0.0) S = mix(S, waterFogColor(dir) * (vec3(1.0) - exp(-WATER_EXT * dd)), jauh);
+    return color * exp(-WATER_EXT * dd) + S;
 }
 vec3 waterFog(vec3 color, float d) { return waterFog(color, d, vec3(0.0, 0.0, 1.0)); }
 

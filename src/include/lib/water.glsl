@@ -74,6 +74,10 @@ vec3 waterSkyColor(vec3 c, vec3 sd) {
 // fix 233: bagian jalur pandang yang kena matahari (dari bayangan froxel). 1 = tidak ada data / terbuka.
 float gWaterSunVis = 1.0;
 
+#define WATER_SKY_MU_MAX 0.96     // fix 264: puncak pendar matahari di latar
+// min() yang halus: tanpa garis / cincin di batas lobus
+float waterSoftMu(float mu, float cap) { return -log(exp(-30.0 * mu) + exp(-30.0 * cap)) / 30.0; }
+
 vec3 waterInscatter(vec3 rd, float d, float z0, vec3 sd, bool toSurface) {
     z0 = max(z0, waterMinDepth());   // sama untuk semua arah, supaya tidak ada garis di horizon
     // fix 214: dulu SEMUA sinar dipotong di bidang z0 blok di atas kamera, jadi benda punya garis batas yang ikut player.
@@ -92,7 +96,7 @@ vec3 waterInscatter(vec3 rd, float d, float z0, vec3 sd, bool toSurface) {
     float mu = dot(rd, sw);
     float pm = 0.06225 * (1.0 + 0.835 * mu * mu);
 #if WATER_FOG_MIE
-    float pp = (1.0 - 0.81) / (4.0 * PI * pow(1.81 - 1.8 * min(mu, toSurface ? 1.0 : WATER_MIE_MU_MAX), 1.5));
+    float pp = (1.0 - 0.81) / (4.0 * PI * pow(1.81 - 1.8 * waterSoftMu(mu, toSurface ? WATER_SKY_MU_MAX : WATER_MIE_MU_MAX), 1.5));
 #else
     float pp = 1.0 / (4.0 * PI);
 #endif
@@ -113,7 +117,7 @@ vec3 waterSunSource(vec3 rd, vec3 sd, out float swY) {
     float mu = dot(rd, sw);
     float pm = 0.06225 * (1.0 + 0.835 * mu * mu);
 #if WATER_FOG_MIE
-    float pp = (1.0 - 0.81) / (4.0 * PI * pow(1.81 - 1.8 * min(mu, WATER_MIE_MU_MAX), 1.5));
+    float pp = (1.0 - 0.81) / (4.0 * PI * pow(1.81 - 1.8 * waterSoftMu(mu, WATER_MIE_MU_MAX), 1.5));
 #else
     float pp = 1.0 / (4.0 * PI);
 #endif

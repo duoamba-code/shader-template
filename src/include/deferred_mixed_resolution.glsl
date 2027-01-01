@@ -98,6 +98,8 @@ USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 #include "lib/direct_light.glsl"
 #include "lib/ambient.glsl"
 #include "lib/water_wave.glsl"
+#include "lib/rsm.glsl"
+#include "lib/rsm_pack.glsl"
 
 layout(location = 1) flat in vec3 v_scatterColor;
 layout(location = 2) flat in vec3 v_absorbColor;
@@ -175,6 +177,13 @@ void main() {
             }
             fragData0.rgb += direct;
 
+#if RSM_ENABLED
+            // RSM mentah (bernoise) ke SpecularLighting.gb; blur + albedo di pass SurfaceRadiance.
+            // Gerbang skylight: RSM tidak menguji oklusi, jadi tidak boleh bocor ke gua.
+            float rsmGate = smoothstep(0.35, 0.85, skyLightmap);
+            if (rsmGate > 0.0) fragData1.gb = rsmPack(san(rsmIndirect(worldPos, nGeo, v_absorbColor, gl_FragCoord.xy)) * rsmGate);
+#endif
+
             // shadow x Lambert on the sky ambient: the ambient pass adds the full sky ambient,
             // this removes the part that a surface turned away from the light does not get.
             // Never larger than the sky ambient itself, so the total cannot go negative.
@@ -206,7 +215,6 @@ USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 #include "lib/ambient.glsl"
 #include "lib/pbr.glsl"
 #include "lib/ssao.glsl"
-#include "lib/rsm.glsl"
 
 layout(location = 1) flat in vec3 v_scatterColor;
 layout(location = 2) flat in vec3 v_absorbColor;
@@ -275,14 +283,6 @@ void main() {
             skyColor, clamp(blockAmbient, 0.0, 1.0), skyForSpec, vanillaAO
         );
     }
-
-#if RSM_ENABLED
-    // sebelum SSAO, supaya celah / sudut ikut meredupkan pantulan. Gerbang skylight: RSM tidak menguji oklusi (tidak bocor ke gua)
-    if (depth < 1.0 && isOverworld(FogSkyBlend.g)) {
-        float gate = smoothstep(0.35, 0.85, skyLightmap);
-        if (gate > 0.0) ambientLight += san(rsmIndirect(wetPos, aoN, v_absorbColor)) * albedo.rgb * gate;
-    }
-#endif
 
 #if SSAO_ENABLED
     {
@@ -359,6 +359,7 @@ SAMPLER2DARRAY(s_ScatteringBuffer);
 #include "lib/clouds.glsl"
 #include "lib/water_light.glsl"
 #include "lib/rain_wet.glsl"
+#include "lib/rsm_pack.glsl"
 
 layout(location = 3) in vec2 v_projPos;
 layout(location = 0) in vec2 v_texcoord0;
@@ -475,6 +476,29 @@ vec3 groundFog(vec3 color, vec3 rd, float d, vec2 fragCoord) {
 
 bool waterBodyAt(vec2 uv) {
     return texture(s_SpecularLighting, uv).r < 1.0;
+}
+
+// blur bilateral 4x4 untuk RSM: jendela 4x4 memuat ke-16 pola sampel sekali. Bobot: sebidang dan searah.
+vec3 rsmBlur(vec2 uv, vec3 P, vec3 N) {
+    ivec2 size = textureSize(s_SpecularLighting, 0);
+    ivec2 c = ivec2(uv * vec2(size));
+    float tol = 0.08 + 0.01 * length(P);
+    vec3 sum = vec3(0.0);
+    float wsum = 0.0;
+    for (int y = -2; y <= 1; y++) {
+        for (int x = -2; x <= 1; x++) {
+            ivec2 p = clamp(c + ivec2(x, y), ivec2(0), size - 1);
+            vec2 tuv = (vec2(p) + 0.5) / vec2(size);
+            float d = sampleDepth(s_SceneDepth, tuv);
+            if (d >= 1.0) continue;
+            vec3 Q = projToWorld(vec3(ssrUvToNdc(tuv), d), u_invViewProj);
+            vec3 Nq = octToNdirSnorm(texture(s_Normal, tuv).rg);
+            float w = (1.0 - smoothstep(tol, 3.0 * tol, abs(dot(Q - P, N)))) * pow(max(dot(N, Nq), 0.0), 4.0) + 1e-4;
+            sum += rsmUnpack(texelFetch(s_SpecularLighting, p, 0).gb) * w;
+            wsum += w;
+        }
+    }
+    return sum / max(wsum, 1e-4);
 }
 
 // ---- Refraction + blur of the bed seen through the water (the earlier shader, fix 82) -------------------------------------------------
@@ -706,6 +730,12 @@ void main() {
     vec3 outColor = vec3(0.0);
     if (hasGeo) {
         outColor = max(san(refractFetch(colUv, refrSlide, refrBlur)), vec3(0.0));
+        // RSM (hanya overworld, di luar badan air)
+        if (!waterBody && isOverworld(FogSkyBlend.g)) {
+            vec4 cm = texture(s_ColorMetalnessSubsurface, uv);
+            vec3 rsm = rsmBlur(uv, worldPos, octToNdirSnorm(texture(s_Normal, uv).rg));
+            outColor += rsm * toLinear(cm.rgb) * (1.0 - unpackMetalness(cm.a));
+        }
         if (uwCam) outColor = underwaterBlur(colUv, outColor, dist);   // sebelum fog: fog tetap dihitung tajam per piksel
 #if REFRACT_DEBUG
         if (surfSrc > 0) {   // hijau = WaterDepth, kuning = bidang laut, merah = perkiraan

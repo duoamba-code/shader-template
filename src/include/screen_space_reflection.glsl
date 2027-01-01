@@ -453,6 +453,20 @@ void main() {
     // fix 268: seperti Mirai, confidence hanya dari roughness (dulu juga dipudarkan tepi layar, ujung sinar, dan arah muka)
     float conf = calcRoughnessFading(roughness);
 
+    // fix 276: permukaan air dilihat DARI BAWAH kembali memakai pemudaran fix <= 267. Bobot cermin bawah air = conf x 2.5 ke atas,
+    // jadi conf penuh membuat hit SSR menimpa warna air dengan batas keras (siluet daratan di permukaan).
+    vec3 eyeDirW = (u_invView * vec4(viewPos, 0.0)).xyz;
+    if ((data16.r >> 8) == 0u && abs(normal.y) > 0.8 && eyeDirW.y > 0.0) {
+        vec2 edge = foundCoord.xy / ViewportScale.xy * 2.0 - 1.0;
+        edge.x = pow(clamp(abs(edge.x), 1e-4, 1.0), SSRFadingParamsAndThickness.x * CameraData.z);
+        edge.y = pow(clamp(abs(edge.y), 1e-4, 1.0), SSRFadingParamsAndThickness.y);
+        vec3 hitN = octToNdirSnorm(texture(s_GbufferNormal, foundCoord.xy).rg);
+        vec3 reflW = normalize((u_invView * vec4(reflectedView, 0.0)).xyz);
+        float facing = 1.0 - SSR_FACING_LOSS * smoothstep(SSR_FACING_START, 0.95, dot(normalize(hitN), reflW));
+        conf = min(min((1.0 - edge.x) * (1.0 - edge.y), 1.0 - smoothstep(SSRFadingParamsAndThickness.z, 1.0, hitT / tEnd)),
+                   min(facing, conf));
+    }
+
     fragData0 = vec4(foundCoord, conf * stretchK);
 #endif
 

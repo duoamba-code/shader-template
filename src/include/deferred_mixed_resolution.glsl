@@ -637,6 +637,7 @@ vec4 froxelDry(vec2 fuv, float wz) {
     return froxelSharp(fuv, wz);
 }
 
+#define UW_SNELL_MIN_Y 0.55
 void main() {
     bool uwCam = isUnderwaterFog();
     vec2 uv = v_texcoord0;
@@ -650,8 +651,10 @@ void main() {
     float skyLight = float(texelFetch(s_EmissiveAmbientLinearRoughness, ivec2(gl_FragCoord.xy), 0).a & 0xFFu) / 255.0;
 
     bool waterBody = waterBodyAt(uv);
-    // fix 270: tanpa permukaan air di depan piksel ini, sinar tidak pernah keluar dari air (dulu: di luar mesh air = langit udara)
-    if (uwCam && !waterBody && sampleDepth(s_WaterDepth, uv) >= 0.9999) waterBody = true;
+    // fix 275: dari dalam air, udara hanya terlihat di kerucut Snell (kritis viewDir.y = 0.66). Di bawah 0.55 sinar tidak
+    // mungkin keluar: selalu air (langit / daratan jauh di luar mesh air ikut menyatu). Di atasnya ikut mask air seperti fix 185,
+    // jadi jendela Snell tetap menampilkan langit. Tidak lagi bergantung pada s_WaterDepth (fix 270).
+    if (uwCam && viewDir.y < UW_SNELL_MIN_Y) waterBody = true;
     bool uwWater = uwCam && waterBody;
     bool wetGeo = waterBody && hasGeo;
 

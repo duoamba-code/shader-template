@@ -7,11 +7,11 @@
 #include "water.glsl"
 #include "water_wave.glsl"
 
-#define WATER_SHAFT_STRENGTH 1.5   // terang berkas di air (0 = mati)
+#define WATER_SHAFT_STRENGTH 2.5   // terang berkas di air (0 = mati)
 // ---- fix 233: pendar matahari (Mie) di fog air diblokir benda ----
 #define WATER_SHAFT_EXT_READ 0.15     // HARUS sama dengan WATER_SHAFT_EXT di populate_volume.glsl
-#define WATER_SUNVIS_FLOOR 0.12       // sisa pendar saat jalur teduh penuh (turun = berkas lebih tegas)
-#define WATER_SUNVIS_CONTRAST 1.6     // > 1 = beda terang / teduh lebih jelas
+#define WATER_SUNVIS_FLOOR 0.35       // sisa pendar saat jalur teduh penuh (turun = berkas lebih tegas)
+#define WATER_SUNVIS_CONTRAST 1.2     // > 1 = beda terang / teduh lebih jelas
 // fix 264: froxel beresolusi rendah -> disaring 3x3 (bobot tent) supaya tidak kotak / bulat kasar
 float froxelWaterG(vec2 uv, float slice) {
     vec2 px = 1.5 / vec2(textureSize(s_ScatteringBuffer, 0).xy);
@@ -43,20 +43,6 @@ vec3 froxelWaterRays(vec2 uv, float viewDepth, vec3 dir) {
     float swY;
     vec3 coef = waterSunSource(dir, gLig, swY);
     return coef * (g * UW_BRIGHT * WATER_SHAFT_STRENGTH * (1.0 - gWet));
-}
-
-// fix 266 / 267: pendar matahari bawah air: inti lembut saja (tanpa halo), ikut arah matahari yang dibiaskan
-#define UW_SUNGLOW 0.28          // kekuatan (0 = mati)
-vec3 waterSunGlow(vec3 rd, float d) {
-    if (gLig.y <= 0.0) return vec3(0.0);
-    vec2 hz = gLig.xz / WATER_IOR;
-    vec3 sw = vec3(hz.x, sqrt(1.0 - dot(hz, hz)), hz.y);
-    float x = 1.0 - clamp(dot(rd, sw), -1.0, 1.0);
-    float lobe = 0.9 * exp(-x * 60.0);
-    vec3 E = 10.0 * skySunTrans(gLig) * exp(-WATER_A * (UW_TINT_DEPTH + waterEyeDepth()));
-    E = mix(E, vec3(luminance(E)), 0.25);
-    // benda dekat menutupi pendar di belakangnya
-    return E * (lobe * UW_SUNGLOW * (1.0 - exp(-d / 10.0)) * waterEye() * (1.0 - gWet));
 }
 
 // ---- fix 216: hamburan tunggal di debu / aerosol dekat kamera (berkas cahaya) ------------------------------------------

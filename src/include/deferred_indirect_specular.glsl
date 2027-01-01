@@ -112,83 +112,6 @@ out vec4 fragColor;
 // confidence (a texel with no hit adds nothing instead of pulling the colour towards black).
 #define INDIRECT_SSR_UPSAMPLE 1
 #define INDIRECT_WATER_BOOST 2.0   // = 1 / (1 - WATER_SURFACE_ALPHA); the water pass alpha goes up to WATER_ALPHA_MAX (0.65), then 2.9 is exact
-float roughAtPassUv(vec2 tuv) {
-    ivec2 size = textureSize(s_EmissiveAmbientLinearRoughness, 0);
-    ivec2 p = clamp(ivec2(tuv / ViewportScale.xy * vec2(size)), ivec2(0), size - 1);
-    return float((texelFetch(s_EmissiveAmbientLinearRoughness, p, 0).r & 0xFFFFu) >> 8) / 255.0;
-}
-
-// denoise spasial GI: jendela 3x3 texel SSR yang GESER (pas dengan pola 9 arah di pass SSR: selalu semua arah), berbobot depth + normal, hanya texel GI.
-// fix 225: jarak antar tap 1 texel (dulu 1.5: melompati pola, 9 arah tidak lengkap) dan bobot tengah lebih besar (tent).
-vec4 fetchSSPT(vec2 uv, vec3 posC, vec3 nC) {
-    vec2 sz = vec2(textureSize(s_SSRTexture, 0));
-    // fix 251: kotak selebar TEPAT 3 texel yang bergeser kontinu (4x4 dengan tepi pecahan). Pola sinar GI berulang tiap 3 texel;
-    // bobot tent + jendela yang melompat menyisakan pola anyaman (belang) dan tepi bertangga.
-    vec2 gp = uv * ViewportScale.xy * sz - 0.5;
-    vec2 gf = fract(gp);
-    vec2 base = (floor(gp) + 0.5) / sz;
-    vec4 acc = vec4(0.0);
-    float wsum = 0.0;
-    vec4 accF = vec4(0.0);   // cadangan tanpa uji normal, untuk sambungan blok / tepi
-    float wF = 0.0;
-    vec2 lm = vec2(0.0);     // momen luminansi inti, untuk mengukur noise
-    for (int j = -1; j <= 2; j++) {
-        for (int i = -1; i <= 2; i++) {
-            vec2 tuv = base + vec2(float(i), float(j)) / sz;
-            if (roughAtPassUv(tuv) < SSPT_ROUGH_MIN) continue;
-            float d = sampleDepth(s_SceneDepth, tuv / ViewportScale.xy);
-            vec2 off = (tuv / ViewportScale.xy - uv) * 2.0;
-#if !TRANSPILE_TARGET__GLSL
-            off.y = -off.y;
-#endif
-            vec3 posT = projToWorld(vec3(v_projPos + off, d), u_invViewProj);
-            float box = (i == -1 ? 1.0 - gf.x : (i == 2 ? gf.x : 1.0)) * (j == -1 ? 1.0 - gf.y : (j == 2 ? gf.y : 1.0));
-            float w = box * exp(-abs(dot(posT - posC, nC)) / (0.04 + 0.004 * length(posC)));
-            vec3 nT = octToNdirSnorm(texture(s_Normal, tuv / ViewportScale.xy).rg);
-            vec4 t = texture(s_SSRTexture, tuv);
-            t = vec4(max(san(t.rgb), vec3(0.0)), clamp(san(t.a), 0.0, 1.0));
-            accF += t * w;
-            wF += w;
-            w *= pow(max(dot(nC, nT), 0.0), 8.0);
-            acc += t * w;
-            wsum += w;
-            float l = luminance(t.rgb);
-            lm += vec2(l, l * l) * w;
-        }
-    }
-    vec2 mom = lm / max(wsum, 1e-4);
-    float noisy = clamp(sqrt(max(mom.y - mom.x * mom.x, 0.0)) / (mom.x + 0.02), 0.0, 1.0);
-    float ringW = mix(0.2, 0.8, noisy);   // fix 252: daerah tenang tetap tajam, daerah berisik diblur lebih kuat
-    // fix 247: cincin lebar (spiral 12 tap, 3..10 texel) supaya GI menyebar halus; tetap dijaga bidang + normal
-    for (int k = 0; k < 12; k++) {
-        float r = mix(3.0, SSPT_SPREAD, sqrt((float(k) + 0.5) / 12.0));
-        float ang = float(k) * 2.39996323;
-        vec2 tuv = base + floor(vec2(cos(ang), sin(ang)) * r + 0.5) / sz;
-        vec2 suv = tuv / ViewportScale.xy;
-        if (any(lessThan(suv, vec2(0.0))) || any(greaterThan(suv, vec2(1.0)))) continue;
-        if (roughAtPassUv(tuv) < SSPT_ROUGH_MIN) continue;
-        vec2 off = (suv - uv) * 2.0;
-#if !TRANSPILE_TARGET__GLSL
-        off.y = -off.y;
-#endif
-        vec3 posT = projToWorld(vec3(v_projPos + off, sampleDepth(s_SceneDepth, suv)), u_invViewProj);
-        float w = exp(-abs(dot(posT - posC, nC)) / (0.04 + 0.004 * length(posC)))
-            * exp(-length(posT - posC) / 2.5)   // tidak menyebar melewati jarak dunia yang jauh
-            * pow(max(dot(nC, octToNdirSnorm(texture(s_Normal, suv).rg)), 0.0), 16.0);
-        w *= ringW;
-        vec4 v = texture(s_SSRTexture, tuv);
-        acc += vec4(max(san(v.rgb), vec3(0.0)), clamp(san(v.a), 0.0, 1.0)) * w;
-        wsum += w;
-    }
-    // fix 251: kalau hampir semua sampel ditolak (sambungan blok), lebur halus ke cadangan, bukan jatuh hitam
-    if (wF > 1e-4) {
-        acc += accF / wF * 0.15;
-        wsum += 0.15;
-    }
-    if (wsum <= 1e-4) return vec4(0.0);
-    return acc / wsum;
-}
-
 vec4 fetchSSRUpsampled(vec2 uv, float depthC, float slope) {
     vec2 suv = uv * ViewportScale.xy;
     vec2 sz = vec2(textureSize(s_SSRTexture, 0));
@@ -208,9 +131,6 @@ vec4 fetchSSRUpsampled(vec2 uv, float depthC, float slope) {
             float wd = exp(-abs(d - depthC) / tol);
             float w = wb * wd + 1e-5;
             float a = clamp(san(s.a), 0.0, 1.0);
-#if SSPT_ENABLED
-            if (roughAtPassUv(tuv) >= SSPT_ROUGH_MIN) a = 0.0;   // a di texel GI = visibilitas, bukan confidence
-#endif
             acc += vec4(max(san(s.rgb), vec3(0.0)) * a, a) * w;
             wAll += w;
         }
@@ -251,7 +171,7 @@ void main() {
     float depth = sampleDepth(s_SceneDepth, v_texcoord0);
     float depthSlope = abs(dFdx(depth)) + abs(dFdy(depth));   // uniform control flow (derivatives): how much the depth changes from pixel to pixel here
     vec3 outColor = vec3(0.0);
-    vec3 ssptAdd = vec3(0.0);
+    vec3 skyBounceAdd = vec3(0.0);
 
     if (depth < 1.0) {
         vec3 projPos = vec3(v_projPos, depth);
@@ -318,41 +238,19 @@ void main() {
             ssr.a *= (INDIRECT_SSR_WEIGHT == 1 && SSRParameters.y > 0.0) ? SSRParameters.y : 1.0;
         }
 
-#if SSPT_ENABLED
-        // fix 225: GI untuk SEMUA piksel non-air, tidak hanya yang roughness >= SSPT_ROUGH_MIN. Tekstur PBR punya roughness yang bervariasi per piksel; dulu GI
-        // hanya menyala di piksel yang cukup kasar = bercak berbentuk peta roughness tekstur. Sekarang piksel yang lebih halus meminjam GI dari texel GI di sekitarnya
-        // (penyaring bilateral), jadi GI halus di seluruh permukaan. Texel yang menjadi GI (roughness >= MIN) tidak punya SSR.
         if (!isWaterSurface) {
-            if (roughness >= SSPT_ROUGH_MIN) ssr = vec4(0.0);
             // fix 229: blok bukan logam yang agak kasar tidak dipaksa memantulkan gambar layar
             if (gWetPuddle <= 0.0) ssr.a *= 1.0 - smoothstep(0.22, 0.42, roughness) * (1.0 - metalness);
-            if ((INDIRECT_SSR_GATE == 0 || SSRParameters.r != 0.0) && FogAndDistanceControl.r >= INDIRECT_UW_START_MAX) {
-                vec4 gi = fetchSSPT(v_texcoord0, worldPos, normal);
-                float fade = 1.0 - smoothstep(SSPT_MAX_VIEW * 0.75, SSPT_MAX_VIEW, length(worldPos));
-                vec3 diffuse = albedo * (1.0 - metalness);
+            // fix 228: sky bounce (cahaya langit yang memantul dari tanah); fix 233: hanya dengan skylight tinggi (tidak bocor di gua)
+            if (FogAndDistanceControl.r >= INDIRECT_UW_START_MAX) {
                 vec3 aD, aS;
                 calcBaseLighting(SunDir.xyz, SunDir.xyz, SunColor.r, aD, aS);
                 float aoVan = vanillaAOTerm(float(data16.a >> 8) / 255.0);
-                // fix 236: krem memantul ke krem jangan jadi merah: warna sumber diredam dulu, warna penerima tidak dikalikan penuh
-                vec3 giRad = unExposeLighting(gi.rgb, exposure);
-                giRad = max(mix(vec3(luminance(giRad)), giRad, SSPT_GI_SATURATION), vec3(0.0));
-                vec3 giTint = mix(vec3(luminance(diffuse)), diffuse, SSPT_GI_RECEIVER_TINT);
-                vec3 giAdd = giRad * giTint * (SSPT_GI_STRENGTH * fade);
-                // fix 227: tidak dibatasi ambient langit lagi (di tempat teduh / dalam ruangan batas itu hampir nol = GI hilang)
-                ssptAdd = giAdd / (1.0 + luminance(giAdd) / SSPT_GI_LIMIT);
-                // fix 230: sky bounce = bagian hemisfer yang sinarnya tidak mengenai apa pun (gi.a), jadi tertutup benda ikut berkurang
-                float open = mix(1.0, clamp(gi.a, 0.0, 1.0), fade);
-                ssptAdd += calcSkyBounce(aS, skyLightmap, normal) * diffuse * (open * aoVan * aoVan * AMBIENT_LIGHT_MULTIPLIER)
-                    * smoothstep(0.65, 0.95, skyLightmap);   // fix 233: sinar yang keluar layar bukan berarti melihat langit (bocor di gua)
-                ssptAdd *= 1.0 - atmEdge(worldPos, FogAndDistanceControl.z);
-#if SSPT_DEBUG == 1
-                ssptAdd = unExposeLighting(gi.rgb, exposure);
-#elif SSPT_DEBUG == 2
-                ssptAdd = vec3(gi.a);
-#endif
+                skyBounceAdd = calcSkyBounce(aS, skyLightmap, normal) * albedo * (1.0 - metalness)
+                    * (aoVan * aoVan * AMBIENT_LIGHT_MULTIPLIER)
+                    * smoothstep(0.65, 0.95, skyLightmap) * (1.0 - atmEdge(worldPos, FogAndDistanceControl.z));
             }
         }
-#endif
 
         if (FogAndDistanceControl.r < INDIRECT_UW_START_MAX) {
             // Mirai, under water: only the water surface seen from below reflects (total internal reflection), SSR only, strongest beyond the
@@ -459,7 +357,7 @@ void main() {
         outColor = ssr.rgb * ssr.a;
 #endif
         outColor = preExposeLighting(max(san(outColor.rgb), vec3(0.0)), exposure);   // fix 189: tanpa NaN
-        outColor += preExposeLighting(san(ssptAdd), exposure);
+        outColor += preExposeLighting(san(skyBounceAdd), exposure);
     }
 
     fragColor = vec4(outColor, 1.0);

@@ -46,6 +46,17 @@ layout(location = 8) out vec2 v_ditheringAndMaskTinting;
 #if GEOMETRY_PREPASS_PASS || GEOMETRY_PREPASS_ALPHA_TEST_PASS || DEPTH_ONLY_ALPHA_TEST_PASS
 layout(location = 9) out vec2 v_texcoord0;
 #endif
+#if DEPTH_ONLY_ALPHA_TEST_PASS || DEPTH_ONLY_OPAQUE_PASS
+// RSM: warna ikut ditulis ke shadow map
+layout(location = 1) out vec4 v_color0;
+#if SEASONS__OFF
+layout(location = 8) out vec2 v_ditheringAndMaskTinting;
+#endif
+#if DEPTH_ONLY_OPAQUE_PASS
+layout(location = 9) out vec2 v_texcoord0;
+#endif
+layout(location = 10) flat out float v_rsmShadow;   // 1 = proyeksi ortografis (shadow map)
+#endif
 
 void main() {
 #if INSTANCING__ON
@@ -54,8 +65,17 @@ void main() {
     vec3 worldPos = (u_model[0] * vec4(a_position, 1.0)).xyz;
 #endif
 
-#if GEOMETRY_PREPASS_PASS || GEOMETRY_PREPASS_ALPHA_TEST_PASS || DEPTH_ONLY_ALPHA_TEST_PASS
     v_texcoord0 = unpackTexcoord0(a_texcoord0);
+#if DEPTH_ONLY_ALPHA_TEST_PASS || DEPTH_ONLY_OPAQUE_PASS
+#ifdef MATERIAL_RENDERCHUNK_PREPASS_BILLBOARD
+    v_color0 = vec4(1.0);
+#else
+    v_color0 = a_color0;
+#endif
+#if SEASONS__OFF
+    v_ditheringAndMaskTinting = unpackTexcoord1(a_texcoord1).ditheringAndMaskTinting;
+#endif
+    v_rsmShadow = abs(u_viewProj[0][3]) + abs(u_viewProj[1][3]) + abs(u_viewProj[2][3]) < 1e-6 ? 1.0 : 0.0;
 #endif
 
 #if GEOMETRY_PREPASS_PASS || GEOMETRY_PREPASS_ALPHA_TEST_PASS
@@ -92,21 +112,47 @@ void main() {
 #if SHADER_STAGE__FRAGMENT
 SAMPLER2D(s_MatTexture);
 
-#if DEPTH_ONLY_ALPHA_TEST_PASS
+#if DEPTH_ONLY_ALPHA_TEST_PASS || DEPTH_ONLY_OPAQUE_PASS
+#include "lib/rsm_code.glsl"
+SAMPLER2D(s_SeasonsTexture);
+layout(location = 1) in vec4 v_color0;
+#if SEASONS__OFF
+layout(location = 8) in vec2 v_ditheringAndMaskTinting;
+#endif
 layout(location = 9) in vec2 v_texcoord0;
+layout(location = 10) flat in float v_rsmShadow;
 out vec4 fragColor;
-void main() {
-    if (texture(s_MatTexture, v_texcoord0).a < 0.5) discard;
-    fragColor = vec4(0.0);
-}
-#endif //DEPTH_ONLY_ALPHA_TEST_PASS
 
-#if DEPTH_ONLY_OPAQUE_PASS
-out vec4 fragColor;
-void main() {
-    fragColor = vec4(1.0);
+// warna (gamma) dengan tint bioma, aturan yang sama dengan geometry prepass
+vec3 rsmCasterColor(vec4 tex) {
+    vec3 c = tex.rgb;
+#if SEASONS__ON
+    vec3 season = texture(s_SeasonsTexture, v_color0.rg).rgb;
+    if (dot(season, vec3(1.0)) > 0.01) c *= mix(vec3(1.0), season * 2.0, v_color0.b);
+#else
+    if (v_ditheringAndMaskTinting.y > 0.0) {
+        c = mix(c, c * v_color0.rgb, tex.a);
+    } else {
+        vec3 n = v_color0.rgb / max(length(v_color0.rgb), 1e-4);
+        if (any(notEqual(n.ggb, n.brr))) c *= n;
+    }
+#endif
+    return c;
 }
-#endif //DEPTH_ONLY_OPAQUE_PASS
+
+void main() {
+    vec4 tex = texture(s_MatTexture, v_texcoord0);
+#if DEPTH_ONLY_ALPHA_TEST_PASS
+    if (tex.a < 0.5) discard;
+    fragColor = vec4(0.0);
+#else
+    fragColor = vec4(1.0);
+#endif
+    gl_FragDepth = v_rsmShadow > 0.5
+        ? rsmEncodeDepth(gl_FragCoord.z, rsmCasterColor(tex), ivec2(gl_FragCoord.xy))
+        : gl_FragCoord.z;
+}
+#endif //DEPTH_ONLY_ALPHA_TEST_PASS || DEPTH_ONLY_OPAQUE_PASS
 
 #if GEOMETRY_PREPASS_PASS || GEOMETRY_PREPASS_ALPHA_TEST_PASS
 

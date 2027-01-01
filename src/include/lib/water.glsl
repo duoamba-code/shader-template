@@ -18,7 +18,7 @@
 #define WATER_BP (0.002 * WATER_TURB)                      // hamburan partikel
 #define WATER_EXT (WATER_A + WATER_B + vec3(WATER_BP))     // ekstingsi
 #define WATER_KD (WATER_A + 0.5 * WATER_B + vec3(0.018 * WATER_BP))              // atenuasi difus
-#define WATER_MIE_MU_MAX 0.88     // fix 252: puncak lobus maju dibatasi (1 = seperti dulu, pendar tembus benda)
+#define WATER_MIE_MU_MAX 0.93     // fix 252: puncak lobus maju dibatasi (1 = seperti dulu, pendar tembus benda)
 #define WATER_FOG_MIE 1           // 1 = lobus partikel (g 0.9) di fog air; 0 = isotropik (Mie di volumetric light saja)
 #define WATER_IOR 1.333
 #define WATER_WINDOW_FLAT 0.65    // fix 102: how much the wave normal is flattened for the window test (0 = raw wave normal, 1 = flat surface). Raw waves cut the edge into jagged blobs
@@ -74,7 +74,7 @@ vec3 waterSkyColor(vec3 c, vec3 sd) {
 // fix 233: bagian jalur pandang yang kena matahari (dari bayangan froxel). 1 = tidak ada data / terbuka.
 float gWaterSunVis = 1.0;
 
-#define WATER_SKY_MU_MAX 0.96     // fix 264: puncak pendar matahari di latar
+#define WATER_SKY_MU_MAX 0.93     // fix 264: puncak pendar matahari di latar
 // min() yang halus: tanpa garis / cincin di batas lobus
 float waterSoftMu(float mu, float cap) { return -log(exp(-30.0 * mu) + exp(-30.0 * cap)) / 30.0; }
 

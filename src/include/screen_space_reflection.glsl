@@ -9,7 +9,7 @@
 //     other than 1 its rays and its buffer reads land on the wrong pixels (SSR on some faces / directions only).
 //   * a ray start offset along the normal (no self hit), a binary refinement of the hit, a real thickness test.
 //   * the confidence is min(screen edge fade, end of ray fade, facing of the hit, roughness fade); alpha >= 0 = valid, -1 = no hit.
-//   * gap fill is done in the colour pass (ssrGapResolve), without any history for SSR (only the SSPT GI is temporal).
+//   * gap fill is done in the colour pass (ssrGapResolve), without any history for SSR (nothing in this pass is temporal).
 
 ///////////////////////////////////////////////////////////
 // VERTEX SHADER
@@ -131,18 +131,6 @@ vec4 getReflectedColor(vec4 hit) {
 // fix 198: satu titik yang jauh lebih terang dari 4 tetangganya (firefly) dibatasi ke tetangga paling terang
 #define SSR_FIREFLY_MAX 1.25   // 1 = paling ketat
 #define SSR_FIREFLY_PX 1.5     // jarak tetangga (piksel)
-#if SSR_GET_REFLECTED_COLOR_PASS && SSPT_ENABLED
-// satu texel GI: rgb = radiansi titik kena, a = 1 kalau sinarnya TIDAK kena apa pun (dipakai sky bounce)
-vec4 ssptSample(vec4 hit) {
-    if (!(hit.x > 0.0)) return vec4(0.0, 0.0, 0.0, 1.0);
-    vec2 hp = getPreviousUV(vec3(hit.xy / ViewportScale.xy * 2.0 - 1.0, sampleDepth(s_GbufferDepth, hit.xy)));
-    if (!(all(greaterThan(hp, vec2(0.0))) && all(lessThan(hp, vec2(1.0))))) return vec4(0.0, 0.0, 0.0, 0.0);
-    vec3 rad = max(getReflectedColor(vec4(hit.xy, 0.0, 1.0)).rgb, vec3(0.0));
-    rad *= min(1.0, 4.0 / max(luminance(rad), 1e-4));
-    return vec4(rad * clamp(hit.z, 0.0, 1.0), 0.0);
-}
-#endif
-
 #if SSR_GET_REFLECTED_COLOR_PASS
 // fix 219: pantulan specular. Warna diambil sepanjang kerucut lobus GGX: radius = jarak sinar x roughness^2, diproyeksikan
 // ke layar. Permukaan licin tetap tajam, permukaan kasar melebar, obor jauh jadi pendar lembut. Pola tap tetap (tanpa noise),
@@ -202,6 +190,7 @@ vec4 specularReflection(vec4 hit, vec4 c) {
 #define SSR_GAP_SCALE 1.0        // lebar kernel isian (naik = lubang lebih besar tertutup, lebih lembek)
 #define SSR_GAP_LO 0.15          // porsi tetangga yang kena: di bawah ini tidak diisi
 #define SSR_GAP_HI 0.55          // ... di atas ini diisi penuh
+#define SSR_ROUGH_MAX 0.60       // piksel sekasar ini atau lebih tidak dilacak (w = -2, dilewati isian lubang)
 #define SSR_GAP_HISTORY 0.40     // porsi frame baru di daerah isian saat diam (kecil = lebih tenang, 1 = mati)
 #define SSR_GAP_SOFTEN 2.5       // seberapa banyak tepi lubang dilunakkan (0 = tajam)
 #define SSR_STEPS_MAX 48         // fix 153: fixed step budget, the stride follows the ray length (as Mirai does)
@@ -259,7 +248,7 @@ vec4 ssrGapResolve(vec4 hitData) {
     for (int k = 0; k < SSR_GAP_TAPS; k++) {
         vec2 off = vec2(ssrGapOffset(k)) * SSR_GAP_SCALE;
         vec3 n = octToNdirSnorm(texture(s_GbufferNormal, v_texcoord0 + off * ScreenSize.zw).rg);
-        if (dot(n, nC) < 0.8 || hits[k].w < -1.5) continue;   // permukaan lain / texel GI: tidak ikut dihitung
+        if (dot(n, nC) < 0.8 || hits[k].w < -1.5) continue;   // permukaan lain / texel kasar: tidak ikut dihitung
         float w = exp(-dot(vec2(ssrGapOffset(k)), vec2(ssrGapOffset(k))) / 12.0);
         total += w;
         if (hits[k].w < 0.0) continue;
@@ -280,64 +269,6 @@ vec4 ssrGapResolve(vec4 hitData) {
 }
 #endif
 
-#if SSR_RAY_MARCH_PASS && SSPT_ENABLED
-// hasil: xy = uv titik kena, z = bobot GI (jarak), w = -2 - oklusi (selalu negatif, jadi jalur SSR menganggapnya "tanpa hit")
-// fix 225: sinar BERLAPIS (interleaved): blok 3x3 texel memakai 9 arah hemisfer berbobot cosinus yang tersebar rata (Fibonacci), satu per texel, diputar per blok.
-// Penyaring 3x3 geser di DeferredIndirectSpecular selalu melihat kesembilan arah itu: 9 sinar per piksel tanpa noise putih dan tanpa bergantung pada
-// jitter antar frame (dulu: 1 arah acak per texel, seed dari jitter proyeksi: kalau jitter diam polanya beku = bercak yang tidak pernah merata).
-vec4 ssptTrace(vec2 uv) {
-    vec4 miss = vec4(0.0, 0.0, 0.0, -2.0);
-    float depth = sampleDepth(s_GbufferDepth, uv);
-    vec3 P = projToView(vec3(uv / ViewportScale.xy * 2.0 - 1.0, depth), u_invProj);
-    if (length(P) > SSPT_MAX_VIEW) return miss;
-    vec3 n = octToNdirSnorm(texture(s_GbufferNormal, uv).rg);
-
-    ivec2 ip = ivec2(floor(gl_FragCoord.xy));
-    ivec2 cell = ip / 3;
-    ivec2 sub = ip - cell * 3;
-    float idx = float(sub.x + 3 * sub.y);
-    // putaran per blok (acak, tetap) + putaran per frame (dari jitter proyeksi kalau ada: menambah sampel dari waktu ke waktu)
-    float frame = fract(u_proj[2][0] * 4096.0 + u_proj[2][1] * 2731.0 + floor(ViewPositionAndTime.w * 30.0) * 0.6180340);
-    // fix 267: acak menempel di permukaan (posisi dunia, sel 1/4 blok), bukan di layar
-    vec3 wp = floor(((u_invView * vec4(P, 1.0)).xyz - WorldOrigin.xyz + n * 0.05) * 4.0);
-    wp = mod(wp, 289.0);
-    float rot = (fract(52.9829189 * fract(dot(wp, vec3(0.06711056, 0.00583715, 0.03141592)))) + frame) * 6.2831853;
-    float rr = sqrt((idx + 0.5) / 9.0);                 // cakram berbobot cosinus
-    float ph = idx * 2.3999632 + rot;                   // sudut emas
-    vec3 local = vec3(rr * cos(ph), rr * sin(ph), sqrt(max(1.0 - rr * rr, 0.0)));
-    vec3 up = abs(n.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-    vec3 T = normalize(cross(up, n));
-    vec3 B = cross(n, T);
-    vec3 dirW = normalize(T * local.x + B * local.y + n * local.z);
-    vec3 dir = normalize((u_view * vec4(dirW, 0.0)).xyz);
-    vec3 nV = normalize((u_view * vec4(n, 0.0)).xyz);
-    vec3 O = P + nV * (0.03 + 0.002 * length(P));
-    float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 17.0, vec2(0.06711056, 0.00583715))));   // geser awal langkah per texel (tanpa pita)
-
-    for (int i = 0; i < SSPT_STEPS; i++) {
-        float k = (float(i) + jit) / float(SSPT_STEPS);
-        float t = SSPT_DIST * k * k + 0.05;
-        vec3 q = O + dir * t;
-        vec3 s = viewToProj(q, u_proj) * vec3(ViewportScale.xy, 1.0);
-        if (any(lessThan(s.xy, vec2(0.0))) || any(greaterThan(s.xy, ViewportScale.xy))) break;
-        float d = sampleDepth(s_GbufferDepth, s.xy);
-        if (d >= 1.0) continue;
-        vec3 S = projToView(vec3(s.xy / ViewportScale.xy * 2.0 - 1.0, d), u_invProj);
-        // fix 229: tangan / benda yang dipegang bukan sumber cahaya dunia (panjang di ruang view = blok)
-        if (length(S) < SSPT_HAND_DIST && length(P) > SSPT_HAND_DIST) continue;
-        float behind = length(q) - length(S);
-        if (behind > 0.02 && behind < SSPT_THICK + SSPT_THICK_GROW * t) {
-            // GI (z) hampir penuh sampai sepertiga jangkauan lalu memudar
-            float giW = 1.0 - smoothstep(0.35 * SSPT_DIST, SSPT_DIST, t);
-            // fix 229: muka yang membelakangi sinar (sisi balik dinding) tidak memberi cahaya = bocor
-            giW *= 1.0 - smoothstep(-0.1, 0.15, dot(octToNdirSnorm(texture(s_GbufferNormal, s.xy).rg), dirW));
-            return vec4(s.xy, giW, -3.0);   // w < -1.5 = texel GI
-        }
-    }
-    return miss;
-}
-#endif
-
 out vec4 fragData0;
 
 void main() {
@@ -349,12 +280,10 @@ void main() {
 
     uvec4 data16 = texelFetch(s_GbufferRoughness, ivec2(vec2(textureSize(s_GbufferRoughness, 0)) * uv), 0) & 0xFFFFu;
     float roughness = float(data16.r >> 8) / 255.0;
-#if SSPT_ENABLED
-    if (roughness >= SSPT_ROUGH_MIN) {
-        fragData0 = ssptTrace(uv);
+    if (roughness >= SSR_ROUGH_MAX) {
+        fragData0.w = -2.0;
         return;
     }
-#endif
     if (roughness > SSRRoughnessCutoffParams.x) return;
 
     int binarySteps = max(int(SSRRayMarchingParams.w), SSR_REFINE_MIN);
@@ -488,67 +417,12 @@ void main() {
 
 #if SSR_GET_REFLECTED_COLOR_PASS
     vec4 hitData = texture(s_InputTexture, v_texcoord0);
-#if SSPT_ENABLED
-    if (hitData.w < -1.5) {
-        // fix 230: blur tahap 1 (3x3, sadar bidang + normal). Tahap 2 ada di DeferredIndirectSpecular.
-        float gd = sampleDepth(s_GbufferDepth, v_texcoord0);
-        vec3 Pc = projToView(vec3(v_texcoord0 / ViewportScale.xy * 2.0 - 1.0, gd), u_invProj);
-        vec3 nW = octToNdirSnorm(texture(s_GbufferNormal, v_texcoord0).rg);
-        vec3 nV = normalize((u_view * vec4(nW, 0.0)).xyz);
-        vec4 tap[9];
-        float tw[9];
-        vec4 mean = vec4(0.0);
-        float wsum = 0.0;
-        for (int k = 0; k < 9; k++) {
-            vec2 tuv = v_texcoord0 + vec2(float(k % 3 - 1), float(k / 3 - 1)) * ScreenSize.zw;
-            vec4 h = texture(s_InputTexture, tuv);
-            float w = 0.0;
-            tap[k] = vec4(0.0);
-            if (h.w < -1.5) {
-                vec3 Pt = projToView(vec3(tuv / ViewportScale.xy * 2.0 - 1.0, sampleDepth(s_GbufferDepth, tuv)), u_invProj);
-                w = exp(-abs(dot(Pt - Pc, nV)) / (0.04 + 0.004 * length(Pc)))
-                    * pow(max(dot(nW, octToNdirSnorm(texture(s_GbufferNormal, tuv).rg)), 0.0), 8.0);
-                tap[k] = ssptSample(h);
-            }
-            tw[k] = w;
-            mean += tap[k] * w;
-            wsum += w;
-        }
-        mean = wsum > 1e-4 ? mean / wsum : ssptSample(hitData);
-        // titik yang jauh lebih terang dari sekitarnya dibatasi (bercak terang)
-        float limit = 2.5 * luminance(mean.rgb) + 0.02;
-        vec4 cur = vec4(0.0);
-        vec4 m2 = vec4(0.0);
-        for (int k = 0; k < 9; k++) {
-            vec4 v = tap[k];
-            v.rgb *= min(1.0, limit / max(luminance(v.rgb), 1e-4));
-            cur += v * tw[k];
-            m2 += v * v * tw[k];
-        }
-        if (wsum > 1e-4) { cur /= wsum; m2 /= wsum; } else { cur = mean; m2 = mean * mean; }
-        vec4 sigma = sqrt(max(m2 - cur * cur, vec4(0.0)));
-        vec2 gPrev = getPreviousUV(vec3(v_texcoord0 / ViewportScale.xy * 2.0 - 1.0, gd));
-        if (SSRTemporalAccumulationParams.x > 0.0 && all(greaterThan(gPrev, vec2(0.0))) && all(lessThan(gPrev, vec2(1.0)))) {
-            vec4 h = ssrSan(texture(s_PreviousReflectionBuffer, gPrev * ViewportScale.zw));
-            // history dijepit ke rentang sekitar frame ini: cahaya lama / milik permukaan lain tidak bisa tertinggal
-            // fix 252: kalau cahaya berubah jauh di luar noise frame ini (obor dipasang / dicabut), riwayat cepat diganti
-            float delta = abs(luminance(h.rgb) - luminance(cur.rgb)) / (2.0 * luminance(sigma.rgb) + 0.05);
-            // fix 264: beda warna besar (mis. keluar dari air: history biru) = history dibuang
-            // selisih dalam batas noise frame ini tidak dianggap perubahan (supaya GI tidak berkedip)
-            float beda = max(length(h.rgb - cur.rgb) - 2.0 * length(sigma.rgb), 0.0) / (max(luminance(h.rgb), luminance(cur.rgb)) + 0.02);
-            h = clamp(h, cur - 1.25 * sigma - vec4(0.01), cur + 1.25 * sigma + vec4(0.01));
-            float move = length((gPrev - v_texcoord0 / ViewportScale.xy) * ScreenSize.xy);
-            float alpha = mix(0.10, 0.60, smoothstep(0.2, 2.0, move));
-            alpha = mix(alpha, 0.60, smoothstep(0.8, 2.0, delta));
-            cur = mix(h, cur, mix(alpha, 1.0, smoothstep(0.4, 1.0, beda)));
-        }
-        fragData0 = ssrSan(max(cur, vec4(0.0)));
+    if (hitData.w < -1.5) {   // piksel kasar: tanpa pantulan
+        fragData0 = vec4(0.0);
         return;
     }
-#endif
     vec4 refl = ssrSan(ssrGapResolve(hitData));
-    // fix 265: SSR tanpa temporal, hanya GI yang memakai history
-    fragData0 = ssrSan(refl);
+    fragData0 = refl;   // fix 265: tanpa temporal
 #endif
 }
 #endif

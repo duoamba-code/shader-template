@@ -366,23 +366,7 @@ bool isOverworld(float val) { return !(val >= 0.2 && val < 0.4); }
 #define END_SKY_COLOR vec3(0.004, 0.002, 0.007)
 #include "nether_fog.glsl"
 
-// ---- fix 222: SSPT (GI warna + oklusi) di pass SSR ----
-#define SSPT_ENABLED 1
-#define SSPT_ROUGH_MIN 0.60     // piksel sekasar ini atau lebih = MELACAK GI (satu sinar per texel); di bawahnya tetap SSR. Piksel lebih halus meminjam GI dari texel GI di sekitarnya
-#define SSPT_STEPS 16
-#define SSPT_DIST 24.0          // fix 225: jangkauan GI (blok). Langkah rapat di dekat, renggang di jauh (kuadrat), ketebalan benda ikut membesar menurut jarak
-#define SSPT_HAND_DIST 1.0      // hit lebih dekat dari ini ke kamera diabaikan (tangan)
-#define SSPT_THICK 0.35         // tebal benda di layar di dekat kamera (blok)
-#define SSPT_THICK_GROW 0.04    // + ini x jarak sinar (blok): hit jauh diterima lebih longgar (GI itu frekuensi rendah)
-#define SSPT_MAX_VIEW 96.0      // piksel lebih jauh dari ini (blok) tanpa GI
-#define SSPT_GI_SATURATION 0.65 // kepekatan warna cahaya pantul (1 = asli, kecil = lebih netral)
-#define SSPT_GI_RECEIVER_TINT 0.65 // seberapa kuat warna permukaan penerima mewarnai GI (1 = penuh: krem x krem = kemerahan)
-#define SSPT_GI_LIMIT 1.8      // batas lembut terang GI
-#define SSPT_SPREAD 10.0        // fix 247: radius sebar GI (texel); naik = lebih halus, terlalu besar = berbintik
-#define SSPT_GI_STRENGTH 1.8    // pantulan warna (1 = fisik: rata-rata radiansi hit x albedo)
-#define SSPT_DEBUG 0            // 1 = tambah GI mentah, 2 = tambah oklusi (putih = tertutup)
-
-// sky bounce: dipakai pass indirect untuk sinar SSPT yang tidak mengenai apa pun
+// sky bounce: dipakai pass indirect (DeferredIndirectSpecular)
 vec3 calcSkyBounce(vec3 scatterColor, float skyLightmap, vec3 normal) {
     float reach = skyLightmap * smoothstep(0.0, 0.5, skyLightmap);
     float down = mix(0.5 - 0.5 * normal.y, 1.0, SKY_BOUNCE_FILL);

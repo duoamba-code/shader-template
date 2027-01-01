@@ -135,10 +135,24 @@ float waterCausticSlope(vec2 cu, float t, float fw, float contrast, out vec2 slo
     return min(mix(1.0, r, fade * CAUSTIC_INTENSITY), CAUSTIC_MAX);
 }
 
-float waterCaustic(vec2 cu, float t, float fw, float contrast) {
-    vec2 slope;
-    return waterCausticSlope(cu, t, fw, contrast, slope);
+// fix 267: pola dari tekstur (rand.png layer 12, tools/buat_caustic.py): garis terang tipis, di antaranya teduh
+float causticTile(vec2 uv) {
+    vec2 p = fract(uv) * 512.0 - 0.5;
+    ivec2 i = ivec2(floor(p));
+    vec2 f = p - floor(p);
+    float a = texelFetch(s_CausticsTexture, ivec3((i + ivec2(512, 512)) & 511, 12), 0).r;
+    float b = texelFetch(s_CausticsTexture, ivec3((i + ivec2(513, 512)) & 511, 12), 0).r;
+    float c = texelFetch(s_CausticsTexture, ivec3((i + ivec2(512, 513)) & 511, 12), 0).r;
+    float d = texelFetch(s_CausticsTexture, ivec3((i + ivec2(513, 513)) & 511, 12), 0).r;
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
-
+float waterCaustic(vec2 cu, float t, float fw, float contrast) {
+    vec2 wob = 0.25 * vec2(sin(cu.y * 0.9 + t * 1.1), sin(cu.x * 0.8 - t * 0.9));
+    float a = causticTile((cu + wob) / 9.0 + t * vec2(0.012, 0.007));
+    float b = causticTile((cu.yx - wob) / 7.3 - t * vec2(0.009, 0.014));
+    float r = min(0.45 + 6.0 * min(a, b), 4.0);   // rata-rata sekitar 1
+    float fade = 1.0 - smoothstep(0.05, 0.25, fw);
+    return mix(1.0, r, fade * clamp(contrast, 0.0, 1.0));
+}
 
 #endif

@@ -166,7 +166,8 @@ void main() {
             // (+ 0.1) yang lolos; dilihat dari luar (dasar air): 1 + caustic.
             if (waterBodyMask < 1.0) {
                 // caustic Gerstner (kode shader sebelumnya): rata-rata 1, pola di piksel itu sendiri, memudar dengan jarak
-                float caustic = waterCaustic((worldPos - WorldOrigin.xyz).xz, Time.x, length(worldPos) * 0.0015, CAUSTIC_CONTRAST);
+                vec3 cw = worldPos - WorldOrigin.xyz;   // diproyeksikan searah matahari, jadi dinding tidak bergaris tegak
+                float caustic = waterCaustic(cw.xz - lightDir.xz / max(lightDir.y, 0.3) * cw.y, Time.x, length(worldPos) * 0.0015, CAUSTIC_CONTRAST);
                 direct *= (FogAndDistanceControl.r < EPS_4) ? caustic + 0.1 : caustic + 1.0;
 #if CAUSTIC_DEBUG
                 direct = vec3(caustic) * 0.3;   // pola caustic saja (badan air)
@@ -358,11 +359,15 @@ out vec4 fragData0;
 #if GFOG_ENABLED
 // ---- 4 pengatur utama ----
 #define GFOG_DENSITY 0.012     // ketebalan (0.006 tipis, 0.02 tebal)
-#define GFOG_MAX_OPACITY 0.6   // batas tutupan: dunia tidak pernah hilang di balik kabut
+#define GFOG_MAX_OPACITY 0.8   // batas tutupan: dunia tidak pernah hilang di balik kabut
 #define GFOG_CLEAR_DIST 40.0   // blok: di dekat pemain kabut masih bening, penuh mulai jarak ini
-#define GFOG_BASE_Y 62.0       // Y dunia: tinggi permukaan tempat kabut berada
+#define GFOG_BASE_Y SEA_LEVEL_Y   // acuan fisika: muka laut, tempat udara dingin lembap berkumpul
 #define GFOG_TIME 0.3          // tambahan pagi / sore / malam (0 = sama sepanjang hari, 1 = seperti dulu)
-#define GFOG_FALLOFF 4.0       // blok: tinggi skala
+#define GFOG_H_MORNING 6.0     // blok: tinggi skala saat matahari rendah / malam (lapisan inversi dangkal, pekat)
+#define GFOG_H_NOON 28.0       // blok: siang, udara teraduk naik sehingga lapisan tinggi dan tipis
+#define GFOG_H_RAIN 40.0
+#define GFOG_COLUMN 8.0        // isi kolom air tetap: kepadatan = GFOG_DENSITY * COLUMN / H
+#define GFOG_SKY_DIST 4000.0   // blok: jarak sinar langit
 #define GFOG_VAR 0.8525        // 0 = rata, 1 = penuh variasi noise
 #define GFOG_PERIOD 96.0       // blok: panjang ulang noise (besar = gumpalan besar)
 #define GFOG_SPEED 1.0
@@ -370,11 +375,10 @@ out vec4 fragData0;
 #define GFOG_AMB 0.6105
 #define GFOG_G 0.65
 #define GFOG_RAIN 0.015
-#define GFOG_MAX_DIST 192.0
+#define GFOG_MAX_DIST 96.0    // blok: sampai sini dihitung bertahap (noise + bayangan), sisanya analitik
 #define GFOG_STEPS 12
 #define GFOG_SHADE 0.06        // sisa kabut di udara teduh
 #define GFOG_LAYER 4           // layer noise di textures/rand.png
-#define GFOG_CUT 0.0183        // exp(-4): puncak lapisan = BASE + 4 x FALLOFF, turun mulus ke nol
 
 // noise 48^3 berulang: irisan 50x50 di atlas, 2 gather per sampel
 float gfSlice(float k, vec2 c, vec2 f) {
@@ -387,8 +391,14 @@ float gfNoise(vec3 q) {   // q dalam satuan periode
     vec3 i = floor(p), f = p - i, c = mod(i, 48.0);
     return mix(gfSlice(c.z, c.xy, f.xy), gfSlice(mod(c.z + 1.0, 48.0), c.xy, f.xy), f.z);
 }
-float gfProfile(float y) {
-    return max(exp(-max(y - GFOG_BASE_Y, 0.0) / GFOG_FALLOFF) - GFOG_CUT, 0.0) / (1.0 - GFOG_CUT);
+// atmosfer eksponensial: rho(y) = exp(-max(y - muka laut, 0) / H), tanpa batas atas
+float gfProfile(float y, float H) { return exp(-max(y - GFOG_BASE_Y, 0.0) / H); }
+float gfPrim(float h, float H) { return h < 0.0 ? h : H * (1.0 - exp(-h / H)); }
+// integral tepat rho sepanjang sinar dari a sampai b
+float gfColumn(float camY, float ry, float a, float b, float H) {
+    float ha = camY - GFOG_BASE_Y + ry * a, hb = camY - GFOG_BASE_Y + ry * b;
+    if (abs(hb - ha) < 0.05) return (b - a) * exp(-max(0.5 * (ha + hb), 0.0) / H);
+    return (gfPrim(hb, H) - gfPrim(ha, H)) / ry;
 }
 float gfDensity(vec3 w, float h) {
     vec3 q = w + vec3(0.9, 0.0, 0.4) * clTime() * GFOG_SPEED;
@@ -401,47 +411,55 @@ float gfDensity(vec3 w, float h) {
 vec3 groundFog(vec3 color, vec3 rd, float d, vec2 fragCoord) {
     float open = 1.0 - volIndoor();   // tidak ada kabut tanah di ruangan / gua
     if (open <= 0.0) return color;
-    float camY = -WorldOrigin.y, top = GFOG_BASE_Y + GFOG_FALLOFF * 4.0;
-    float t0 = 0.0, t1 = min(d, GFOG_MAX_DIST);
-    if (camY > top) {
-        if (rd.y >= -1e-4) return color;
-        t0 = (top - camY) / rd.y;
-    } else if (rd.y > 1e-4) {
-        t1 = min(t1, (top - camY) / rd.y);
-    }
-    if (t1 <= t0) return color;
-
+    float camY = -WorldOrigin.y;
+    float H = mix(mix(GFOG_H_MORNING, GFOG_H_NOON, smoothstep(0.05, 0.7, gLig.y)), GFOG_H_RAIN, gWet);
+    float t1 = min(d, GFOG_MAX_DIST);
     bool moon = gLig.y < 0.0;
     vec3 ld = moon ? -gLig : gLig;
     vec3 sunC = 10.0 * skySunTrans(ld) * smoothstep(0.0, 0.1, ld.y) * (moon ? ATM_MOON_TINT * 0.024 : vec3(1.0)) * (1.0 - teduh());
     vec3 amb = (skyIrradiance(gLig) * INV_PI + vec3(0.003, 0.004, 0.007)) * GFOG_AMB * (1.0 - 0.45 * teduh());
     float phase = mix(atmHG(dot(rd, ld), GFOG_G), atmHG(dot(rd, ld), -0.15), 0.25);
-    float k = (GFOG_DENSITY * mix(1.0, hazeTime(), GFOG_TIME) + GFOG_RAIN * gWet) * open;
+    float k = (GFOG_DENSITY * mix(1.0, hazeTime(), GFOG_TIME) + GFOG_RAIN * gWet) * open * GFOG_COLUMN / H;
     float jit = volJitter(fragCoord, SubPixelOffset);
 
     float T = 1.0;
     vec3 L = vec3(0.0);
     for (int i = 0; i < GFOG_STEPS; i++) {
         float u = float(i) / float(GFOG_STEPS), v = float(i + 1) / float(GFOG_STEPS);
-        float a = (t1 - t0) * u * (0.3 + 0.7 * u), b = (t1 - t0) * v * (0.3 + 0.7 * v);
-        vec3 p = rd * (t0 + mix(a, b, jit));
+        float a = t1 * u * (0.3 + 0.7 * u), b = t1 * v * (0.3 + 0.7 * v);
+        vec3 p = rd * mix(a, b, jit);
         vec3 w = p - WorldOrigin.xyz;
-        float h = gfProfile(w.y);
-        float full = h > 0.0 ? gfDensity(w, h) * k * (1.0 - smoothstep(0.75, 1.0, length(p) / GFOG_MAX_DIST)) * smoothstep(0.2 * GFOG_CLEAR_DIST, GFOG_CLEAR_DIST, length(p)) : 0.0;
+        float h = gfProfile(w.y, H);
+        // noise memudar ke rata-rata sebelum bagian analitik, jadi tidak ada batas
+        float full = mix(gfDensity(w, h), h, smoothstep(0.5, 1.0, length(p) / GFOG_MAX_DIST)) * k * smoothstep(0.2 * GFOG_CLEAR_DIST, GFOG_CLEAR_DIST, length(p));
         if (full * (b - a) < 0.001) continue;   // sela bening: bayangan tidak perlu dibaca
         float vis = volShadow(p);
         float s = full * mix(1.0, mix(GFOG_SHADE, 1.0, vis), smoothstep(0.02, 0.12, ld.y) * (1.0 - gWet));
-        float od = full * GFOG_FALLOFF / max(ld.y, 0.12);
+        float od = full * H / max(ld.y, 0.12);
         vec3 S = sunC * GFOG_SUN * (vis * exp(-od) * phase + 0.3 * exp(-od * 0.25) / (4.0 * PI)) + amb;
         float st = exp(-s * (b - a));
         L += S * T * (1.0 - st);
         T *= st;
         if (T < 0.005) break;
     }
+    // sisa jalur sampai benda / langit: integral analitik
+    float jauh = 0.0;
+    if (d > t1) {
+        float od = k * H * gfProfile(camY + rd.y * t1, H) / max(ld.y, 0.12);
+        vec3 S = sunC * GFOG_SUN * (exp(-od) * phase + 0.3 * exp(-od * 0.25) / (4.0 * PI)) + amb;
+        float st = exp(-k * gfColumn(camY, rd.y, t1, d, H));
+        jauh = T * (1.0 - st);
+        L += S * jauh;
+        T *= st;
+    }
     float alpha = 1.0 - T;
     if (alpha <= 1e-4) return color;
     float capped = GFOG_MAX_OPACITY * (1.0 - exp(-alpha / GFOG_MAX_OPACITY));   // mendekati batas dengan halus
-    return color * (1.0 - capped) + atmRainFog(L, gWet) * SKY_BRIGHT * (capped / alpha);
+    vec3 kabut = atmRainFog(L, gWet) * SKY_BRIGHT / alpha;
+    // kabut jauh mengambil warna langit horizon, supaya laut / bukit dan langit menyatu
+    vec3 horizon = calcSkyColor(normalize(vec3(rd.x, max(rd.y, 0.02), rd.z)));
+    kabut = mix(kabut, horizon, clamp(jauh / alpha, 0.0, 1.0) * (1.0 - teduh()));
+    return mix(color, kabut, capped);
 }
 #endif
 
@@ -778,6 +796,7 @@ void main() {
         if (uwWater) {
             float rayDepth = hasGeo ? abs((u_view * vec4(worldPos, 1.0)).z) : VolumeNearFar.y;
             outColor += froxelWaterRays(v_projPos * 0.5 + 0.5, rayDepth, viewDir);
+            if (uwCam) outColor += waterSunGlow(viewDir, hasGeo ? dist : 200.0);
             outColor = max(outColor, vec3(0.0));
         }
 #if VOL_ENABLED
@@ -808,7 +827,7 @@ void main() {
         }
 #endif
 #if GFOG_ENABLED
-        if (!uwCam) outColor = groundFog(outColor, viewDir, hasGeo ? dist : GFOG_MAX_DIST, gl_FragCoord.xy);
+        if (!uwCam) outColor = groundFog(outColor, viewDir, hasGeo ? mix(dist, GFOG_SKY_DIST, skyEdge) : GFOG_SKY_DIST, gl_FragCoord.xy);
 #endif
     }
 

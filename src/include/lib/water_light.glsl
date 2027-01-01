@@ -45,6 +45,20 @@ vec3 froxelWaterRays(vec2 uv, float viewDepth, vec3 dir) {
     return coef * (g * UW_BRIGHT * WATER_SHAFT_STRENGTH * (1.0 - gWet));
 }
 
+// fix 266 / 267: pendar matahari bawah air: inti lembut saja (tanpa halo), ikut arah matahari yang dibiaskan
+#define UW_SUNGLOW 0.28          // kekuatan (0 = mati)
+vec3 waterSunGlow(vec3 rd, float d) {
+    if (gLig.y <= 0.0) return vec3(0.0);
+    vec2 hz = gLig.xz / WATER_IOR;
+    vec3 sw = vec3(hz.x, sqrt(1.0 - dot(hz, hz)), hz.y);
+    float x = 1.0 - clamp(dot(rd, sw), -1.0, 1.0);
+    float lobe = 0.9 * exp(-x * 60.0);
+    vec3 E = 10.0 * skySunTrans(gLig) * exp(-WATER_A * (UW_TINT_DEPTH + waterEyeDepth()));
+    E = mix(E, vec3(luminance(E)), 0.25);
+    // benda dekat menutupi pendar di belakangnya
+    return E * (lobe * UW_SUNGLOW * (1.0 - exp(-d / 10.0)) * waterEye() * (1.0 - gWet));
+}
+
 // ---- fix 216: hamburan tunggal di debu / aerosol dekat kamera (berkas cahaya) ------------------------------------------
 // L = E_matahari x fase x sigma x integral(terlihat matahari) ds x transmitansi rata-rata. Satuannya sama dengan cahaya
 // permukaan (matahari = 10) dan ditambahkan SEBELUM eksposur, jadi otomatis ikut adaptasi mata.

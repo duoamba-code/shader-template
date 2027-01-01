@@ -49,6 +49,8 @@ uniform vec4 SSRTemporalAccumulationParams;
 uniform vec4 CameraData;
 uniform vec4 ScreenSize;
 uniform vec4 ViewportScale;
+uniform vec4 WorldOrigin;
+uniform vec4 ViewPositionAndTime;   // w = waktu; kalau engine tidak mengisinya, noise hanya berputar dari jitter
 
 SAMPLER2D(s_GbufferDepth);
 SAMPLER2D(s_GbufferNormal);
@@ -68,7 +70,8 @@ vec4 ssrSan(vec4 v) { return vec4(san(v.xyz), san(v.w)); }
 vec2 getPreviousUV(vec3 ndc) {
     vec3 viewPos = projToView(ndc, u_invProj);
     vec3 worldPos = (u_invView * vec4(viewPos, 1.0)).xyz;
-    vec4 prevClipPos = u_prevViewProj * vec4(worldPos, 1.0);
+    // fix 267: perpindahan kamera ikut dihitung (sama dengan prepass); tanpanya history tertarik saat berjalan
+    vec4 prevClipPos = u_prevViewProj * vec4(worldPos - u_prevWorldPosOffset.xyz, 1.0);
     if (!(prevClipPos.w > 1e-5)) return vec2(-1.0);
     vec3 prevNdc = prevClipPos.xyz / prevClipPos.w;
     return prevNdc.xy * 0.5 + 0.5;
@@ -294,8 +297,11 @@ vec4 ssptTrace(vec2 uv) {
     ivec2 sub = ip - cell * 3;
     float idx = float(sub.x + 3 * sub.y);
     // putaran per blok (acak, tetap) + putaran per frame (dari jitter proyeksi kalau ada: menambah sampel dari waktu ke waktu)
-    float frame = fract(u_proj[2][0] * 4096.0 + u_proj[2][1] * 2731.0);
-    float rot = (fract(52.9829189 * fract(dot(vec2(cell), vec2(0.06711056, 0.00583715)))) + frame) * 6.2831853;
+    float frame = fract(u_proj[2][0] * 4096.0 + u_proj[2][1] * 2731.0 + floor(ViewPositionAndTime.w * 30.0) * 0.6180340);
+    // fix 267: acak menempel di permukaan (posisi dunia, sel 1/4 blok), bukan di layar
+    vec3 wp = floor(((u_invView * vec4(P, 1.0)).xyz - WorldOrigin.xyz + n * 0.05) * 4.0);
+    wp = mod(wp, 289.0);
+    float rot = (fract(52.9829189 * fract(dot(wp, vec3(0.06711056, 0.00583715, 0.03141592)))) + frame) * 6.2831853;
     float rr = sqrt((idx + 0.5) / 9.0);                 // cakram berbobot cosinus
     float ph = idx * 2.3999632 + rot;                   // sudut emas
     vec3 local = vec3(rr * cos(ph), rr * sin(ph), sqrt(max(1.0 - rr * rr, 0.0)));

@@ -7,6 +7,7 @@
 #include "caustics_atlas.glsl"
 #include "fog.glsl"
 
+#define SKY_MIE_SQUASH 5.0       // pendar matahari di bawah horizon dipendekkan sekian kali (1 = seperti dulu)
 #define SKY_FLOOR_Y 0.025        // hanya gradasi paling bawah yang diangkat ke tinggi ini (-1 = mati)
 #define ATM_STARS 1              // 0 = tanpa bintang prosedural
 #define SUN_DISC_BRIGHT 100.0
@@ -47,7 +48,10 @@ vec3 calcSkyColor(vec3 dir) {
     hz = sz * ca + side * sqrt(max(1.0 - ca * ca, 0.0));
     float my = mix(liftY, n.y, space);
     vec3 m3 = vec3(hz.x * sqrt(max(1.0 - my * my, 0.0)), my, hz.y * sqrt(max(1.0 - my * my, 0.0)));
-    gPhaseRd = n;    // cahaya Mie mengikuti sudut asli ke matahari (bulat, tidak tertarik ke bawah)
+    // fix 278: di bawah horizon warna dasarnya tetap sepanjang jalur horizon, jadi pendar Mie saat senja memanjang ke
+    // bawah seperti corong. Untuk FASE saja, arah di bawah horizon "didorong" lebih jauh dari matahari (pendar cepat habis).
+    float turun = min(n.y - lo, 0.0) * (1.0 - space);
+    gPhaseRd = normalize(vec3(n.x, n.y + turun * (SKY_MIE_SQUASH - 1.0), n.z));
     vec3 c = atmosMarch(h, m3, gLig, 1e9, SPACE_STEPS, T, tg);
     if (tg >= 0.0) c += T * atmGround(m3, gLig) * (1.0 - space);
     float m = moonWeight(gLig);

@@ -99,7 +99,6 @@ USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 #include "lib/ambient.glsl"
 #include "lib/water_wave.glsl"
 #include "lib/rsm.glsl"
-#include "lib/rsm_pack.glsl"
 
 layout(location = 1) flat in vec3 v_scatterColor;
 layout(location = 2) flat in vec3 v_absorbColor;
@@ -181,7 +180,12 @@ void main() {
             // RSM mentah (bernoise) ke SpecularLighting.gb; blur + albedo di pass SurfaceRadiance.
             // Gerbang skylight: RSM tidak menguji oklusi, jadi tidak boleh bocor ke gua.
             float rsmGate = smoothstep(0.35, 0.85, skyLightmap);
-            if (rsmGate > 0.0) fragData1.gb = rsmPack(san(rsmIndirect(worldPos, nGeo, v_absorbColor, gl_FragCoord.xy)) * rsmGate);
+            // fix 278: RSM disimpan sebagai warna biasa (r = 1 + merah, g, b). Kode kroma lama rusak (ungu) kalau buffer
+            // berpresisi rendah atau ditambah pass lain. r >= 1 tetap berarti "bukan air" untuk waterBodyAt.
+            if (rsmGate > 0.0 && waterBodyMask >= 1.0) {
+                vec3 rsm = clamp(san(rsmIndirect(worldPos, nGeo, v_absorbColor, gl_FragCoord.xy)) * rsmGate, vec3(0.0), vec3(4.0));
+                fragData1.rgb = vec3(1.0 + rsm.r, rsm.g, rsm.b);
+            }
 #endif
 
             // shadow x Lambert on the sky ambient: the ambient pass adds the full sky ambient,
@@ -358,7 +362,6 @@ SAMPLER2DARRAY(s_ScatteringBuffer);
 #include "lib/clouds.glsl"
 #include "lib/water_light.glsl"
 #include "lib/rain_wet.glsl"
-#include "lib/rsm_pack.glsl"
 
 layout(location = 3) in vec2 v_projPos;
 layout(location = 0) in vec2 v_texcoord0;
@@ -493,7 +496,8 @@ vec3 rsmBlur(vec2 uv, vec3 P, vec3 N) {
             vec3 Q = projToWorld(vec3(ssrUvToNdc(tuv), d), u_invViewProj);
             vec3 Nq = octToNdirSnorm(texture(s_Normal, tuv).rg);
             float w = (1.0 - smoothstep(tol, 3.0 * tol, abs(dot(Q - P, N)))) * pow(max(dot(N, Nq), 0.0), 4.0) + 1e-4;
-            sum += rsmUnpack(texelFetch(s_SpecularLighting, p, 0).gb) * w;
+            vec3 t = texelFetch(s_SpecularLighting, p, 0).rgb;
+            if (t.r >= 1.0) sum += max(vec3(t.r - 1.0, t.g, t.b), vec3(0.0)) * w;
             wsum += w;
         }
     }

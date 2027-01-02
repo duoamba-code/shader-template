@@ -86,25 +86,70 @@ vec4 volDust(float path, float viewDepth, vec3 dir) {
     return vec4(light * (max(san(path), 0.0) * sigma * avgT * (1.0 - gWet)), T);
 }
 
-// hamburan udara dari froxel (rumus sama dengan pass akhir). rgb = cahaya, a = transmitansi
+// ---- fix 283: hamburan aerosol. S = matahari x fase Mie + langit di arah pandang; hasil = warna * T + S x (1 - T) ----
+// Suku ambient = warna langit, jadi benda yang sangat jauh menuju warna langit yang sama (menyatu)
+float aerPhase(float mu) { return mix(atmHG(mu, -0.2), atmHG(mu, 0.76), 0.85); }
+
+// matahari / bulan yang dihamburkan. dist (blok) < 0 = langit; benda memakai pengaman atmGeoMu
+vec3 aerSunLight(vec3 dir, float dist) {
+    float hKm = max(gCamAlt, 1.0) * 0.001;
+    float mu = dot(dir, gLig), muM = -mu;
+    if (dist >= 0.0) {
+        float km = dist * BLOCK_METERS * 0.001;
+        mu = atmGeoMu(mu, km);
+        muM = atmGeoMu(muM, km);
+    }
+    vec3 L = 10.0 * atmSunT(hKm, gLig.y) * sunFade(gLig) * aerPhase(mu);
+    float mw = moonWeight(gLig);
+    if (mw > 0.0) L += mw * ATM_MOON_TINT * 10.0 * atmSunT(hKm, -gLig.y) * aerPhase(muM);
+    return L * (1.0 - 0.9 * gWet) * SKY_BRIGHT;
+}
+
+// integral exp(-max(y - dasar, 0) / H) sepanjang sinar dari a sampai b (y relatif dasar)
+float aerPrim(float h, float H) { return h < 0.0 ? h : H * (1.0 - exp(-h / H)); }
+float aerColumn(float y0, float ry, float a, float b, float H) {
+    float ha = y0 + ry * a, hb = y0 + ry * b;
+    if (abs(hb - ha) < 0.05) return (b - a) * exp(-max(0.5 * (ha + hb), 0.0) / H);
+    return (aerPrim(hb, H) - aerPrim(ha, H)) / ry;
+}
+
+// bagian analitik dari t0 (ujung froxel) sampai t1. rgb = cahaya, a = transmitansi
+vec4 aerFar(vec3 dir, float t0, float t1, bool isSky, vec3 sky) {
+    t1 = min(t1, AER_MAX_DIST);
+    float open = 1.0 - volIndoor();
+    if (t1 <= t0 || open <= 0.0) return vec4(0.0, 0.0, 0.0, 1.0);
+    float camY = -WorldOrigin.y;
+    float H = aerH(gLig.y);
+    float ry = isSky ? max(dir.y, 0.0) : dir.y;   // langit di bawah horizon: jalur tidak memanjang ke bawah
+    float tau = aerBeta(AER_BASE_Y, gLig.y) * aerColumn(camY - AER_BASE_Y, ry, t0, t1, H) * (1.0 - gWet) * open;
+    float T = exp(-tau);
+    float vis = aerSunSelf(camY + ry * t0, gLig.y);
+#if CLOUD_ENABLED
+    vis *= cloudSunTransmittance(vec3(0.0), gLig);
+#endif
+    return vec4((aerSunLight(dir, isSky ? -1.0 : t1) * vis + sky) * (1.0 - T), T);
+}
+
+// bagian froxel (bayangan shadow map + awan ada di kanal r). rgb = cahaya, a = transmitansi
+vec4 aerNear(vec4 fog, vec3 dir, float dist, vec3 sky) {
+    float media = clamp(1.0 - san(fog.a), 0.0, 1.0);
+    float lit = clamp(san(fog.r), 0.0, media);
+    float open = 1.0 - volIndoor();
+    vec3 S = (aerSunLight(dir, dist) * (lit * VOL_SHAFT_BOOST) + sky * media) * open;
+    return vec4(S, 1.0 - media * open);
+}
+
+// udara sampai permukaan air: froxel di depan, analitik di belakangnya
 vec4 froxelAir(vec2 uv, float viewDepth, vec3 dir, float dist, float keep) {
     float w = clamp((viewDepth - VolumeNearFar.x) / (VolumeNearFar.y - VolumeNearFar.x), 0.0, 1.0);
     vec4 fog = sampleVolume(s_ScatteringBuffer, vec3(uv, linearToLogDepth(w)), VolumeDimensions.z);
-    float media = clamp(1.0 - san(fog.a), 0.0, 1.0);
-    float lit = clamp(san(fog.r), 0.0, media);
-    float ambAmt = hazeFroxel(lit, media, hazeTime());
-    float hKm = max(gCamAlt, 1.0) * 0.001;
-    float mu = atmGeoMu(dot(dir, gLig), dist * BLOCK_METERS * 0.001);
-    vec3 light = 10.0 * atmSunT(hKm, gLig.y) * sunFade(gLig) * atmHG(mu, FOG_G) * (1.0 - 0.9 * gWet);
-    vec3 ambient = skyIrradiance(gLig) / (2.0 * PI);
-    float mw = moonWeight(gLig);
-    if (mw > 0.0) {
-        light += mw * ATM_MOON_TINT * 10.0 * atmSunT(hKm, -gLig.y) * atmHG(-mu, FOG_G);
-        ambient += mw * ATM_MOON_TINT * skyIrradiance(-gLig) / (2.0 * PI);
-    }
-    vec3 scatter = atmRainFog(light * (lit * VOL_SHAFT_BOOST) + ambient * ambAmt * (1.0 - volIndoor()), gWet) * SKY_BRIGHT;
+    vec3 sky = calcSkyColor(dir);
+    float t0 = VolumeNearFar.y / max(abs((u_view * vec4(dir, 0.0)).z), 0.2);
+    vec4 farA = aerFar(dir, t0, dist, false, sky);
+    vec4 nearA = aerNear(fog, dir, dist, sky);
+    vec4 air = vec4(nearA.rgb + farA.rgb * nearA.a, nearA.a * farA.a);
     vec4 dust = volDust(fog.b, viewDepth, dir);
-    return vec4((scatter * dust.a + dust.rgb) * keep, mix(1.0, (1.0 - media) * dust.a, keep));
+    return vec4((air.rgb * dust.a + dust.rgb) * keep, mix(1.0, air.a * dust.a, keep));
 }
 
 #endif

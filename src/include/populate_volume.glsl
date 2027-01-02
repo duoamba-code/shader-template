@@ -55,7 +55,10 @@ void main() {
         float slant = clamp(length(worldPos) / max(viewDepth, 0.1), 1.0, 3.0);
         float y = worldPos.y - WorldOrigin.y;
         float altM = max(y - SEA_LEVEL_Y, 0.0) * BLOCK_METERS;
-        float sigma = FOG_EXT_BASE * BLOCK_METERS * exp(-altM / FOG_HEIGHT) * slant;   // per blok
+        // fix 283: aerosol fisik + haze jauh, per blok
+        float sunY = normalize(SunDir.xyz).y;
+        float dry = 1.0 - rainAmount(1.0 - clamp(SunColor.r, 0.0, 1.0));
+        float sigma = (aerBeta(y, sunY) * dry + FOG_EXT_BASE * BLOCK_METERS * exp(-altM / FOG_HEIGHT)) * slant;
         float lit = clamp(imageLoad(s_CascadedShadowBuffer, xyz).r, 0.0, 1.0);
 #if FROXEL_CLOUD_SHADOW && CLOUD_ENABLED
         // fix 281: awan menghalangi cahaya froxel
@@ -68,7 +71,7 @@ void main() {
 #endif
         // fix 216: b = panjang jalur KENA MATAHARI dekat kamera (blok), untuk hamburan debu udara di pass akhir
         float dustPath = lit * slant * exp(-length(worldPos) / VOL_DUST_RANGE);
-        cell = vec4(sigma * lit, 0.0, dustPath, sigma);
+        cell = vec4(sigma * lit * aerSunSelf(y, sunY), 0.0, dustPath, sigma);   // r: bayangan x awan x redaman matahari
 
         // sel di badan air (deteksi sama dengan Mirai): r, a = 0; g = cahaya matahari di air
 #if TRANSPILE_TARGET__GLSL

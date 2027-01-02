@@ -226,8 +226,10 @@ void main() {
         float surfDepth = abs((u_view * vec4(pos, 1.0)).z);
         if (isUnderwaterFog()) {
             color += froxelWaterRays(v_projPos * 0.5 + 0.5, surfDepth, dir) * alpha;
-        } else if (volKeep > 0.0) {
-            vec4 air = froxelAir(v_projPos * 0.5 + 0.5, surfDepth, dir, dist, volKeep);
+        } else {
+            // fix 283: tanpa froxel tetap kena aerosol analitik, sama dengan daratan
+            vec4 air = volKeep > 0.0 ? froxelAir(v_projPos * 0.5 + 0.5, surfDepth, dir, dist, volKeep)
+                : aerFar(dir, 0.0, dist, false, calcSkyColor(dir));
             color = color * air.a + air.rgb;
             alpha = 1.0 - (1.0 - alpha) * air.a;
         }

@@ -55,6 +55,10 @@
 #define CLOUD_LOW_AWAY 0.246        // cahaya matahari pada awan yang jauh dari matahari saat rendah (kecil = tidak bocor)
 #define CLOUD_LOW_NEAR 0.598        // ... pada awan di sekitar matahari
 #define CLOUD_PHASE_MAX 2.745        // batas silver lining supaya tidak silau
+// fix 282: lobus Mie pada cahaya matahari / bulan langsung di awan
+#define CLOUD_MIE_G 0.80           // besar = pendar lebih sempit dan tajam di sekitar matahari
+#define CLOUD_MIE 0.35             // kekuatan (0 = mati)
+#define CLOUD_MIE_MAX 1.5          // batas supaya tidak silau
 #define CLOUD_AMBIENT_NIGHT vec3(0.012, 0.016, 0.028)
 #define CLOUD_SHADOW 4.6           // self shadow strength: higher = darker shaded side
 #define CLOUD_AIR 0.0000252         // fade into the sky with distance

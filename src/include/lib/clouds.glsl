@@ -134,7 +134,8 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
             float g = ok / (1.0 + od * 0.08);   // makin dalam, fase makin merata
             float ph = mix(atmHG(c, -0.35 * g), atmHG(c, 0.7 * g), 0.7);
             float Tr = 1.0 / (1.0 + od * ok);
-            direct += ow * Tr * (base + min(CLOUD_FORWARD * ph, CLOUD_PHASE_MAX));
+            float mie = min(CLOUD_MIE * atmHG(c, CLOUD_MIE_G * g), CLOUD_MIE_MAX);   // fix 282: makin dalam, makin merata
+            direct += ow * Tr * (base + min(CLOUD_FORWARD * ph, CLOUD_PHASE_MAX) + mie);
             lt += ow * Tr;
             ow *= 0.5; ok *= 0.5;
         }

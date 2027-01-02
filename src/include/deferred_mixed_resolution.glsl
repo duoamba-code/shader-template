@@ -845,30 +845,24 @@ void main() {
             outColor = max(outColor, vec3(0.0));
         }
 #if VOL_ENABLED
-        // froxel VANILLA: rgb = cahaya tersebar (satuan lux engine), a = transmitansi
-        if (froxelData && !uwCam && !wetGeo && (hasGeo || VOL_ON_SKY == 1)) {
-            float viewDepth = hasGeo ? abs((u_view * vec4(worldPos, 1.0)).z) : VolumeNearFar.y;
-            float w = clamp((viewDepth - VolumeNearFar.x) / (VolumeNearFar.y - VolumeNearFar.x), 0.0, 1.0);
-            vec4 fog = froxelDry(v_projPos * 0.5 + 0.5, linearToLogDepth(w));   // fix 181
-            // fix 207: froxel dari PopulateVolume sendiri. r = integral hamburan berbayangan, a = transmitansi; tanpa warna.
-            // r tidak pernah lebih besar dari 1 - a; jepitan ini juga membuat data asing (bin vanilla masih terpasang) tidak bisa meledak.
-            float media = clamp01(1.0 - san(fog.a));
-            float lit = clamp(san(fog.r), 0.0, media);
-            // fix 213: piksel langit (dan tepi yang melebur ke langit) memakai porsi haze yang sama dengan langit
-            float ambAmt = hazeFroxel(lit, media, hazeTime() * mix(1.0, HAZE_SKY_SHARE, hasGeo ? skyEdge : 1.0));
-            float tmaxKm = hasGeo ? dist * BLOCK_METERS * 0.001 : 1e9;
-            float hKm = max(gCamAlt, 1.0) * 0.001;
-            float mu = dot(viewDir, gLig);
-            if (hasGeo) mu = atmGeoMu(mu, tmaxKm);
-            vec3 light = 10.0 * atmSunT(hKm, gLig.y) * sunFade(gLig) * atmHG(mu, FOG_G) * (1.0 - 0.9 * gWet);
-            float mw = moonWeight(gLig);
-            if (mw > 0.0) light += mw * ATM_MOON_TINT * 10.0 * atmSunT(hKm, -gLig.y) * atmHG(-mu, FOG_G);
-            vec3 ambient = skyIrradiance(gLig) / (2.0 * PI);             // sama dengan suku sA di atmosMarch
-            if (mw > 0.0) ambient += mw * ATM_MOON_TINT * skyIrradiance(-gLig) / (2.0 * PI);
-            vec3 scatter = atmRainFog(light * (lit * VOL_SHAFT_BOOST) + ambient * ambAmt * (1.0 - volIndoor()), gWet) * SKY_BRIGHT;   // ambient langit tidak ada di ruangan
-            vec4 dust = volDust(fog.b, viewDepth, viewDir);
-            volFog = vec4((scatter * dust.a + dust.rgb) * volKeep, mix(1.0, (1.0 - media) * dust.a, volKeep));
-            outColor = max(san(outColor), vec3(0.0)) * volFog.a + volFog.rgb;
+        // fix 283: aerosol. Urutan dari belakang: bagian analitik jauh, lalu froxel di depannya
+        if (!uwCam && !wetGeo) {
+            vec3 aSky = calcSkyColor(viewDir);
+            bool isSky = !hasGeo;
+            bool useFroxel = froxelData && (hasGeo || VOL_ON_SKY == 1);
+            float t0 = useFroxel ? VolumeNearFar.y / max(abs((u_view * vec4(viewDir, 0.0)).z), 0.2) : 0.0;
+            vec4 farA = aerFar(viewDir, t0, isSky ? AER_MAX_DIST : dist, isSky, aSky);
+            vec3 farColor = outColor * farA.a + farA.rgb;
+            outColor = max(san(farColor), vec3(0.0));
+            if (useFroxel) {
+                float viewDepth = hasGeo ? abs((u_view * vec4(worldPos, 1.0)).z) : VolumeNearFar.y;
+                float w = clamp((viewDepth - VolumeNearFar.x) / (VolumeNearFar.y - VolumeNearFar.x), 0.0, 1.0);
+                vec4 fog = froxelDry(v_projPos * 0.5 + 0.5, linearToLogDepth(w));   // fix 181
+                vec4 nearA = aerNear(fog, viewDir, isSky ? -1.0 : dist, aSky);
+                vec4 dust = volDust(fog.b, viewDepth, viewDir);
+                volFog = vec4((nearA.rgb * dust.a + dust.rgb) * volKeep, mix(1.0, nearA.a * dust.a, volKeep));
+                outColor = outColor * volFog.a + volFog.rgb;
+            }
         }
 #endif
 #if GFOG_ENABLED

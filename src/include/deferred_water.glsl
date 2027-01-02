@@ -173,7 +173,9 @@ void main() {
             alpha = 1.0 - (1.0 - alpha) * nearDark;
         }
         color *= (1.0 - F);
-#if CLOUD_ENABLED
+// fix 285: awan pantulan dipindah ke DeferredIndirectSpecular (komposit penuh); 0 di sini supaya tidak dobel
+#define WATER_CLOUD_ADD_HERE 0
+#if CLOUD_ENABLED && WATER_CLOUD_ADD_HERE
         if (F * reflVis > 0.0 && isOverworld(FogSkyBlend.g)) {
             vec3 sky = calcAerialColor(R);
             vec3 withClouds = applyClouds(sky, pos, R, 1e6, gl_FragCoord.xy, vec2(0.0), CLOUD_REFL_STEPS, CLOUD_REFL_LSTEPS);

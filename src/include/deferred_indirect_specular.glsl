@@ -100,7 +100,13 @@ USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 #if SKY_REFL_ATLAS
 #include "lib/sky_view.glsl"
 #include "lib/pbr.glsl"
+#include "lib/clouds.glsl"      // fix 285: awan di pantulan (air + logam)
 #endif
+#define INDIRECT_REFL_CLOUDS 1       // fix 285: 0 = pantulan tanpa awan
+// fix 286: keyakinan SSR (tepi layar, ujung sinar, arah hadap, isian lubang) dulu langsung jadi OPASITAS pantulan logam.
+// Sekarang keyakinan di atas HI = pantulan penuh; di bawahnya memudar halus.
+#define INDIRECT_SSR_METAL_LO 0.02
+#define INDIRECT_SSR_METAL_HI 0.25
 
 layout(location = 0) in vec2 v_texcoord0;
 layout(location = 1) in vec2 v_projPos;
@@ -165,6 +171,19 @@ vec3 analyticReflSky(vec3 R, vec3 normal, float roughness) {
 #endif
     sky = mix(sky, rainFogColor(d), gWet);
     return hdrLimit(sky, HDR_REFL_MAX) * mix(1.0, 0.35, below);
+}
+
+// fix 285: awan DIKOMPOSIT di atas langit pantulan (bisa menggelapkan), bukan hanya ditambahkan bagian terangnya.
+// Saat sore awan lebih gelap dari langit jingga: max(awan - langit, 0) = 0, jadi awan hilang dari pantulan.
+vec3 reflWithClouds(vec3 sky, vec3 origin, vec3 R) {
+#if INDIRECT_REFL_CLOUDS && SKY_REFL_ATLAS && CLOUD_ENABLED
+    ivec3 ts = textureSize(s_CausticsTexture, 0);
+    if (ts.x == 512 && ts.y == 512 && ts.z >= 4 && R.y > 0.0) {
+        vec3 c = applyClouds(sky, origin, R, 1e6, gl_FragCoord.xy, vec2(0.0), CLOUD_REFL_STEPS, CLOUD_REFL_LSTEPS);
+        return mix(sky, c, smoothstep(0.0, 0.08, R.y));
+    }
+#endif
+    return sky;
 }
 
 void main() {
@@ -307,8 +326,11 @@ void main() {
                 gWaterDist = length(worldPos);
                 float wF = waterReflFresnel(wn, worldDir);
                 float wVis = waterReflVis(wR, skyLightmap);
-                vec3 wSky = analyticReflSky(wR, wn, 0.0) * wVis;
                 float wSSR = clamp(ssr.a * INDIRECT_SSR_ALPHA_GAIN, 0.0, 1.0);
+                vec3 wSky = analyticReflSky(wR, wn, 0.0);
+                // awan hanya dihitung kalau langit memang terlihat (SSR belum menutup penuh)
+                if (wSSR < 0.99 && isOverworld(FogSkyBlend.g)) wSky = reflWithClouds(wSky, worldPos, wR);
+                wSky *= wVis;
                 outColor = wF * mix(wSky, ssr.rgb, wSSR);
                 // fix 190: kilau matahari digambar DeferredWater (di sana ada shadow map)
                 outColor *= 1.0 - atmEdge(worldPos, FogAndDistanceControl.z);
@@ -316,6 +338,15 @@ void main() {
             if (!(isWaterSurface && INDIRECT_WATER_ABOVE == 0)) {
             bool analyticSky = INDIRECT_ANALYTIC_SKY == 1 && isOverworld(FogSkyBlend.g);
             vec3 reflSky = analyticSky ? analyticReflSky(reflect(worldDir, normal), normal, roughness) : vec3(0.0);
+            // fix 285: logam licin dan genangan ikut memantulkan awan
+            float cloudK = max(step(0.5, metalness) * (1.0 - smoothstep(0.15, 0.40, roughness)), puddleK);
+            if (analyticSky && cloudK > 0.0 && occluder > 0.0 && ssr.a < 0.99)
+                reflSky = mix(reflSky, reflWithClouds(reflSky, worldPos, reflect(worldDir, normal)), cloudK);
+#if INDIRECT_DEBUG == 3
+            float rawA = ssr.a;
+#endif
+            float solidK = metalness * (1.0 - smoothstep(0.30, 0.50, roughness));
+            ssr.a = mix(ssr.a, smoothstep(INDIRECT_SSR_METAL_LO, INDIRECT_SSR_METAL_HI, ssr.a), solidK);
             outColor = indirectSpecular(
                 IBLParameters,
                 ssr,
@@ -345,6 +376,9 @@ void main() {
                 // fix 229: lapisan pantulan langit pucat di blok kering bukan logam diredam
                 if (gWetPuddle <= 0.0) outColor *= mix(1.0, 0.35, smoothstep(0.2, 0.5, roughness) * (1.0 - metalness));
             }
+#if INDIRECT_DEBUG == 3
+            if (!isWaterSurface) outColor = vec3(rawA);   // keyakinan SSR mentah (putih = 1)
+#endif
             }
             // DeferredWater then draws over the frame with alpha 0.5 .. 0.65: dst * (1 - alpha). The reflection written here (probe + SSR) is part of dst
             // and came out at 35 .. 50 %, "covered" by the water colour. Put back what the water pass takes away.

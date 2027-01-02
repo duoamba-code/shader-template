@@ -7,6 +7,11 @@
 #include "water.glsl"
 #include "water_wave.glsl"
 
+#ifndef TIME_UNIFORM
+#define TIME_UNIFORM
+uniform vec4 Time;
+#endif
+#define WATER_SHAFT_BEND 0.012     // belokan berkas oleh gelombang (satuan layar, 0 = lurus)
 #define WATER_SHAFT_STRENGTH 2.5   // terang berkas di air (0 = mati)
 // ---- fix 233: pendar matahari (Mie) di fog air diblokir benda ----
 #define WATER_SHAFT_EXT_READ 0.15     // HARUS sama dengan WATER_SHAFT_EXT di populate_volume.glsl
@@ -39,7 +44,11 @@ vec3 froxelWaterRays(vec2 uv, float viewDepth, vec3 dir) {
     if (VolumeScatteringEnabledAndPointLightVolumetricsEnabled.x == 0.0 || VolumeDimensions.z <= 1.0
         || textureSize(s_ScatteringBuffer, 0).x <= 1 || gLig.y <= 0.0) return vec3(0.0);
     float w = clamp((viewDepth - VolumeNearFar.x) / (VolumeNearFar.y - VolumeNearFar.x), 0.0, 1.0);
-    float g = froxelWaterG(uv, linearToLogDepth(w));
+    // fix 281: berkas dibelokkan gelombang yang sama dengan caustic
+    vec3 cw = dir * min(viewDepth, 6.0) - WorldOrigin.xyz;
+    vec2 bend;
+    waterCausticSlope(cw.xz - gLig.xz / max(gLig.y, 0.3) * cw.y, Time.x, 0.0, 1.0, bend);
+    float g = froxelWaterG(uv + bend * WATER_SHAFT_BEND, linearToLogDepth(w));
     float swY;
     vec3 coef = waterSunSource(dir, gLig, swY);
     return coef * (g * UW_BRIGHT * WATER_SHAFT_STRENGTH * (1.0 - gWet));

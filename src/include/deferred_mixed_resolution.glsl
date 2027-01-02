@@ -374,7 +374,8 @@ out vec4 fragData0;
 #define GFOG_DENSITY 0.012     // ketebalan (0.006 tipis, 0.02 tebal)
 #define GFOG_MAX_OPACITY 0.8   // batas tutupan: dunia tidak pernah hilang di balik kabut
 #define GFOG_CLEAR_DIST 40.0   // blok: di dekat pemain kabut masih bening, penuh mulai jarak ini
-#define GFOG_BASE_Y SEA_LEVEL_Y   // acuan fisika: muka laut, tempat udara dingin lembap berkumpul
+#define GFOG_RISE 14.0         // fix 280: blok di atas muka laut yang masih berkepadatan penuh (naik = kabut lebih tinggi)
+#define GFOG_BASE_Y (SEA_LEVEL_Y + GFOG_RISE)   // di bawah ini penuh, di atasnya menipis eksponensial
 #define GFOG_TIME 0.3          // tambahan pagi / sore / malam (0 = sama sepanjang hari, 1 = seperti dulu)
 #define GFOG_H_MORNING 6.0     // blok: tinggi skala saat matahari rendah / malam (lapisan inversi dangkal, pekat)
 #define GFOG_H_NOON 28.0       // blok: siang, udara teraduk naik sehingga lapisan tinggi dan tipis
@@ -404,7 +405,7 @@ float gfNoise(vec3 q) {   // q dalam satuan periode
     vec3 i = floor(p), f = p - i, c = mod(i, 48.0);
     return mix(gfSlice(c.z, c.xy, f.xy), gfSlice(mod(c.z + 1.0, 48.0), c.xy, f.xy), f.z);
 }
-// atmosfer eksponensial: rho(y) = exp(-max(y - muka laut, 0) / H), tanpa batas atas
+// atmosfer eksponensial: rho(y) = exp(-max(y - GFOG_BASE_Y, 0) / H), tanpa batas atas
 float gfProfile(float y, float H) { return exp(-max(y - GFOG_BASE_Y, 0.0) / H); }
 float gfPrim(float h, float H) { return h < 0.0 ? h : H * (1.0 - exp(-h / H)); }
 // integral tepat rho sepanjang sinar dari a sampai b
@@ -469,9 +470,11 @@ vec3 groundFog(vec3 color, vec3 rd, float d, vec2 fragCoord) {
     if (alpha <= 1e-4) return color;
     float capped = GFOG_MAX_OPACITY * (1.0 - exp(-alpha / GFOG_MAX_OPACITY));   // mendekati batas dengan halus
     vec3 kabut = atmRainFog(L, gWet) * SKY_BRIGHT / alpha;
-    // kabut jauh mengambil warna langit horizon, supaya laut / bukit dan langit menyatu
-    vec3 horizon = calcSkyColor(normalize(vec3(rd.x, max(rd.y, 0.02), rd.z)));
-    kabut = mix(kabut, horizon, clamp(jauh / alpha, 0.0, 1.0) * (1.0 - teduh()));
+    // kabut jauh mengambil warna langit di arah yang sama, supaya laut / bukit dan langit menyatu
+    // fix 280: JANGAN jepit rd.y ke horizon. Azimut yang sama dengan elevasi tetap = pendar matahari jadi pilar sampai
+    // ke bawah kaki (bertemu di titik gelap saat melihat lurus ke bawah). calcSkyColor sudah menangani bawah horizon.
+    vec3 langit = calcSkyColor(rd);
+    kabut = mix(kabut, langit, clamp(jauh / alpha, 0.0, 1.0) * (1.0 - teduh()));
     return mix(color, kabut, capped);
 }
 #endif

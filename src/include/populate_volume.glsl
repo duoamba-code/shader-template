@@ -14,7 +14,9 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
 uniform vec4 FogSkyBlend;
 uniform vec4 VolumeDimensions;
 uniform vec4 VolumeNearFar;
-uniform vec4 WorldOrigin;
+uniform vec4 SunColor;
+uniform vec4 SunDir;
+uniform vec4 DirectionalLightSourceWorldSpaceDirection;
 uniform mat4 u_invViewProj;
 uniform mat4 u_proj;
 uniform vec4 CameraUnderwaterAndWaterSurfaceBiasAndFalloff;
@@ -28,6 +30,14 @@ IMAGE2D_ARRAY_WO(s_ScatteringBufferOut, rgba16f);
 #include "lib/common.glsl"
 #include "lib/haze.glsl"
 #include "lib/froxel_utils.glsl"
+
+float gWet;                       // hujan, dipakai bentuk awan
+#define CLOUD_SUNVIS_STEPS 4      // sampel awan per sel froxel (turunkan ke 3 kalau berat)
+#include "lib/cloud_shape.glsl"   // juga mendeklarasikan s_CausticsTexture, WorldOrigin, Time
+#include "lib/water_classic.glsl"
+
+#define FROXEL_CLOUD_SHADOW 1
+#define SHAFT_CAUSTIC 1.0         // pola caustic pada berkas air (0 = mati)
 
 #define WATER_SHAFT_EXT 0.15
 #define VOL_DUST_RANGE 32.0   // blok: debu yang terlihat hanya di sekitar pemain
@@ -47,6 +57,15 @@ void main() {
         float altM = max(y - SEA_LEVEL_Y, 0.0) * BLOCK_METERS;
         float sigma = FOG_EXT_BASE * BLOCK_METERS * exp(-altM / FOG_HEIGHT) * slant;   // per blok
         float lit = clamp(imageLoad(s_CascadedShadowBuffer, xyz).r, 0.0, 1.0);
+#if FROXEL_CLOUD_SHADOW && CLOUD_ENABLED
+        // fix 281: awan menghalangi cahaya froxel
+        if (lit > 0.001) {
+            gWet = rainAmount(1.0 - clamp(SunColor.r, 0.0, 1.0));
+            vec3 sd = normalize(SunDir.xyz);
+            if (sd.y < 0.0) sd = -sd;   // malam: bulan
+            lit *= cloudSunTransmittance(worldPos, sd);
+        }
+#endif
         // fix 216: b = panjang jalur KENA MATAHARI dekat kamera (blok), untuk hamburan debu udara di pass akhir
         float dustPath = lit * slant * exp(-length(worldPos) / VOL_DUST_RANGE);
         cell = vec4(sigma * lit, 0.0, dustPath, sigma);
@@ -64,6 +83,13 @@ void main() {
         if (water >= 0.0 && waterDist >= 0.0) water = 0.0;
         if (CameraUnderwaterAndWaterSurfaceBiasAndFalloff.x > 0.0) water = 1.0 - water;
         float shaft = lit * exp(-length(worldPos) * WATER_SHAFT_EXT) * slant;
+        // fix 281: berkas air mengikuti caustic (rumus proyeksi sama dengan caustic dasar air)
+        if (water > 0.0 && shaft > 0.001) {
+            vec3 ld = normalize(DirectionalLightSourceWorldSpaceDirection.xyz);
+            vec3 cw = worldPos - WorldOrigin.xyz;
+            float c = waterCaustic(cw.xz - ld.xz / max(ld.y, 0.3) * cw.y, Time.x, length(worldPos) * 0.008, 1.0);
+            shaft *= mix(1.0, c, SHAFT_CAUSTIC);
+        }
         cell = mix(cell, vec4(0.0, shaft, 0.0, 0.0), clamp(water, 0.0, 1.0));
     }
     imageStore(s_ScatteringBufferOut, xyz, cell);

@@ -367,6 +367,8 @@ layout(location = 3) in vec2 v_projPos;
 layout(location = 0) in vec2 v_texcoord0;
 out vec4 fragData0;
 
+#define AER_ON_CLOUD 0.15   // porsi aerosol / kabut yang tetap mengenai awan (0 = awan bersih, 1 = seperti fix 283)
+
 // ---- fix 256: ground fog. Dari simulasi HTML; noise gabungan (value + Worley) di-bake ke atlas, 1 sampel per langkah ----
 #define GFOG_ENABLED 1
 #if GFOG_ENABLED
@@ -845,6 +847,8 @@ void main() {
             outColor = max(outColor, vec3(0.0));
         }
 #if VOL_ENABLED
+        // fix 284: awan jauh di atas lapisan aerosol / kabut tanah, jadi jangan ditimpa (jadi pudar seperti lukisan)
+        vec3 beforeMedia = outColor;
         // fix 283: aerosol. Urutan dari belakang: bagian analitik jauh, lalu froxel di depannya
         if (!uwCam && !wetGeo) {
             vec3 aSky = calcSkyColor(viewDir);
@@ -867,6 +871,12 @@ void main() {
 #endif
 #if GFOG_ENABLED
         if (!uwCam) outColor = groundFog(outColor, viewDir, hasGeo ? mix(dist, GFOG_SKY_DIST, skyEdge) : GFOG_SKY_DIST, gl_FragCoord.xy);
+#endif
+#if CLOUD_ENABLED
+        if (!uwCam) {
+            float cover = (1.0 - clamp01(gCloudViewT)) * (1.0 - teduh());   // 1 = tertutup awan penuh
+            outColor = mix(outColor, beforeMedia, cover * (1.0 - AER_ON_CLOUD));
+        }
 #endif
     }
 

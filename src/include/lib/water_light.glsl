@@ -102,7 +102,7 @@ vec3 aerSunLight(vec3 dir, float dist) {
     vec3 L = 10.0 * atmSunT(hKm, gLig.y) * sunFade(gLig) * aerPhase(mu);
     float mw = moonWeight(gLig);
     if (mw > 0.0) L += mw * ATM_MOON_TINT * 10.0 * atmSunT(hKm, -gLig.y) * aerPhase(muM);
-    return L * (1.0 - 0.9 * gWet) * SKY_BRIGHT;
+    return coldAir(L, dir.y) * (1.0 - 0.9 * gWet) * SKY_BRIGHT;   // fix 287
 }
 
 // integral exp(-max(y - dasar, 0) / H) sepanjang sinar dari a sampai b (y relatif dasar)

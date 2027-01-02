@@ -367,15 +367,18 @@ layout(location = 3) in vec2 v_projPos;
 layout(location = 0) in vec2 v_texcoord0;
 out vec4 fragData0;
 
-#define AER_ON_CLOUD 0.15   // porsi aerosol / kabut yang tetap mengenai awan (0 = awan bersih, 1 = seperti fix 283)
+#define SKY_MIE_SHADOW 0.75      // fix 288: porsi Mie langit yang bisa dibayangi awan / froxel (0 = mati)
+#define SKY_MIE_FROXEL 0.35      // andil bayangan froxel (dekat) terhadap bayangan itu
+#define AER_ON_CLOUD 0.0   // porsi aerosol / kabut yang tetap mengenai awan (0 = awan bersih, 1 = seperti fix 283)
 
 // ---- fix 256: ground fog. Dari simulasi HTML; noise gabungan (value + Worley) di-bake ke atlas, 1 sampel per langkah ----
 #define GFOG_ENABLED 1
 #if GFOG_ENABLED
 // ---- 4 pengatur utama ----
-#define GFOG_DENSITY 0.012     // ketebalan (0.006 tipis, 0.02 tebal)
-#define GFOG_MAX_OPACITY 0.8   // batas tutupan: dunia tidak pernah hilang di balik kabut
-#define GFOG_CLEAR_DIST 40.0   // blok: di dekat pemain kabut masih bening, penuh mulai jarak ini
+#define GFOG_DENSITY 0.007     // ketebalan (0.006 tipis, 0.02 tebal)
+#define GFOG_MAX_OPACITY 0.55  // batas tutupan: dunia tidak pernah hilang di balik kabut
+#define GFOG_CLEAR_DIST 64.0   // blok: di dekat pemain kabut masih bening, penuh mulai jarak ini
+#define GFOG_SKY_MERGE 0.6     // fix 287: porsi minimum warna langit pada kabut tanah, juga di jarak dekat
 #define GFOG_RISE 14.0         // fix 280: blok di atas muka laut yang masih berkepadatan penuh (naik = kabut lebih tinggi)
 #define GFOG_BASE_Y (SEA_LEVEL_Y + GFOG_RISE)   // di bawah ini penuh, di atasnya menipis eksponensial
 #define GFOG_TIME 0.3          // tambahan pagi / sore / malam (0 = sama sepanjang hari, 1 = seperti dulu)
@@ -476,7 +479,8 @@ vec3 groundFog(vec3 color, vec3 rd, float d, vec2 fragCoord) {
     // fix 280: JANGAN jepit rd.y ke horizon. Azimut yang sama dengan elevasi tetap = pendar matahari jadi pilar sampai
     // ke bawah kaki (bertemu di titik gelap saat melihat lurus ke bawah). calcSkyColor sudah menangani bawah horizon.
     vec3 langit = calcSkyColor(rd);
-    kabut = mix(kabut, langit, clamp(jauh / alpha, 0.0, 1.0) * (1.0 - teduh()));
+    kabut = coldAir(kabut / SKY_BRIGHT, rd.y) * SKY_BRIGHT;   // fix 287
+    kabut = mix(kabut, langit, max(clamp(jauh / alpha, 0.0, 1.0), GFOG_SKY_MERGE) * (1.0 - teduh()));
     return mix(color, kabut, capped);
 }
 #endif
@@ -781,6 +785,8 @@ void main() {
     gHazeOwnKm = VolumeNearFar.y / max(abs((u_view * vec4(viewDir, 0.0)).z), 0.2) * BLOCK_METERS * 0.001;
 
     float skyEdge = 0.0;
+    vec3 skyMie = vec3(0.0);
+    gSkyMie = vec3(0.0);
     if (uwWater) {
         // sudah diberi kabut air di atas
     } else if (!hasGeo) {
@@ -789,6 +795,7 @@ void main() {
         else if (isNetherworld(FogSkyBlend.g)) outColor = netherFog(vec3(0.0), FogColor.rgb, viewDir, 1e6);
         else outColor = END_SKY_COLOR;
         gHazeOwn = 0.0;
+        if (isOverworld(FogSkyBlend.g) && !isUnderwaterFog()) skyMie = gSkyMie;
     } else if (!waterBody) {
         if (isOverworld(FogSkyBlend.g)) {
             // fix 218: kabut analitik tidak tahu ada tembok. Pendar matahari hanya untuk udara terbuka (piksel dan kamera melihat langit).
@@ -807,7 +814,10 @@ void main() {
         gSunVis = 1.0;
         if (isOverworld(FogSkyBlend.g)) {
             float edge = atmEdge(worldPos, FogAndDistanceControl.z);
-            if (edge > 0.0) outColor = mix(outColor, calcSkyColor(viewDir), edge);   // sama dengan piksel langit
+            if (edge > 0.0) {
+                outColor = mix(outColor, calcSkyColor(viewDir), edge);   // sama dengan piksel langit
+                skyMie = gSkyMie * edge;
+            }
             skyEdge = edge;
         }
     }
@@ -824,9 +834,23 @@ void main() {
         float kelabu = teduh() * (1.0 - smoothstep(500.0, 900.0, -WorldOrigin.y))
             * (hasGeo ? smoothstep(40.0, 260.0, dist) : 1.0);
         outColor = mix(outColor, vec3(luminance(outColor)) * 0.5, kelabu);
+        // fix 288: Mie matahari dibayangi awan (jauh) dan froxel (dekat), SEBELUM awan digambar
+        if (!uwCam && luminance(skyMie) > 0.03 * luminance(outColor)) {
+            float lit = cloudAirLit(viewDir, gLig);
+            if (froxelData) {
+                vec4 f = froxelDry(v_projPos * 0.5 + 0.5, 1.0);
+                float media = clamp(1.0 - san(f.a), 0.0, 1.0);
+                if (media > 1e-4) lit *= mix(1.0, clamp(san(f.r) / media, 0.0, 1.0), SKY_MIE_FROXEL * volKeep);
+            }
+            vec3 lost = min(skyMie * (SKY_MIE_SHADOW * (1.0 - lit)), outColor);
+            outColor -= lost;
+            skyMie = max(skyMie - lost, vec3(0.0));
+        }
+        gCloudBackMie = uwCam ? vec3(0.0) : skyMie;
         vec3 under = outColor;
         outColor = applyClouds(outColor, vec3(0.0), viewDir, hasGeo && !edgeSky ? dist : 1e6,
             gl_FragCoord.xy, SubPixelOffset.xy, CLOUD_STEPS, CLOUD_LSTEPS);
+        gCloudBackMie = vec3(0.0);
         if (edgeSky) {
             outColor = mix(under, outColor, skyEdge);
             gCloudViewT = mix(1.0, gCloudViewT, skyEdge);

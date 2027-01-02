@@ -37,6 +37,28 @@ float cloudShafts(vec3 rd, vec3 ld, vec2 fragCoord, vec2 jitter, float maxDist) 
     return glow * lit / 6.0 * nearFade * horizon * CLOUD_SHAFT_STRENGTH;
 }
 
+// fix 288: porsi jalur pandang yang kena matahari (1 = tidak ada awan yang membayangi). Sampel sama dengan cloudShafts.
+float cloudAirLit(vec3 rd, vec3 ld) {
+    float planeY = CLOUD_THICK * CLOUD_SHAFT_PLANE;
+    float below = planeY - clLocal(vec3(0.0)).y;
+    if (below <= 0.0 || ld.y < 0.01) return 1.0;
+    float tPlane = rd.y > 1e-3 ? below / (rd.y * CLOUD_UNITS) : CLOUD_SHAFT_MAXDIST;
+    float seg = min(tPlane, CLOUD_SHAFT_MAXDIST) / 6.0;
+    float lit = 0.0;
+    for (int i = 0; i < 6; i++) {
+        vec3 p = clLocal(rd * (seg * (float(i) + 0.5)));
+        vec3 q = p + ld * (max(planeY - p.y, 0.0) / max(ld.y, 0.05));
+        float cover = clBody(q + clWarp(q), q.y / CLOUD_THICK, CLOUD_SOFT + 0.25, 0.0) / CLOUD_DENSITY * 2.0;
+        lit += 1.0 - clamp(cover, 0.0, 1.0);
+    }
+    return mix(1.0, lit / 6.0, smoothstep(0.01, 0.10, ld.y));
+}
+
+// Mie matahari yang ada di dalam `back`: awan menutupnya MUTLAK, hanya tepi tipis yang meneruskan (subsurface)
+vec3 gCloudBackMie = vec3(0.0);
+#define CLOUD_MIE_SSS 0.6          // pendar tembus di tepi tipis (0 = mati); inti awan tebal selalu 0
+#define CLOUD_LIGHT_MIN_W 0.01     // sampel dengan andil di bawah ini memakai pencahayaan murah
+
 // How much of what lies behind stays visible through the clouds of the last applyClouds() ray (1 = no cloud).
 float gCloudViewT = 1.0;
 
@@ -119,7 +141,9 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
         float od = 0.0, lt = 0.0, direct = 0.0;
         float sl = 30.0, dist = 0.0;
         float j0 = fract(rnd + float(i) * 0.754878);
-        int ls = trans < CLOUD_LIGHT_CHEAP_T ? 2 : 6;
+        float st = exp(-dens * CLOUD_EXT * stride);
+        bool minor = (1.0 - st) * trans < CLOUD_LIGHT_MIN_W;
+        int ls = trans < CLOUD_LIGHT_CHEAP_T || minor ? 2 : 6;
         for (int n = 0; n < ls; n++) {
             vec3 lp = p + ld * (dist + sl * j0);
             float h = lp.y / CLOUD_THICK;
@@ -140,7 +164,7 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
             ow *= 0.5; ok *= 0.5;
         }
         direct *= 0.83; lt *= 0.83;
-        float upD = clBody(p + warp + vec3(0.0, 110.0, 0.0), (p.y + 110.0) / CLOUD_THICK, soft + 0.1, 0.0);
+        float upD = minor ? dens : clBody(p + warp + vec3(0.0, 110.0, 0.0), (p.y + 110.0) / CLOUD_THICK, soft + 0.1, 0.0);
         float ao = 0.3 + 0.7 * exp(-upD * CLOUD_EXT * 300.0);
         // ambient puncak mengikuti matahari: terang hanya bila titik ini kena sinar DAN matahari cukup tinggi
         float sunLit = clamp01(lt / 1.63);
@@ -152,16 +176,18 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
         float alas = 1.0 - smoothstep(0.02, 0.45, hf);
         direct *= (1.0 - 0.55 * tebal * alas) * (1.0 - 0.6 * teduh() * (1.0 - smoothstep(0.1, 0.55, hf)));
         // ketebalan lapisan tidak seragam: bagian tebal gelap, bagian tipis lebih tembus cahaya
-        vec3 bp = (p + warp) / CLOUD_UKURAN;
-        float bercak = clWor(vec3(bp.x / 620.0, 0.83, bp.z / 620.0)).r * 0.65
-                     + clWor(bp / 170.0).g * 0.35;
-        float tekstur = mix(1.0, 0.35 + 1.5 * smoothstep(0.35, 0.85, bercak), teduh() * (1.0 - smoothstep(0.2, 0.6, hf)));
+        float tekstur = 1.0;
+        if (teduh() > 0.0) {   // hanya hujan; saat cerah hasilnya selalu 1
+            vec3 bp = (p + warp) / CLOUD_UKURAN;
+            float bercak = clWor(vec3(bp.x / 620.0, 0.83, bp.z / 620.0)).r * 0.65
+                         + clWor(bp / 170.0).g * 0.35;
+            tekstur = mix(1.0, 0.35 + 1.5 * smoothstep(0.35, 0.85, bercak), teduh() * (1.0 - smoothstep(0.2, 0.6, hf)));
+        }
         direct *= tekstur; ambK *= tekstur;
         ambK *= (1.0 - 0.35 * tebal * alas) * (1.0 - 0.3 * teduh());
         vec3 rad = direct * sunCol + ambK * amb * ao * 0.85
             + bounced * clamp01(1.0 - lt) * CLOUD_BOUNCE * dens * 1.5;
         rad *= vec3(0.95, 0.97, 1.0) * tex;
-        float st = exp(-dens * CLOUD_EXT * stride);
         float w = (1.0 - st) * trans;
         sum += rad * w;
         dSum += ts * w;
@@ -179,6 +205,8 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
         float over = cloudLum - CLOUD_WHITE_KNEE;
         sum *= (CLOUD_WHITE_KNEE + over / (1.0 + over / CLOUD_WHITE_KNEE)) / cloudLum;
     }
+    vec3 mieB = min(gCloudBackMie, back);   // fix 288: dikeluarkan dulu, jadi pudar jarak pun tidak membawanya ke depan awan
+    back -= mieB;
     sum = mix(sum, min(back, vec3(1.5)) * opacity, CLOUD_SKY_BLEND * smoothstep(1500.0, 7000.0, dC));
     float fade = max(1.0 - exp(-dC * CLOUD_AIR * (1.0 + CLOUD_AIR_RAIN * gWet)), smoothstep(0.65, 1.0, dC / CLOUD_MAXDIST));
     gCloudViewT = mix(trans, 1.0, fade);
@@ -202,7 +230,9 @@ vec3 applyClouds(vec3 back, vec3 origin, vec3 rd, float tScene, vec2 fragCoord, 
         if (min(g.x, g.y) < 0.03) return vec3(1.0, 0.0, 0.0);
     }
 #endif
-    return (outBase + outPeak) * (1.0 + (rnd - 0.5) * 0.015 * opacity);   // breaks 8 bit banding
+    float mieT = mix(trans, 1.0, smoothstep(0.85, 1.0, fade));   // lepas hanya untuk awan yang praktis sudah hilang di horizon
+    vec3 mie = mieB * (mieT + CLOUD_MIE_SSS * opacity * (1.0 - opacity));
+    return (outBase + outPeak + mie) * (1.0 + (rnd - 0.5) * 0.015 * opacity);   // breaks 8 bit banding
 }
 
 #endif

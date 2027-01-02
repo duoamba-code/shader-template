@@ -56,6 +56,7 @@ vec3 calcSkyColor(vec3 dir) {
     float my = mix(liftY, n.y, space);
     vec3 m3 = vec3(hz.x * sqrt(max(1.0 - my * my, 0.0)), my, hz.y * sqrt(max(1.0 - my * my, 0.0)));
     vec3 c = atmosMarch(h, m3, gLig, 1e9, SPACE_STEPS, T, tg);
+    vec3 mie = gMarchMie;   // fix 288: hanya matahari
     if (tg >= 0.0) c += T * atmGround(m3, gLig) * (1.0 - space);
     float m = moonWeight(gLig);
     if (m > 0.0) {
@@ -66,12 +67,14 @@ vec3 calcSkyColor(vec3 dir) {
     }
     c += ATM_AIRGLOW * exp(-h / 20.0);
     c = atmMist(c, n, 1e9, h * 1000.0, 1.0);
+    c = mix(coldAir(c, n.y), c, space);   // fix 287
 #if ATM_STARS
     float aboveHorizon = smoothstep(0.0, 0.15, n.y + dip);
     float starVis = max(clamp(-gLig.y * 10.0, 0.0, 1.0), space);
     c += vec3(skyStars(n) * 0.5 * aboveHorizon * starVis);
 #endif
     c = atmRain(c, gWet * (1.0 - space));
+    gSkyMie = mix(coldAir(mie, n.y), mie, space) * (SKY_BRIGHT * (1.0 - gWet));
     return c * SKY_BRIGHT;
 }
 

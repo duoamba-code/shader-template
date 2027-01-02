@@ -14,8 +14,8 @@
 
 // ---- fix 283: lapisan aerosol (Mie) dekat tanah, satuan BLOK. Satu medium untuk froxel, benda jauh, langit, dan air ----
 // Beer-Lambert T = exp(-tau); beta(y) = beta0 * exp(-(y - dasar) / H)
-#define AER_BETA_NOON 0.0015     // ekstingsi siang (1/blok)
-#define AER_BETA_LOW 0.0040      // matahari rendah: inversi, udara lebih pekat
+#define AER_BETA_NOON 0.0010     // ekstingsi siang (1/blok)
+#define AER_BETA_LOW 0.0032      // matahari rendah: inversi, udara lebih pekat
 #define AER_H_NOON 64.0          // tinggi skala (blok): siang teraduk naik
 #define AER_H_LOW 32.0
 #define AER_BASE_Y (SEA_LEVEL_Y + 14.0)

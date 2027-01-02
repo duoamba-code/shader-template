@@ -122,6 +122,9 @@ vec2 camSphere(float h, float rdy, float H) {
 
 // arah untuk fase Mie (nol = pakai arah march); diisi calcSkyColor untuk arah di bawah horizon
 vec3 gPhaseRd = vec3(0.0);
+// fix 288: bagian Mie matahari dipisah. gMarchMie = dari march terakhir; gSkyMie = dari calcSkyColor terakhir (sudah diberi warna)
+vec3 gMarchMie = vec3(0.0);
+vec3 gSkyMie = vec3(0.0);
 
 // udara di DEPAN benda yang searah matahari ada di bayangan benda itu: puncak Mie dibatasi (jauh: kembali penuh)
 #define ATM_GEO_MU 0.8
@@ -185,10 +188,24 @@ vec3 atmosMarch(float hKm, vec3 rd, vec3 sd, float tmax, int ns, out vec3 T, out
     float pR = 3.0 / (16.0 * PI) * (1.0 + mu * mu);
     float pM = (1.0 - g2) / (4.0 * PI * pow(1.0 + g2 - 2.0 * 0.9076 * mu, 1.5));
     float pF = (1.0 - FOG_G * FOG_G) / (4.0 * PI * pow(1.0 + FOG_G * FOG_G - 2.0 * FOG_G * mu, 1.5));
+    gMarchMie = 10.0 * sM * 133.56 * pM / 6360.0;
     return 10.0 * (sR * vec3(36.888, 85.86, 210.516) * pR + sM * 133.56 * pM) / 6360.0
         + 10.0 * sF * pF * (1.0 - 0.9 * gWet) + sA * skyIrradiance(sd) / (2.0 * PI);
 }
 
+// ---- fix 287: udara dingin. SATU fungsi untuk langit DAN semua hamburan kabut, jadi warnanya selalu menyatu ----
+#define AIR_COLD 0.75                          // 0 = warna fisik lama, 1 = penuh kebiruan
+#define AIR_COLD_TINT vec3(0.80, 0.97, 1.28)   // arah warna (luminansi dijaga, tidak jadi lebih terang / gelap)
+#define AIR_DOWN_DARK 0.70                     // terang udara jauh di bawah horizon (1 = tidak digelapkan)
+#define AIR_DOWN_RANGE 0.45                    // -rd.y tempat gelap penuh
+vec3 coldAir(vec3 c, float rdy) {
+    // matahari rendah: warna senja tetap hangat; hujan: diatur atmRain
+    float k = AIR_COLD * mix(0.25, 1.0, smoothstep(0.05, 0.40, gLig.y)) * (1.0 - gWet);
+    vec3 tint = AIR_COLD_TINT / dot(AIR_COLD_TINT, vec3(0.2126, 0.7152, 0.0722));
+    // mulus dari horizon: di rd.y >= 0 tidak ada perubahan terang, jadi tidak ada garis
+    float down = mix(1.0, AIR_DOWN_DARK, smoothstep(0.0, AIR_DOWN_RANGE, -rdy));
+    return c * mix(vec3(1.0), tint, k) * down;
+}
 // fix 208: abu-abu hujan diwarnai transmitansi matahari (luminansi tetap): siang netral, senja hangat, malam netral
 vec3 rainTint() {
     vec3 t = atmSunT(max(gCamAlt, 1.0) * 0.001, max(gLig.y, 0.0));
@@ -343,6 +360,7 @@ vec3 atmAerial(vec3 color, vec3 rd, float dist) {
     vec3 S = gSunVis * aerLight(rd, gLig, d, s.R, s.M, s.F, s.A);
     if (a.moon) S += mw * ATM_MOON_TINT * aerLight(rd, -gLig, d, s.mR, s.mM, s.mF, s.mA);
     S += ATM_AIRGLOW * exp(-h / 20.0) * (vec3(1.0) - T);
+    S = coldAir(S, rd.y);   // fix 287
     vec3 res = atmMist(color * T + atmRainFog(S, gWet) * SKY_BRIGHT, rd, dist * BLOCK_METERS, gCamAlt, gSunVis);
     // hujan: kabut atmosfer (lebih terang dari langit) DIGANTI kabut hujan, tidak ditumpuk
     return gWet > 0.0 ? mix(res, mix(color, rainFogColor(rd), rainFogAmount(dist)), gWet) : res;

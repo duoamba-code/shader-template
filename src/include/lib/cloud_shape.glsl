@@ -30,7 +30,7 @@
 #define CLOUD_MAXDIST 24000.0
 #define CLOUD_SUN_PEAK_LOW 2.0     // luminance of the background where the "sun peak" blocking starts ...
 #define CLOUD_SUN_PEAK_HIGH 6.0    // ... and where it is complete (sky ~1 - 3, glare and disc above)
-#define CLOUD_SUN_PEAK_FADE 0.25   // how much of the cloud distance fade the sun peak follows (0 = clouds always hide it)
+#define CLOUD_SUN_PEAK_FADE 0.0    // how much of the cloud distance fade the sun peak follows (0 = clouds always hide it)
 #define CLOUD_EXT 0.05
 #define CLOUD_SHADOW_DARK 1.3      // 1 = seperti HTML; lebih besar = bayangan awan lebih gelap
 #define CLOUD_TOP_SHADED 0.35      // ambient puncak di sisi yang tidak kena matahari (1 = selalu terang)
